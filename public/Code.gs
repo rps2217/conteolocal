@@ -261,6 +261,9 @@ function listSheets_(spreadsheet) {
 function getCatalog_(spreadsheet, requestedSheet) {
   var sheet = null;
   if (requestedSheet) sheet = spreadsheet.getSheetByName(requestedSheet);
+  if (!sheet && !requestedSheet) {
+    sheet = spreadsheet.getSheetByName('CONTEOPRO_CATALOGO');
+  }
   if (!sheet) {
     var candidates = spreadsheet.getSheets().filter(function (item) {
       return !isInternalSheet_(item.getName()) && item.getLastRow() >= 1;
