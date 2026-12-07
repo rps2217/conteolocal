@@ -38,7 +38,7 @@ import { Segmented } from '../ui/Segmented';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
-import { listSheets, ping } from '../../lib/api';
+import { listSheets, ping, uploadCatalog } from '../../lib/api';
 import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
@@ -203,9 +203,20 @@ export function SettingsScreen() {
         fetchedAt: Date.now(),
       };
       await store.importLocalCatalog(result.products, info);
+      if (!config.demo && config.apiUrl && config.token) {
+        const cloudInfo = await uploadCatalog(
+          { url: config.apiUrl, token: config.token },
+          result.products,
+          'CONTEOPRO_CATALOGO',
+        );
+        await store.importLocalCatalog(result.products, cloudInfo);
+        store.updateConfig({ catalogSheet: cloudInfo.sheet });
+      }
       toast.success(
         'Catálogo Excel cargado',
-        `${result.products.length} productos desde ${file.name}. Ya puedes crear un conteo.`,
+        !config.demo && config.apiUrl && config.token
+          ? `${result.products.length} productos publicados. Ya están disponibles en tus otros equipos.`
+          : `${result.products.length} productos desde ${file.name}. En modo demo quedan solo en este equipo.`,
       );
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);

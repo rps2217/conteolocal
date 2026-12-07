@@ -10,6 +10,7 @@ Aplicación web para **conteo de inventario por código de barras**, pensada par
 - Multiusuario con código de sesión, sincronización incremental y resolución de conflictos.
 - Funciona sin señal y sincroniza al recuperar la conexión.
 - Exportación CSV/JSON, impresión y archivado de resultados en Google Sheets.
+- Carga de catálogo Excel desde el PC y publicación automática para los móviles conectados.
 - Instalable como PWA (Android, iPhone/iPad y escritorio).
 
 ---
@@ -109,6 +110,15 @@ La app detecta encabezados con o sin acentos y en distintos órdenes. Ejemplo:
 - En el otro equipo: **Conteos → Unirme por código**.
 - Ambos dispositivos deben apuntar a la **misma planilla/backend**.
 - Las lecturas se suman por evento y se sincronizan de forma incremental; las sesiones usan *last-write-wins* por `updatedAt`.
+
+### Publicar el catálogo desde el PC
+
+Desde **Ajustes → Cargar catálogo desde Excel**, selecciona el archivo de stock. Si el equipo tiene
+configurada la URL y el token de Apps Script, ConteoPro publica automáticamente los productos en la
+pestaña `CONTEOPRO_CATALOGO`. Los demás móviles pueden cargar esa pestaña desde **Sincronizar catálogo**;
+no es necesario repetir la importación en cada dispositivo.
+
+Si estás en modo demo o sin token, el archivo queda solamente en ese dispositivo.
 
 ### Conteo a ciego
 

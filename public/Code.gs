@@ -206,6 +206,9 @@ function handle_(action, params, body) {
       case 'catalog':
         return json_(getCatalog_(spreadsheet, String(params.sheet || (body && body.sheet) || '')));
 
+      case 'catalog_upload':
+        return json_(uploadCatalog_(spreadsheet, body || {}));
+
       case 'pull':
         return json_(pull_(spreadsheet, Number(params.sinceRev || (body && body.sinceRev) || 0)));
 
@@ -319,6 +322,41 @@ function getCatalog_(spreadsheet, requestedSheet) {
     products: products,
     fetchedAt: Date.now(),
   };
+}
+
+function uploadCatalog_(spreadsheet, body) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var requested = String(body.sheet || 'CONTEOPRO_CATALOGO').trim() || 'CONTEOPRO_CATALOGO';
+    var name = requested.replace(/[\\/?*\\[\\]:]/g, '_').slice(0, 99);
+    var products = Array.isArray(body.products) ? body.products.slice(0, 50000) : [];
+    if (!products.length) throw new Error('El catálogo no contiene productos para publicar.');
+    var headers = ['Código SKU', 'Descripción', 'Proveedor', 'Stock'];
+    var sheet = ensureSheet_(spreadsheet, name, headers);
+    if (sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).clearContent();
+    }
+    var rows = products.map(function (product) {
+      return [
+        sanitizeCell_(product.sku),
+        sanitizeCell_(product.name || product.sku),
+        sanitizeCell_(product.provider),
+        toNumber_(product.expectedQty),
+      ];
+    });
+    appendRows_(sheet, headers, rows);
+    return {
+      ok: true,
+      sheet: name,
+      headers: headers,
+      mapping: { sku: 'Código SKU', name: 'Descripción', provider: 'Proveedor', stock: 'Stock' },
+      total: rows.length,
+      fetchedAt: Date.now(),
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function emptyMapping_() {

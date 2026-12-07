@@ -339,6 +339,26 @@ export async function fetchCatalog(
   return { products, info };
 }
 
+export async function uploadCatalog(
+  connection: ApiConnection,
+  products: CatalogProduct[],
+  sheet = 'CONTEOPRO_CATALOGO',
+): Promise<CatalogSyncInfo> {
+  const json = await request(connection, 'POST', 'catalog_upload', {}, {
+    sheet,
+    products,
+  });
+  return {
+    sheet: asString(json.sheet, sheet),
+    headers: Array.isArray(json.headers) ? json.headers.map((header) => asString(header)) : [],
+    mapping: (json.mapping && typeof json.mapping === 'object'
+      ? json.mapping
+      : {}) as Record<string, string | null>,
+    total: asNumber(json.total, products.length),
+    fetchedAt: asNumber(json.fetchedAt, Date.now()),
+  };
+}
+
 export async function pullChanges(
   connection: ApiConnection,
   sinceRev: number,
