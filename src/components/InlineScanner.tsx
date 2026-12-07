@@ -22,6 +22,7 @@ export function InlineScanner({
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<'starting' | 'running' | 'paused' | 'error'>('starting');
   const [error, setError] = useState<string | null>(null);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
@@ -109,6 +110,58 @@ export function InlineScanner({
     };
   }, [enabled, paused, facing, regionId]);
 
+  useEffect(() => {
+    if (!enabled || paused || status !== 'running') {
+      setWakeLockActive(false);
+      return;
+    }
+
+    type WakeLockHandle = {
+      released: boolean;
+      release: () => Promise<void>;
+      addEventListener?: (type: 'release', listener: () => void) => void;
+    };
+    type WakeLockNavigator = Navigator & {
+      wakeLock?: {
+        request: (type: 'screen') => Promise<WakeLockHandle>;
+      };
+    };
+
+    const wakeNavigator = navigator as WakeLockNavigator;
+    let cancelled = false;
+    let handle: WakeLockHandle | null = null;
+
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== 'visible' || !wakeNavigator.wakeLock) return;
+      try {
+        handle = await wakeNavigator.wakeLock.request('screen');
+        if (cancelled) {
+          await handle.release().catch(() => undefined);
+          handle = null;
+          return;
+        }
+        setWakeLockActive(true);
+        handle.addEventListener?.('release', () => setWakeLockActive(false));
+      } catch {
+        // Wake Lock es opcional: la cámara y el conteo siguen funcionando.
+        setWakeLockActive(false);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !handle) void acquire();
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      setWakeLockActive(false);
+      if (handle && !handle.released) void handle.release().catch(() => undefined);
+      handle = null;
+    };
+  }, [enabled, paused, status]);
+
   if (!enabled) return null;
 
   return (
@@ -134,9 +187,13 @@ export function InlineScanner({
         </div>
       ) : null}
       <div className="absolute inset-x-3 bottom-3 flex items-center justify-between">
-        <span className="rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">
-          {status === 'running' ? 'Cámara activa · apunta al código' : 'Visor de cámara'}
-        </span>
+           <span className="rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">
+           {status === 'running'
+             ? wakeLockActive
+               ? 'Cámara activa · pantalla activa'
+               : 'Cámara activa · apunta al código'
+             : 'Visor de cámara'}
+           </span>
         <div className="flex gap-1.5">
           <button
             type="button"
