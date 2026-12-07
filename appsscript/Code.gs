@@ -51,7 +51,7 @@ var HEADERS = {
 };
 
 var ALIASES = {
-  sku: ['sku', 'codigo', 'codigo interno', 'cod interno', 'cod', 'id', 'id producto', 'referencia', 'ref', 'clave', 'item', 'articulo'],
+  sku: ['sku', 'codigo sku', 'codigo', 'codigo interno', 'cod interno', 'cod', 'id', 'id producto', 'referencia', 'ref', 'clave', 'item', 'articulo'],
   barcode: ['codigo de barras', 'codigo barras', 'cod barras', 'codigo barra', 'barras', 'barcode', 'ean', 'ean13', 'upc', 'cod barra', 'codigo ean'],
   name: ['nombre', 'producto', 'descripcion', 'detalle', 'articulo', 'nombre producto', 'descripcion producto', 'glosa', 'item'],
   stock: ['stock', 'stock actual', 'cantidad', 'cantidad actual', 'existencia', 'existencias', 'saldo', 'inventario', 'qty', 'unidades', 'stock teórico', 'stock teorico'],
