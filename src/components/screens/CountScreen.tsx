@@ -354,35 +354,49 @@ export function CountScreen({ session }: { session: CountSession }) {
       <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <div className="space-y-3.5">
           <Card className="overflow-hidden">
-            <div className="relative border-b border-line bg-gradient-to-br from-brand-soft/70 via-surface to-surface px-4 py-4 sm:px-5">
+            <div className="relative border-b border-line bg-gradient-to-br from-brand-soft/70 via-surface to-surface px-4 py-4 sm:px-5 max-sm:bg-[#8f1d16] max-sm:text-white">
               <div className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-brand/10 blur-2xl" />
               <div className="relative flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="pulse-ring flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-on-brand">
+                  <span className="pulse-ring flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-on-brand max-sm:bg-white max-sm:text-[#8f1d16]">
                     <ScanLine className="h-4.5 w-4.5" />
                   </span>
                   <div>
-                    <p className="text-sm font-bold tracking-tight text-ink">Punto de escaneo</p>
-                    <p className="text-[11px] text-muted">
+                    <p className="text-sm font-bold tracking-tight text-ink max-sm:text-white">Punto de escaneo</p>
+                    <p className="text-[11px] text-muted max-sm:text-white/75">
                       {keyboardEnabled ? 'Cámara, teclado o lector láser' : 'Lector láser listo · teclado desactivado'}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Badge tone={inputFocused ? 'success' : 'neutral'} dot>
+                   <Badge tone={inputFocused ? 'success' : 'neutral'} dot className="max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white">
                     {inputFocused ? 'Lector activo' : 'Toca para activar'}
                   </Badge>
                   {blind ? (
-                    <Badge tone="warning" icon={<EyeOff className="h-3 w-3" />}>
+                     <Badge tone="warning" icon={<EyeOff className="h-3 w-3" />} className="max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white">
                       Ciego
                     </Badge>
                   ) : (
-                    <Badge tone="info" icon={<Eye className="h-3 w-3" />}>
+                     <Badge tone="info" icon={<Eye className="h-3 w-3" />} className="max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white">
                       Guiado
                     </Badge>
                   )}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="mobile-camera-stage group relative mt-3 hidden h-[142px] w-full overflow-hidden rounded-xl border border-white/25 bg-black/20 text-left sm:hidden"
+                aria-label="Abrir cámara para escanear"
+              >
+                <span className="absolute inset-x-5 top-1/2 border-t border-white/75 shadow-[0_0_12px_rgb(255_255_255/0.35)]" />
+                <span className="absolute inset-4 rounded-lg border border-dashed border-white/35" />
+                <span className="absolute inset-x-0 bottom-3 text-center text-[11px] font-semibold text-white/85">
+                  Toca para escanear con la cámara
+                </span>
+                <Camera className="absolute left-1/2 top-1/2 h-8 w-8 -translate-x-1/2 -translate-y-1/2 text-white/80 transition group-active:scale-90" />
+              </button>
 
               <form
                 onSubmit={(event) => {
@@ -418,7 +432,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     enterKeyHint="done"
                     inputMode={keyboardEnabled ? 'text' : 'none'}
                     aria-label="Código de barras"
-                    className="h-14 w-full rounded-2xl border-2 border-brand/30 bg-surface pl-11 pr-10 text-base font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15"
+                    className="h-14 w-full rounded-2xl border-2 border-brand/30 bg-surface pl-11 pr-10 text-base font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 max-sm:border-white/30 max-sm:focus:border-white"
                   />
                   {codeInput ? (
                     <button
@@ -441,7 +455,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                   size="xl"
                   onClick={() => setScannerOpen(true)}
                   aria-label="Abrir cámara"
-                  className="shrink-0 px-4"
+                   className="shrink-0 px-4 max-sm:hidden"
                   icon={<Camera className="h-5 w-5" />}
                 >
                   <span className="hidden sm:inline">Cámara</span>
@@ -450,7 +464,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                   type="submit"
                   size="xl"
                   variant="secondary"
-                  className="hidden shrink-0 px-4 sm:inline-flex"
+                   className="hidden shrink-0 px-4 sm:inline-flex"
                   icon={<ArrowUp className="h-4 w-4 rotate-45" />}
                 >
                   Sumar
@@ -464,8 +478,8 @@ export function CountScreen({ session }: { session: CountSession }) {
                     setKeyboardEnabled((value) => !value);
                     focusInput();
                   }}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition',
+                   className={cn(
+                     'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white',
                     keyboardEnabled
                       ? 'border-brand/30 bg-brand-soft text-brand-strong dark:text-brand'
                       : 'border-line bg-surface text-muted hover:text-ink',
@@ -480,14 +494,14 @@ export function CountScreen({ session }: { session: CountSession }) {
                     setPickerCode('');
                     setPickerOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
+                   className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
                 >
                   <Search className="h-3 w-3" /> Buscar producto
                 </button>
                 <button
                   type="button"
                   onClick={() => openMovement(product ?? null)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
+                   className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
                 >
                   <Repeat2 className="h-3 w-3" /> Movimiento de stock
                 </button>
@@ -587,7 +601,36 @@ export function CountScreen({ session }: { session: CountSession }) {
                     </div>
                   )}
 
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                   <div className="mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid">
+                     <Button
+                       variant="danger"
+                       size="lg"
+                       className="h-12 w-12 rounded-full p-0"
+                       onClick={() => void applyDelta(activeMeta, -1, 'adjust', activeMeta.barcode, 'Resta manual')}
+                       icon={<Minus className="h-5 w-5" />}
+                       aria-label="Restar una unidad"
+                       disabled={activeTotal <= 0}
+                     />
+                     <button
+                       type="button"
+                       onClick={() => openQuantity(activeMeta, 'set')}
+                       className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl border border-line bg-surface-2 px-2 text-ink transition active:scale-[0.98]"
+                       aria-label={`Editar cantidad, ${formatNumber(activeTotal)} ${activeMeta.unit ?? 'unidades'}`}
+                     >
+                       <span className="tabular truncate text-2xl font-bold">{formatNumber(activeTotal)}</span>
+                       <span className="truncate text-[10px] text-muted">{activeMeta.unit ?? 'unidades'}</span>
+                     </button>
+                     <Button
+                       variant="success"
+                       size="lg"
+                       className="h-12 w-12 rounded-full p-0"
+                       onClick={() => void applyDelta(activeMeta, 1, 'manual', activeMeta.barcode, 'Suma manual')}
+                       icon={<Plus className="h-5 w-5" />}
+                       aria-label="Sumar una unidad"
+                     />
+                   </div>
+
+                   <div className="mt-3 grid grid-cols-2 gap-2 max-sm:hidden sm:grid-cols-4">
                     <Button
                       variant="danger"
                       size="lg"
