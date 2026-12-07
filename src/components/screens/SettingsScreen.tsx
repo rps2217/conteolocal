@@ -51,6 +51,13 @@ import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
 import { parseExcelCatalog } from '../../lib/excelCatalog';
+import {
+  canManageConnection,
+  canPublishCatalog,
+  ROLE_DESCRIPTION,
+  ROLE_LABEL,
+} from '../../lib/permissions';
+import type { UserRole } from '../../types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -65,6 +72,7 @@ export function SettingsScreen() {
     apiUrl: config.apiUrl,
     token: config.token,
     userName: config.userName,
+    role: config.role,
     deviceName: config.deviceName,
     catalogSheet: config.catalogSheet,
   });
@@ -112,6 +120,7 @@ export function SettingsScreen() {
 
   const identityDirty =
     draft.userName.trim() !== config.userName ||
+    draft.role !== config.role ||
     draft.deviceName.trim() !== config.deviceName;
   const connectionDirty =
     draft.apiUrl.trim() !== config.apiUrl ||
@@ -125,6 +134,7 @@ export function SettingsScreen() {
       apiUrl: next.apiUrl.trim(),
       token: next.token.trim(),
       userName: next.userName.trim(),
+      role: next.role,
       deviceName: next.deviceName.trim(),
       catalogSheet: next.catalogSheet,
     });
@@ -136,6 +146,10 @@ export function SettingsScreen() {
   };
 
   const testConnection = async () => {
+    if (!canManageConnection(config.role)) {
+      toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede gestionar la conexión.');
+      return;
+    }
     setError(null);
     setTesting(true);
     try {
@@ -251,6 +265,10 @@ export function SettingsScreen() {
   };
 
   const importExcelCatalog = async (file: File) => {
+    if (!canPublishCatalog(config.role)) {
+      toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede publicar catálogos.');
+      return;
+    }
     setError(null);
     setSyncing(true);
     try {
@@ -453,6 +471,16 @@ export function SettingsScreen() {
                 placeholder="Ej. PDA bodega 02"
                 icon={<Smartphone className="h-4 w-4" />}
               />
+              <Select
+                label="Rol en ConteoPro"
+                value={draft.role}
+                onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
+                options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
+                  value,
+                  label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
+                }))}
+                hint="Se guarda en este dispositivo y controla las acciones administrativas."
+              />
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[10px] text-muted">
                   Se guarda sólo en este dispositivo y viaja con cada evento.
@@ -521,6 +549,7 @@ export function SettingsScreen() {
                 label="URL del Web App"
                 value={draft.apiUrl}
                 onChange={(event) => setDraft((current) => ({ ...current, apiUrl: event.target.value }))}
+                disabled={!canManageConnection(config.role)}
                 placeholder="https://script.google.com/macros/s/…/exec"
                 icon={<Link2 className="h-4 w-4" />}
                 autoCapitalize="off"
@@ -532,6 +561,7 @@ export function SettingsScreen() {
                 label="Token"
                 value={draft.token}
                 onChange={(event) => setDraft((current) => ({ ...current, token: event.target.value }))}
+                disabled={!canManageConnection(config.role)}
                 placeholder="Token generado por configurar()"
                 icon={<KeyRound className="h-4 w-4" />}
                 autoCapitalize="off"
@@ -539,7 +569,7 @@ export function SettingsScreen() {
                 spellCheck={false}
               />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} icon={<Cloud className="h-4 w-4" />}>
+                <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} disabled={!canManageConnection(config.role)} icon={<Cloud className="h-4 w-4" />}>
                   Probar conexión
                 </Button>
                 <Button size="sm" loading={syncing} onClick={() => void syncCatalog()} icon={<RefreshCw className="h-4 w-4" />}>
@@ -608,6 +638,7 @@ export function SettingsScreen() {
                     size="sm"
                     onClick={() => void copyScript()}
                     loading={copyingScript}
+                    disabled={!canManageConnection(config.role)}
                     icon={<Copy className="h-4 w-4" />}
                   >
                     Copiar Code.gs
@@ -624,7 +655,7 @@ export function SettingsScreen() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty} icon={<Save className="h-4 w-4" />}>
+                <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty || !canManageConnection(config.role)} icon={<Save className="h-4 w-4" />}>
                   Guardar conexión
                 </Button>
                 <Button

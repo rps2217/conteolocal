@@ -3,6 +3,7 @@ export type SessionStatus = 'open' | 'closed';
 export type EventKind = 'scan' | 'manual' | 'adjust';
 export type MovementKind = 'venta' | 'ingreso' | 'ajuste';
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type UserRole = 'admin' | 'supervisor' | 'operator';
 
 export interface CatalogProduct {
   sku: string;
@@ -74,6 +75,7 @@ export interface AppConfig {
   apiUrl: string;
   token: string;
   userName: string;
+  role: UserRole;
   deviceName: string;
   theme: ThemeMode;
   sound: boolean;

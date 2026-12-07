@@ -9,6 +9,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   apiUrl: DEFAULT_APPS_SCRIPT_URL,
   token: '',
   userName: '',
+  role: 'admin',
   deviceName: '',
   theme: 'system',
   sound: true,
@@ -26,9 +27,11 @@ export function loadConfig(): AppConfig {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw) as Partial<AppConfig>;
+    const role = parsed.role === 'supervisor' || parsed.role === 'operator' ? parsed.role : 'admin';
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
+      role,
       // Las configuraciones antiguas podían tener la URL vacía. En ese caso
       // usamos la implementación integrada de ConteoPro.
       apiUrl: parsed.apiUrl?.trim() || DEFAULT_APPS_SCRIPT_URL,

@@ -40,6 +40,7 @@ import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
 import { loadConfig, saveConfig } from '../lib/storage';
 import { toast } from '../lib/toast';
 import { DEFAULT_CONFIG } from '../lib/storage';
+import { canCloseSession, canDeleteSession } from '../lib/permissions';
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -606,6 +607,9 @@ class AppStore {
   ): Promise<CountSession | null> {
     const session = this.state.sessions.find((item) => item.id === sessionId);
     if (!session) return null;
+    if (patch.status !== undefined && !canCloseSession(this.state.config.role)) {
+      throw new Error('El rol Operador no puede cerrar ni reabrir conteos.');
+    }
     const now = Date.now();
     const next: CountSession = {
       ...session,
@@ -619,6 +623,9 @@ class AppStore {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
+    if (!canDeleteSession(this.state.config.role)) {
+      throw new Error('Solo un administrador puede eliminar sesiones.');
+    }
     const session = this.state.sessions.find((item) => item.id === sessionId);
     if (!session) return;
     const now = Date.now();

@@ -32,6 +32,7 @@ import { go } from '../../lib/router';
 import { copyText, formatDateLong, formatDateTime, formatNumber, relativeTime } from '../../lib/format';
 import { movementLabel } from '../../lib/aggregation';
 import { toast } from '../../lib/toast';
+import { canCloseSession, canDeleteSession, canManageConnection } from '../../lib/permissions';
 
 export function SessionSettingsScreen({ session }: { session: CountSession }) {
   const state = useApp();
@@ -330,19 +331,19 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
           subtitle="Archiva los resultados en Google Sheets o controla el estado de la sesión."
         />
         <div className="grid gap-2 p-4 sm:grid-cols-3">
-          {session.status === 'open' ? (
-            <Button variant="secondary" onClick={() => void closeSession()} icon={<Lock className="h-4 w-4" />}>
-              Cerrar conteo
-            </Button>
-          ) : (
-            <Button variant="secondary" onClick={() => void reopenSession()} icon={<Undo2 className="h-4 w-4" />}>
-              Reabrir conteo
-            </Button>
+            {session.status === 'open' ? (
+              <Button variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-4 w-4" />}>
+                Cerrar conteo
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<Undo2 className="h-4 w-4" />}>
+                Reabrir conteo
+              </Button>
           )}
           <Button
             onClick={() => void archive()}
             loading={busy}
-            disabled={state.config.demo || !state.config.apiUrl}
+            disabled={state.config.demo || !state.config.apiUrl || !canManageConnection(state.config.role)}
             icon={<Archive className="h-4 w-4" />}
           >
             Archivar en Sheets
@@ -375,7 +376,7 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
             Si sólo necesitas bloquear nuevas lecturas, usa «Cerrar conteo». Eliminar no borra el
             historial local de auditoría, pero sí oculta la sesión en la lista y en la nube.
           </p>
-          <Button variant="danger" size="sm" onClick={() => void remove()} icon={<Trash2 className="h-4 w-4" />}>
+          <Button variant="danger" size="sm" onClick={() => void remove()} disabled={!canDeleteSession(state.config.role)} icon={<Trash2 className="h-4 w-4" />}>
             Eliminar sesión
           </Button>
         </div>

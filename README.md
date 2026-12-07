@@ -136,6 +136,18 @@ Oculta el stock teórico y las diferencias hasta la cuadratura. Reduce el sesgo 
 
 Desde la pantalla inicial o desde Ajustes puedes cargar un catálogo y sesiones de ejemplo para explorar la app sin conectar Google Sheets. No se sincroniza.
 
+### Roles operativos
+
+En **Ajustes → Operario y dispositivo** puedes seleccionar:
+
+- **Administrador**: configuración, catálogo, conteos, cierre y eliminación de sesiones.
+- **Supervisor**: catálogo, conteos, movimientos, cierre y archivado.
+- **Operador**: lecturas, conteos y sincronización.
+
+Los roles actuales son permisos operativos guardados en cada dispositivo. No sustituyen una
+autenticación de usuarios: cualquier persona con acceso a Ajustes puede cambiar el rol local. La
+autenticación individual y los permisos en Apps Script quedan para la siguiente iteración de seguridad.
+
 ---
 
 ## 5. Arquitectura

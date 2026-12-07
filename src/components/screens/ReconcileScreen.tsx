@@ -34,6 +34,7 @@ import { buildReconciliation, filterReconciliation, formatDelta } from '../../li
 import { downloadFile, formatDateTime, formatNumber, formatSigned, percent, safeFilename, toCsv } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
+import { canCloseSession, canManageConnection } from '../../lib/permissions';
 
 const STATUS: Record<ReconStatus, { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' | 'info' }> = {
   ok: { label: 'Cuadra', tone: 'success' },
@@ -315,11 +316,11 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
               Imprimir
             </Button>
             {session.status === 'open' ? (
-              <Button size="sm" variant="secondary" onClick={() => void closeSession()} icon={<Lock className="h-3.5 w-3.5" />}>
+              <Button size="sm" variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-3.5 w-3.5" />}>
                 Cerrar conteo
               </Button>
             ) : (
-              <Button size="sm" variant="secondary" onClick={() => void reopenSession()} icon={<RotateCcw className="h-3.5 w-3.5" />}>
+              <Button size="sm" variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<RotateCcw className="h-3.5 w-3.5" />}>
                 Reabrir
               </Button>
             )}
@@ -327,7 +328,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
               size="sm"
               onClick={() => void archive()}
               loading={busy}
-              disabled={state.config.demo || !state.config.apiUrl}
+              disabled={state.config.demo || !state.config.apiUrl || !canManageConnection(state.config.role)}
               icon={<Archive className="h-3.5 w-3.5" />}
               title={
                 state.config.demo || !state.config.apiUrl
