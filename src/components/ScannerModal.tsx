@@ -42,6 +42,7 @@ export function ScannerModal({
   const [torchOn, setTorchOn] = useState(false);
   const [manual, setManual] = useState(false);
   const [manualCode, setManualCode] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const onScanRef = useRef(onScan);
   const onCloseRef = useRef(onClose);
   onScanRef.current = onScan;
@@ -57,6 +58,12 @@ export function ScannerModal({
 
     const start = async () => {
       try {
+        if (!window.isSecureContext) {
+          throw new Error('La cámara requiere HTTPS. Abre la app desde una dirección segura.');
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Este navegador no permite acceder a la cámara. Usa Chrome o Safari actualizado.');
+        }
         const module = await import('html5-qrcode');
         if (cancelled) return;
         // El contenedor debe existir antes de inicializar la cámara.
@@ -151,7 +158,7 @@ export function ScannerModal({
         }
       }
     };
-  }, [open, facing, regionId, continuous]);
+  }, [open, facing, regionId, continuous, retryKey]);
 
   const toggleTorch = async () => {
     const instance = instanceRef.current;
@@ -247,6 +254,18 @@ export function ScannerModal({
                   <p className="text-[11px] text-slate-400">
                     Usa el lector de la PDA o ingresa el código manualmente.
                   </p>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setError(null);
+                      setStatus('starting');
+                      setRetryKey((value) => value + 1);
+                    }}
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    Reintentar cámara
+                  </Button>
                 </>
               ) : (
                 <>
