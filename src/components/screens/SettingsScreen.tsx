@@ -39,6 +39,7 @@ import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
 import {
+  type CatalogMeta,
   fetchCatalogMeta,
   listSheets,
   ping,
@@ -74,6 +75,7 @@ export function SettingsScreen() {
     spreadsheet: string;
     version: string;
     supportsCatalogUpload: boolean;
+    catalog: CatalogMeta | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyingScript, setCopyingScript] = useState(false);
@@ -141,11 +143,19 @@ export function SettingsScreen() {
       if (!connection.url) throw new Error('Pega primero la URL /exec de Apps Script.');
       const info = await ping(connection);
       const list = await listSheets(connection);
+      let catalog: CatalogMeta | null = null;
+      try {
+        catalog = await fetchCatalogMeta(connection, 'CONTEOPRO_CATALOGO');
+      } catch {
+        // Un backend anterior puede no tener catalog_meta o la pestaña aún
+        // puede no existir. La conexión principal sigue siendo válida.
+      }
       setSheets(list);
       setConnectionInfo({
         spreadsheet: info.spreadsheet,
         version: info.version,
         supportsCatalogUpload: info.supportsCatalogUpload,
+        catalog,
       });
       const candidate =
         draft.catalogSheet ||
@@ -555,6 +565,9 @@ export function SettingsScreen() {
                   <span className="truncate">
                     {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
                     {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
+                    {connectionInfo.catalog
+                      ? ` · catálogo: ${connectionInfo.catalog.total} productos`
+                      : ''}
                   </span>
                 </div>
               ) : null}
