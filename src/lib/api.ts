@@ -346,7 +346,14 @@ export async function uploadCatalog(
 ): Promise<CatalogSyncInfo> {
   const json = await request(connection, 'POST', 'catalog_upload', {}, {
     sheet,
-    products,
+    // No enviamos metadatos innecesarios ni barcodes duplicados: reduce el
+    // tamaño de la petición para catálogos grandes.
+    products: products.map(({ sku, name, provider, expectedQty }) => ({
+      sku,
+      name,
+      provider,
+      expectedQty,
+    })),
   });
   return {
     sheet: asString(json.sheet, sheet),

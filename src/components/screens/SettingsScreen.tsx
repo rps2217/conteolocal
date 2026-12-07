@@ -239,9 +239,20 @@ export function SettingsScreen() {
         fetchedAt: Date.now(),
       };
       await store.importLocalCatalog(result.products, info);
-      if (!config.demo && config.apiUrl && config.token) {
+      const connection = {
+        url: draft.apiUrl.trim(),
+        token: draft.token.trim(),
+      };
+      if (connection.url && connection.token) {
+        // Usa el formulario actual, aunque el usuario todavía no haya
+        // pulsado «Guardar conexión».
+        store.updateConfig({
+          apiUrl: connection.url,
+          token: connection.token,
+          catalogSheet: 'CONTEOPRO_CATALOGO',
+        });
         const cloudInfo = await uploadCatalog(
-          { url: config.apiUrl, token: config.token },
+          connection,
           result.products,
           'CONTEOPRO_CATALOGO',
         );
@@ -250,12 +261,15 @@ export function SettingsScreen() {
       }
       toast.success(
         'Catálogo Excel cargado',
-        !config.demo && config.apiUrl && config.token
+        connection.url && connection.token
           ? `${result.products.length} productos publicados. Ya están disponibles en tus otros equipos.`
-          : `${result.products.length} productos desde ${file.name}. En modo demo quedan solo en este equipo.`,
+          : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
       );
     } catch (caught) {
-      const message = caught instanceof Error ? caught.message : String(caught);
+      const rawMessage = caught instanceof Error ? caught.message : String(caught);
+      const message = /catalog_upload|Acción desconocida/i.test(rawMessage)
+        ? 'El Apps Script desplegado es antiguo. Copia el Code.gs actualizado, guarda el proyecto y crea una nueva versión de la misma implementación.'
+        : rawMessage;
       setError(message);
       toast.error('No se pudo cargar el Excel', message);
     } finally {
@@ -645,7 +659,8 @@ export function SettingsScreen() {
                 Se leen las columnas <strong className="text-ink">Código SKU</strong>,{' '}
                 <strong className="text-ink">Descripción</strong>,{' '}
                 <strong className="text-ink">Proveedor</strong> y{' '}
-                <strong className="text-ink">Stock</strong>. La columna A puede estar vacía.
+                <strong className="text-ink">Stock</strong>. La columna A puede estar vacía. Con
+                URL y token guardados, el archivo se publica automáticamente para los móviles.
               </p>
             </div>
             <Button

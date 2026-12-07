@@ -120,6 +120,10 @@ no es necesario repetir la importación en cada dispositivo.
 
 Si estás en modo demo o sin token, el archivo queda solamente en ese dispositivo.
 
+> Para habilitar esta publicación, el Web App debe tener la versión actual de `Code.gs` (v1.1.0).
+> Copia el archivo actualizado desde Ajustes, guarda el proyecto en Apps Script y crea una nueva
+> versión de la misma implementación. La URL `/exec` no cambia.
+
 ### Conteo a ciego
 
 Oculta el stock teórico y las diferencias hasta la cuadratura. Reduce el sesgo del conteo y mejora la confiabilidad de la auditoría.
