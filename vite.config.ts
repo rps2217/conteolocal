@@ -23,6 +23,8 @@ export default defineConfig({
         theme_color: '#0b1220',
         background_color: '#0b1220',
         display: 'standalone',
+        id: base,
+        prefer_related_applications: false,
         orientation: 'any',
         scope: base,
         start_url: base,

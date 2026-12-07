@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -45,6 +45,11 @@ import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
 import { parseExcelCatalog } from '../../lib/excelCatalog';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export function SettingsScreen() {
   const state = useApp();
   const confirm = useConfirm();
@@ -62,8 +67,31 @@ export function SettingsScreen() {
   const [connectionInfo, setConnectionInfo] = useState<{ spreadsheet: string; version: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyingScript, setCopyingScript] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installed, setInstalled] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const excelRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    setInstalled(standalone);
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstalled(true);
+      setInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
 
   const scriptUrl = useMemo(() => {
     const base = import.meta.env.BASE_URL ?? '/';
@@ -150,6 +178,14 @@ export function SettingsScreen() {
     } finally {
       setCopyingScript(false);
     }
+  };
+
+  const installApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') toast.success('ConteoPro instalado', 'Ya puedes abrirlo desde la pantalla de inicio.');
+    setInstallPrompt(null);
   };
 
   const exportBackup = async () => {
@@ -690,6 +726,16 @@ export function SettingsScreen() {
               subtitle="Funciona como app, incluso sin señal."
             />
             <div className="space-y-2 p-4 text-[11px] text-muted">
+              {installed ? (
+                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2.5 text-success">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span className="font-semibold">ConteoPro ya está instalado como aplicación.</span>
+                </div>
+              ) : installPrompt ? (
+                <Button block onClick={() => void installApp()} icon={<Download className="h-4 w-4" />}>
+                  Instalar ConteoPro
+                </Button>
+              ) : null}
               <p className="flex items-start gap-2">
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
                 <span>{installHint}</span>
