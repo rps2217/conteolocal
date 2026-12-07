@@ -798,6 +798,11 @@ class AppStore {
     this.syncing = true;
     this.set({ phase: 'syncing', syncError: null });
     try {
+      // En un equipo nuevo, trae el catálogo publicado por el PC antes de
+      // intentar comenzar a contar. Así no hace falta repetir la importación.
+      if (this.state.products.length === 0 || !this.state.catalogAt) {
+        await this.syncCatalog();
+      }
       await this.flushOutbox();
       await this.pullRemote();
       const now = Date.now();
