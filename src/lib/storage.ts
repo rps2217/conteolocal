@@ -2,9 +2,11 @@ import type { AppConfig } from '../types';
 
 const CONFIG_KEY = 'conteopro.config.v1';
 const DEVICE_KEY = 'conteopro.device.v1';
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwfnsmXOv5GOtIRJ8om4UE6VzWY6CJtWuw9BdwSDNMlsJE4NbMEl6Ev5Nd7DqTo6FJ9/exec';
 
 export const DEFAULT_CONFIG: AppConfig = {
-  apiUrl: '',
+  apiUrl: DEFAULT_APPS_SCRIPT_URL,
   token: '',
   userName: '',
   deviceName: '',
@@ -24,7 +26,13 @@ export function loadConfig(): AppConfig {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw) as Partial<AppConfig>;
-    return { ...DEFAULT_CONFIG, ...parsed };
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      // Las configuraciones antiguas podían tener la URL vacía. En ese caso
+      // usamos la implementación integrada de ConteoPro.
+      apiUrl: parsed.apiUrl?.trim() || DEFAULT_APPS_SCRIPT_URL,
+    };
   } catch {
     return { ...DEFAULT_CONFIG };
   }

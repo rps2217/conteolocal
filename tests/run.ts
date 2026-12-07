@@ -368,6 +368,7 @@ test('normalizeJoinCode limpia guiones y sessionCode evita colisiones', () => {
 });
 
 test('DEFAULT_CONFIG está en español y sin conexión', () => {
+  assert.match(DEFAULT_CONFIG.apiUrl, /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/);
   assert.equal(DEFAULT_CONFIG.demo, false);
   assert.equal(DEFAULT_CONFIG.onboarded, false);
   assert.equal(DEFAULT_CONFIG.theme, 'system');
