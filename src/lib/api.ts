@@ -394,6 +394,25 @@ export async function fetchCatalogMeta(
   };
 }
 
+export async function verifyCatalogPublication(
+  connection: ApiConnection,
+  expectedTotal: number,
+  sheet = 'CONTEOPRO_CATALOGO',
+): Promise<CatalogMeta> {
+  const remote = await fetchCatalogMeta(connection, sheet);
+  if (remote.total !== expectedTotal) {
+    throw new ApiError(
+      `Publicación incompleta: Apps Script informa ${remote.total} productos y se esperaban ${expectedTotal}.`,
+    );
+  }
+  if (!remote.version) {
+    throw new ApiError(
+      'El catálogo se escribió, pero el backend no devolvió una versión verificable. Actualiza Code.gs.',
+    );
+  }
+  return remote;
+}
+
 export async function pullChanges(
   connection: ApiConnection,
   sinceRev: number,

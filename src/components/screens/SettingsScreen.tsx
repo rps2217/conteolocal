@@ -38,7 +38,7 @@ import { Segmented } from '../ui/Segmented';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
-import { listSheets, ping, uploadCatalog } from '../../lib/api';
+import { listSheets, ping, uploadCatalog, verifyCatalogPublication } from '../../lib/api';
 import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
@@ -270,13 +270,23 @@ export function SettingsScreen() {
           result.products,
           'CONTEOPRO_CATALOGO',
         );
-        await store.importLocalCatalog(result.products, cloudInfo);
+        const verified = await verifyCatalogPublication(
+          connection,
+          result.products.length,
+          cloudInfo.sheet,
+        );
+        await store.importLocalCatalog(result.products, {
+          ...cloudInfo,
+          version: verified.version,
+          publishedAt: verified.publishedAt,
+          source: 'excel-cloud',
+        });
         store.updateConfig({ catalogSheet: cloudInfo.sheet });
       }
       toast.success(
         'Catálogo Excel cargado',
         connection.url && connection.token
-          ? `${result.products.length} productos publicados. Ya están disponibles en tus otros equipos.`
+          ? `${result.products.length} productos publicados y verificados. Ya están disponibles en tus otros equipos.`
           : config.demo
             ? `${result.products.length} productos locales. Sal del modo demo para publicarlos en la nube.`
             : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
