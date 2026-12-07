@@ -38,7 +38,13 @@ import { Segmented } from '../ui/Segmented';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
-import { listSheets, ping, uploadCatalog, verifyCatalogPublication } from '../../lib/api';
+import {
+  fetchCatalogMeta,
+  listSheets,
+  ping,
+  uploadCatalog,
+  verifyCatalogPublication,
+} from '../../lib/api';
 import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
@@ -239,6 +245,36 @@ export function SettingsScreen() {
     setSyncing(true);
     try {
       const result = await parseExcelCatalog(file);
+      if (result.duplicateSkus.length) {
+        const proceed = await confirm({
+          title: 'SKU duplicados detectados',
+          message: `El archivo contiene ${result.duplicateSkus.length} SKU repetidos. Se publicarán como filas separadas y podrían alterar el conteo. ¿Quieres continuar?`,
+          confirmLabel: 'Continuar',
+          variant: 'warning',
+        });
+        if (!proceed) return;
+      }
+      const connection = {
+        url: draft.apiUrl.trim(),
+        token: draft.token.trim(),
+      };
+      if (!config.demo && connection.url && connection.token) {
+        try {
+          const current = await fetchCatalogMeta(connection, 'CONTEOPRO_CATALOGO');
+          if (current.total > 0) {
+            const proceed = await confirm({
+              title: 'Reemplazar catálogo publicado',
+              message: `CONTEOPRO_CATALOGO contiene ${current.total} productos. El nuevo Excel reemplazará esas filas y quedará disponible para todos los equipos.`,
+              confirmLabel: 'Reemplazar',
+              variant: 'warning',
+            });
+            if (!proceed) return;
+          }
+        } catch {
+          // La publicación posterior mostrará el error si el backend aún no
+          // tiene catalog_meta o no está disponible.
+        }
+      }
       const info = {
         sheet: result.sheet,
         headers: result.headers,
@@ -253,10 +289,6 @@ export function SettingsScreen() {
         duplicateSkus: result.duplicateSkus,
       };
       await store.importLocalCatalog(result.products, info);
-      const connection = {
-        url: draft.apiUrl.trim(),
-        token: draft.token.trim(),
-      };
       if (!config.demo && connection.url && connection.token) {
         // Usa el formulario actual, aunque el usuario todavía no haya
         // pulsado «Guardar conexión».
@@ -291,10 +323,10 @@ export function SettingsScreen() {
             ? `${result.products.length} productos locales. Sal del modo demo para publicarlos en la nube.`
             : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
       );
-      if (result.duplicateSkus.length || result.emptyStockRows) {
-        toast.error(
+      if (result.emptyStockRows) {
+        toast.warning(
           'Revisa el Excel',
-          `${result.duplicateSkus.length} SKU duplicados y ${result.emptyStockRows} filas sin stock.`,
+          `${result.emptyStockRows} filas no tenían stock; se importaron con valor 0.`,
         );
       }
     } catch (caught) {
