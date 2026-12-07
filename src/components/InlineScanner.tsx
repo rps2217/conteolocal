@@ -20,6 +20,9 @@ export function InlineScanner({
   const lastScanRef = useRef({ code: '', at: 0 });
   const [facing, setFacing] = useState(initialFacing);
   const [paused, setPaused] = useState(false);
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState === 'visible',
+  );
   const [status, setStatus] = useState<'starting' | 'running' | 'paused' | 'error'>('starting');
   const [error, setError] = useState<string | null>(null);
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -27,7 +30,13 @@ export function InlineScanner({
   onScanRef.current = onScan;
 
   useEffect(() => {
-    if (!enabled || paused) {
+    const onVisibilityChange = () => setPageVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || paused || !pageVisible) {
       setStatus(paused ? 'paused' : 'starting');
       return;
     }
@@ -108,10 +117,10 @@ export function InlineScanner({
         }
       }
     };
-  }, [enabled, paused, facing, regionId]);
+  }, [enabled, paused, pageVisible, facing, regionId]);
 
   useEffect(() => {
-    if (!enabled || paused || status !== 'running') {
+    if (!enabled || paused || !pageVisible || status !== 'running') {
       setWakeLockActive(false);
       return;
     }
@@ -160,7 +169,7 @@ export function InlineScanner({
       if (handle && !handle.released) void handle.release().catch(() => undefined);
       handle = null;
     };
-  }, [enabled, paused, status]);
+  }, [enabled, paused, pageVisible, status]);
 
   if (!enabled) return null;
 
