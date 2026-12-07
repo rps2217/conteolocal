@@ -88,6 +88,12 @@ export function CreateSessionModal({
       setError('Escribe un nombre para el conteo.');
       return;
     }
+    if (products.length === 0) {
+      setError(
+        'No hay catálogo cargado en este dispositivo. En modo demo, ve a Ajustes → Cargar demo y vuelve a intentar.',
+      );
+      return;
+    }
     if (scoped.length === 0) {
       setError('No hay productos que coincidan con el alcance. Ajusta el filtro o déjalo vacío.');
       return;
@@ -208,7 +214,7 @@ export function CreateSessionModal({
           </div>
         ) : null}
 
-        <div className="rounded-2xl border border-line bg-surface-2 p-3">
+         <div className="rounded-2xl border border-line bg-surface-2 p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-ink">
               <PackageSearch className="h-4 w-4 text-brand" />
