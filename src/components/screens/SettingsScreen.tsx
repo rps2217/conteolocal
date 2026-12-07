@@ -64,7 +64,11 @@ export function SettingsScreen() {
   const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [connectionInfo, setConnectionInfo] = useState<{ spreadsheet: string; version: string } | null>(null);
+  const [connectionInfo, setConnectionInfo] = useState<{
+    spreadsheet: string;
+    version: string;
+    supportsCatalogUpload: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyingScript, setCopyingScript] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -132,13 +136,22 @@ export function SettingsScreen() {
       const info = await ping(connection);
       const list = await listSheets(connection);
       setSheets(list);
-      setConnectionInfo({ spreadsheet: info.spreadsheet, version: info.version });
+      setConnectionInfo({
+        spreadsheet: info.spreadsheet,
+        version: info.version,
+        supportsCatalogUpload: info.supportsCatalogUpload,
+      });
       const candidate =
         draft.catalogSheet ||
         list.find((sheet) => !sheet.name.startsWith('_') && !sheet.name.startsWith('CONTEO_'))?.name ||
         '';
       if (candidate && !draft.catalogSheet) setDraft((current) => ({ ...current, catalogSheet: candidate }));
-      toast.success('Conexión verificada', `${info.spreadsheet} · v${info.version}`);
+      toast.success(
+        'Conexión verificada',
+        info.supportsCatalogUpload
+          ? `${info.spreadsheet} · v${info.version}`
+          : `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para publicar Excel.`,
+      );
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);
       setError(message);
@@ -237,13 +250,14 @@ export function SettingsScreen() {
         },
         total: result.products.length,
         fetchedAt: Date.now(),
+        duplicateSkus: result.duplicateSkus,
       };
       await store.importLocalCatalog(result.products, info);
       const connection = {
         url: draft.apiUrl.trim(),
         token: draft.token.trim(),
       };
-      if (connection.url && connection.token) {
+      if (!config.demo && connection.url && connection.token) {
         // Usa el formulario actual, aunque el usuario todavía no haya
         // pulsado «Guardar conexión».
         store.updateConfig({
@@ -263,8 +277,16 @@ export function SettingsScreen() {
         'Catálogo Excel cargado',
         connection.url && connection.token
           ? `${result.products.length} productos publicados. Ya están disponibles en tus otros equipos.`
-          : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
+          : config.demo
+            ? `${result.products.length} productos locales. Sal del modo demo para publicarlos en la nube.`
+            : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
       );
+      if (result.duplicateSkus.length || result.emptyStockRows) {
+        toast.error(
+          'Revisa el Excel',
+          `${result.duplicateSkus.length} SKU duplicados y ${result.emptyStockRows} filas sin stock.`,
+        );
+      }
     } catch (caught) {
       const rawMessage = caught instanceof Error ? caught.message : String(caught);
       const message = /catalog_upload|Acción desconocida/i.test(rawMessage)
@@ -479,10 +501,18 @@ export function SettingsScreen() {
                 </div>
               ) : null}
               {connectionInfo ? (
-                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-[11px] text-success">
+                <div
+                  className={cn(
+                    'flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px]',
+                    connectionInfo.supportsCatalogUpload
+                      ? 'border-success/25 bg-success-soft text-success'
+                      : 'border-warning/25 bg-warning-soft text-warning',
+                  )}
+                >
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span className="truncate">
                     {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
+                    {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
                   </span>
                 </div>
               ) : null}
@@ -682,11 +712,29 @@ export function SettingsScreen() {
                 if (file) void importExcelCatalog(file);
               }}
             />
-            {state.catalogInfo ? (
-              <p className="text-[10px] text-muted">
-                Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
-                · {state.catalogInfo.sheet}
-              </p>
+              {state.catalogInfo ? (
+              <div className="space-y-1 text-[10px] text-muted">
+                <p>
+                  Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
+                  · {state.catalogInfo.sheet}
+                </p>
+                <p>
+                  {state.catalogInfo.source === 'excel-cloud'
+                    ? 'Publicado en Sheets'
+                    : state.catalogInfo.source === 'sheets'
+                      ? 'Sincronizado desde Sheets'
+                    : state.catalogInfo.sheet === 'Demo'
+                      ? 'Solo local · modo demo'
+                      : 'Disponible localmente'}
+                  {state.catalogInfo.version ? ` · versión ${state.catalogInfo.version}` : ''}
+                  {state.catalogInfo.publishedAt ? ` · ${formatDateTime(state.catalogInfo.publishedAt)}` : ''}
+                </p>
+                {state.catalogInfo.duplicateSkus?.length ? (
+                  <p className="text-warning">
+                    {state.catalogInfo.duplicateSkus.length} SKU duplicados detectados en el origen.
+                  </p>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </Card>

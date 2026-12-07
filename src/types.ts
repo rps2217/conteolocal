@@ -92,6 +92,10 @@ export interface CatalogSyncInfo {
   mapping: Record<string, string | null>;
   total: number;
   fetchedAt: number;
+  version?: number;
+  publishedAt?: number;
+  source?: string;
+  duplicateSkus?: string[];
 }
 
 export interface OutboxItem {

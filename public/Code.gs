@@ -198,6 +198,7 @@ function handle_(action, params, body) {
           spreadsheet: spreadsheet.getName(),
           serverTime: Date.now(),
           tokenRequired: tokenRequired,
+          supportsCatalogUpload: true,
         });
 
       case 'sheets':
@@ -205,6 +206,9 @@ function handle_(action, params, body) {
 
       case 'catalog':
         return json_(getCatalog_(spreadsheet, String(params.sheet || (body && body.sheet) || '')));
+
+      case 'catalog_meta':
+        return json_(getCatalogMeta_(spreadsheet, String(params.sheet || (body && body.sheet) || '')));
 
       case 'catalog_upload':
         return json_(uploadCatalog_(spreadsheet, body || {}));
@@ -273,6 +277,7 @@ function getCatalog_(spreadsheet, requestedSheet) {
   if (!sheet) throw new Error('La planilla no tiene hojas disponibles.');
 
   var values = sheet.getDataRange().getDisplayValues();
+  var catalogMeta = getCatalogMetaValues_(spreadsheet, sheet.getName());
   if (!values.length) {
     return {
       ok: true,
@@ -282,6 +287,8 @@ function getCatalog_(spreadsheet, requestedSheet) {
       total: 0,
       products: [],
       fetchedAt: Date.now(),
+      version: catalogMeta.version,
+      publishedAt: catalogMeta.publishedAt,
     };
   }
 
@@ -324,6 +331,26 @@ function getCatalog_(spreadsheet, requestedSheet) {
     total: products.length,
     products: products,
     fetchedAt: Date.now(),
+    version: catalogMeta.version,
+    publishedAt: catalogMeta.publishedAt,
+  };
+}
+
+function getCatalogMeta_(spreadsheet, requestedSheet) {
+  var catalog = getCatalog_(spreadsheet, requestedSheet);
+  return {
+    ok: true,
+    sheet: catalog.sheet,
+    total: catalog.total,
+    version: catalog.version || 0,
+    publishedAt: catalog.publishedAt,
+  };
+}
+
+function getCatalogMetaValues_(spreadsheet, sheetName) {
+  return {
+    version: toNumber_(getMeta_(spreadsheet, 'catalogVersion:' + sheetName)),
+    publishedAt: toNumber_(getMeta_(spreadsheet, 'catalogPublishedAt:' + sheetName)),
   };
 }
 
@@ -349,6 +376,9 @@ function uploadCatalog_(spreadsheet, body) {
       ];
     });
     appendRows_(sheet, headers, rows);
+    var version = Date.now();
+    setMeta_(spreadsheet, 'catalogVersion:' + name, version);
+    setMeta_(spreadsheet, 'catalogPublishedAt:' + name, version);
     return {
       ok: true,
       sheet: name,
@@ -356,6 +386,8 @@ function uploadCatalog_(spreadsheet, body) {
       mapping: { sku: 'Código SKU', name: 'Descripción', provider: 'Proveedor', stock: 'Stock' },
       total: rows.length,
       fetchedAt: Date.now(),
+      version: version,
+      publishedAt: version,
     };
   } finally {
     lock.releaseLock();
@@ -807,6 +839,16 @@ function setMeta_(spreadsheet, key, value) {
     }
   }
   sheet.appendRow([key, value === null || value === undefined ? '' : String(value)]);
+}
+
+function getMeta_(spreadsheet, key) {
+  var sheet = spreadsheet.getSheetByName(SHEETS.meta);
+  if (!sheet || sheet.getLastRow() < 2) return '';
+  var values = sheet.getDataRange().getValues();
+  for (var r = 1; r < values.length; r += 1) {
+    if (String(values[r][0]) === key) return values[r][1];
+  }
+  return '';
 }
 
 function toNumber_(value) {

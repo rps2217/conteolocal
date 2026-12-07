@@ -38,6 +38,13 @@ export interface PushPayload {
   movements: StockMovement[];
 }
 
+export interface CatalogMeta {
+  sheet: string;
+  total: number;
+  version: number;
+  publishedAt?: number;
+}
+
 export interface PushResult {
   rev: number;
   acked: { sessions: string[]; counts: string[]; movements: string[] };
@@ -296,6 +303,7 @@ export async function ping(connection: ApiConnection): Promise<{
   spreadsheet: string;
   serverTime: number;
   tokenRequired: boolean;
+  supportsCatalogUpload: boolean;
 }> {
   const json = await request(connection, 'GET', 'ping');
   return {
@@ -304,6 +312,7 @@ export async function ping(connection: ApiConnection): Promise<{
     spreadsheet: asString(json.spreadsheet),
     serverTime: asNumber(json.serverTime, Date.now()),
     tokenRequired: asBoolean(json.tokenRequired, false),
+    supportsCatalogUpload: asBoolean(json.supportsCatalogUpload, false),
   };
 }
 
@@ -335,6 +344,9 @@ export async function fetchCatalog(
     mapping,
     total: asNumber(json.total, products.length),
     fetchedAt: asNumber(json.fetchedAt, Date.now()),
+    version: json.version == null ? undefined : asNumber(json.version),
+    publishedAt: json.publishedAt == null ? undefined : asNumber(json.publishedAt),
+    source: asString(json.source, 'sheets'),
   };
   return { products, info };
 }
@@ -363,6 +375,22 @@ export async function uploadCatalog(
       : {}) as Record<string, string | null>,
     total: asNumber(json.total, products.length),
     fetchedAt: asNumber(json.fetchedAt, Date.now()),
+    version: asNumber(json.version, Date.now()),
+    publishedAt: asNumber(json.publishedAt, Date.now()),
+    source: 'excel-cloud',
+  };
+}
+
+export async function fetchCatalogMeta(
+  connection: ApiConnection,
+  sheet = '',
+): Promise<CatalogMeta> {
+  const json = await request(connection, 'GET', 'catalog_meta', sheet ? { sheet } : {});
+  return {
+    sheet: asString(json.sheet, sheet),
+    total: asNumber(json.total),
+    version: asNumber(json.version),
+    publishedAt: json.publishedAt == null ? undefined : asNumber(json.publishedAt),
   };
 }
 

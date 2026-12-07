@@ -5,6 +5,8 @@ export type ExcelCatalogResult = {
   sheet: string;
   headers: string[];
   sourceRows: number;
+  duplicateSkus: string[];
+  emptyStockRows: number;
 };
 
 function normalizeHeader(value: unknown): string {
@@ -66,11 +68,16 @@ export async function parseExcelCatalog(file: File): Promise<ExcelCatalogResult>
   if (stockColumn < 0) throw new Error('No encontré la columna «Stock».');
 
   const products: CatalogProduct[] = [];
+  const duplicateCounts = new Map<string, number>();
+  let emptyStockRows = 0;
   for (const row of rows.slice(headerRowIndex + 1)) {
     const sku = text(row[skuColumn]);
     if (!sku) continue;
     const name = text(row[nameColumn]) || sku;
-    const stock = number(row[stockColumn]);
+    const stockValue = text(row[stockColumn]);
+    const stock = number(stockValue);
+    if (!stockValue) emptyStockRows += 1;
+    duplicateCounts.set(sku, (duplicateCounts.get(sku) ?? 0) + 1);
     products.push({
       sku,
       name,
@@ -87,5 +94,9 @@ export async function parseExcelCatalog(file: File): Promise<ExcelCatalogResult>
     sheet: sheetName,
     headers: headerRow.map(text),
     sourceRows: rows.length - headerRowIndex - 1,
+    duplicateSkus: [...duplicateCounts.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([sku]) => sku),
+    emptyStockRows,
   };
 }

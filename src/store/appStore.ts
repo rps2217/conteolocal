@@ -27,6 +27,7 @@ import {
 } from '../lib/db';
 import {
   archiveSession as archiveSessionApi,
+  fetchCatalogMeta,
   fetchCatalog,
   fetchSessionByCode,
   pullChanges,
@@ -374,6 +375,7 @@ class AppStore {
     if (removed.length) await dbDeleteMany('products', removed);
     await metaSet('catalogAt', info.fetchedAt);
     await metaSet('catalogInfo', info);
+    await metaSet('catalogCheckedAt', Date.now());
     const config2 = this.updateConfig({ catalogSheet: info.sheet });
     this.set({
       config: config2,
@@ -389,6 +391,7 @@ class AppStore {
     await dbPutMany('products', products);
     await metaSet('catalogAt', info.fetchedAt);
     await metaSet('catalogInfo', info);
+    await metaSet('catalogCheckedAt', Date.now());
     this.set({
       products,
       catalogAt: info.fetchedAt,
@@ -802,6 +805,23 @@ class AppStore {
       // intentar comenzar a contar. Así no hace falta repetir la importación.
       if (this.state.products.length === 0 || !this.state.catalogAt) {
         await this.syncCatalog();
+      } else if (this.state.catalogInfo) {
+        const checkedAt = await metaGet<number>('catalogCheckedAt', 0);
+        if (Date.now() - checkedAt > 5 * 60_000) {
+          await metaSet('catalogCheckedAt', Date.now());
+          try {
+            const remote = await fetchCatalogMeta(
+              { url: config.apiUrl, token: config.token },
+              config.catalogSheet,
+            );
+            if (remote.version && remote.version !== this.state.catalogInfo.version) {
+              await this.syncCatalog();
+            }
+          } catch {
+            // Un backend antiguo no tiene catalog_meta. No bloqueamos el
+            // conteo local; la sincronización normal seguirá funcionando.
+          }
+        }
       }
       await this.flushOutbox();
       await this.pullRemote();

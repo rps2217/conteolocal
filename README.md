@@ -119,6 +119,10 @@ pestaña `CONTEOPRO_CATALOGO`. Los demás móviles pueden cargar esa pestaña de
 no es necesario repetir la importación en cada dispositivo.
 
 Si estás en modo demo o sin token, el archivo queda solamente en ese dispositivo.
+El catálogo conserva una versión y fecha de publicación; los equipos conectados comprueban si cambió
+cada cinco minutos y descargan la nueva versión automáticamente. En Ajustes se muestra si el catálogo
+está local, sincronizado desde Sheets o publicado en la nube. Las filas con SKU duplicado o stock vacío
+se informan al terminar la importación para poder revisar el Excel original.
 
 > Para habilitar esta publicación, el Web App debe tener la versión actual de `Code.gs` (v1.1.0).
 > Copia el archivo actualizado desde Ajustes, guarda el proyecto en Apps Script y crea una nueva
