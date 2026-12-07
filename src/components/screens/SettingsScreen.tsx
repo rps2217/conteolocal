@@ -11,6 +11,7 @@ import {
   Download,
   Eye,
   FileJson,
+  FileSpreadsheet,
   FlaskConical,
   KeyRound,
   Link2,
@@ -42,6 +43,7 @@ import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
+import { parseExcelCatalog } from '../../lib/excelCatalog';
 
 export function SettingsScreen() {
   const state = useApp();
@@ -61,6 +63,7 @@ export function SettingsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [copyingScript, setCopyingScript] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const excelRef = useRef<HTMLInputElement>(null);
 
   const scriptUrl = useMemo(() => {
     const base = import.meta.env.BASE_URL ?? '/';
@@ -179,6 +182,37 @@ export function SettingsScreen() {
       toast.success('Respaldo restaurado', 'Los datos se cargaron en este dispositivo.');
     } catch (caught) {
       toast.error('Respaldo inválido', caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const importExcelCatalog = async (file: File) => {
+    setError(null);
+    setSyncing(true);
+    try {
+      const result = await parseExcelCatalog(file);
+      const info = {
+        sheet: result.sheet,
+        headers: result.headers,
+        mapping: {
+          sku: 'Código SKU',
+          name: 'Descripción',
+          provider: 'Proveedor',
+          stock: 'Stock',
+        },
+        total: result.products.length,
+        fetchedAt: Date.now(),
+      };
+      await store.importLocalCatalog(result.products, info);
+      toast.success(
+        'Catálogo Excel cargado',
+        `${result.products.length} productos desde ${file.name}. Ya puedes crear un conteo.`,
+      );
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      toast.error('No se pudo cargar el Excel', message);
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -550,6 +584,50 @@ export function SettingsScreen() {
             </div>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader
+            icon={<FileSpreadsheet className="h-4 w-4" />}
+            title="Cargar catálogo desde Excel"
+            subtitle="Importa tu archivo de stock directamente en este dispositivo."
+          />
+          <div className="space-y-3 p-4">
+            <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3 text-[11px] text-muted">
+              <p className="font-semibold text-ink">Formato compatible</p>
+              <p className="mt-1 leading-relaxed">
+                Se leen las columnas <strong className="text-ink">Código SKU</strong>,{' '}
+                <strong className="text-ink">Descripción</strong>,{' '}
+                <strong className="text-ink">Proveedor</strong> y{' '}
+                <strong className="text-ink">Stock</strong>. La columna A puede estar vacía.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              loading={syncing}
+              onClick={() => excelRef.current?.click()}
+              icon={<FileSpreadsheet className="h-4 w-4" />}
+            >
+              Seleccionar archivo Excel
+            </Button>
+            <input
+              ref={excelRef}
+              type="file"
+              accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void importExcelCatalog(file);
+              }}
+            />
+            {state.catalogInfo ? (
+              <p className="text-[10px] text-muted">
+                Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
+                · {state.catalogInfo.sheet}
+              </p>
+            ) : null}
+          </div>
+        </Card>
 
         <Card>
           <CardHeader

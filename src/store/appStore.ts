@@ -380,6 +380,19 @@ class AppStore {
     return info;
   }
 
+  async importLocalCatalog(products: CatalogProduct[], info: CatalogSyncInfo): Promise<CatalogSyncInfo> {
+    await dbClear('products');
+    await dbPutMany('products', products);
+    await metaSet('catalogAt', info.fetchedAt);
+    await metaSet('catalogInfo', info);
+    this.set({
+      products,
+      catalogAt: info.fetchedAt,
+      catalogInfo: info,
+    });
+    return info;
+  }
+
   async createSession(input: CreateSessionInput): Promise<CountSession> {
     const { config, products, sessions } = this.state;
     const scope = input.scope.trim();
