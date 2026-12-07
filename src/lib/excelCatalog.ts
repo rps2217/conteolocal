@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { CatalogProduct } from '../types';
 
 export type ExcelCatalogResult = {
@@ -37,6 +36,9 @@ function findColumn(headers: string[], aliases: string[]): number {
 }
 
 export async function parseExcelCatalog(file: File): Promise<ExcelCatalogResult> {
+  // Excel se carga bajo demanda para no penalizar el arranque de la app
+  // cuando el usuario sólo va a contar con el catálogo ya sincronizado.
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(await file.arrayBuffer(), {
     type: 'array',
     raw: false,

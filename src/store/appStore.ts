@@ -134,7 +134,11 @@ class AppStore {
     }
     try {
       let snapshot = await readSnapshot();
-      if (config.demo && snapshot.products.length === 0 && snapshot.sessions.length === 0) {
+      const demoCatalogMissing =
+        config.demo &&
+        snapshot.products.length === 0 &&
+        (!snapshot.catalogInfo || snapshot.catalogInfo.sheet === 'Demo');
+      if (demoCatalogMissing) {
         await this.seedDemoData(config.userName || 'Operador Demo');
         snapshot = await readSnapshot();
       }

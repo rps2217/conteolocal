@@ -153,7 +153,7 @@ export function SessionsScreen() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 max-sm:hidden lg:grid-cols-4">
           <StatCard
             label="Conteos abiertos"
             value={formatNumber(openSessions.length)}
@@ -194,6 +194,23 @@ export function SessionsScreen() {
             }
             tone={state.outboxCount === 0 ? 'success' : 'warning'}
           />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 rounded-2xl border border-line bg-surface p-2.5 sm:hidden">
+          <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Abiertos</p>
+            <p className="tabular mt-0.5 text-lg font-black text-ink">{formatNumber(openSessions.length)}</p>
+          </div>
+          <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Contadas</p>
+            <p className="tabular mt-0.5 truncate text-lg font-black text-ink">{formatNumber(activeUnits)}</p>
+          </div>
+          <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-muted">En cola</p>
+            <p className={cn('tabular mt-0.5 text-lg font-black', state.outboxCount ? 'text-warning' : 'text-success')}>
+              {formatNumber(state.outboxCount)}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
