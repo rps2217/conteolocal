@@ -1,0 +1,953 @@
+import { useSyncExternalStore } from 'react';
+import type {
+  AppConfig,
+  AppState,
+  BackupFile,
+  CatalogProduct,
+  CatalogSyncInfo,
+  CountEvent,
+  CountSession,
+  MovementKind,
+  OutboxItem,
+  SessionMode,
+  StockMovement,
+} from '../types';
+import {
+  dbClear,
+  dbCount,
+  dbDeleteMany,
+  dbGetAll,
+  dbPut,
+  dbPutMany,
+  metaGet,
+  metaSet,
+  readSnapshot,
+  replaceAllData,
+  clearLocalData,
+} from '../lib/db';
+import {
+  archiveSession as archiveSessionApi,
+  fetchCatalog,
+  fetchSessionByCode,
+  pullChanges,
+  pushChanges,
+  type PushPayload,
+} from '../lib/api';
+import { buildReconciliation } from '../lib/aggregation';
+import { buildDemoDataset } from '../lib/demo';
+import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
+import { loadConfig, saveConfig } from '../lib/storage';
+import { toast } from '../lib/toast';
+import { DEFAULT_CONFIG } from '../lib/storage';
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error ?? 'Error desconocido');
+}
+
+function sortByCreated<T extends { createdAt: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function emptyState(config: AppConfig): AppState {
+  return {
+    ready: false,
+    config,
+    products: [],
+    sessions: [],
+    events: [],
+    movements: [],
+    outboxCount: 0,
+    online: typeof navigator === 'undefined' ? true : navigator.onLine,
+    phase: 'idle',
+    syncError: null,
+    lastSyncAt: null,
+    remoteRev: 0,
+    catalogAt: null,
+    catalogInfo: null,
+  };
+}
+
+export interface CreateSessionInput {
+  name: string;
+  location: string;
+  mode: SessionMode;
+  scope: string;
+  notes: string;
+}
+
+export interface CountInput {
+  sessionId: string;
+  sku: string;
+  skuName: string;
+  barcode: string;
+  delta: number;
+  kind?: CountEvent['kind'];
+  note?: string;
+}
+
+export interface MovementInput {
+  sessionId: string;
+  sku: string;
+  skuName: string;
+  delta: number;
+  kind: MovementKind;
+  note?: string;
+}
+
+class AppStore {
+  private state: AppState = emptyState({ ...DEFAULT_CONFIG });
+  private listeners = new Set<() => void>();
+  private syncing = false;
+  private autoTimer: number | null = null;
+  private initPromise: Promise<void> | null = null;
+  private themeMedia: MediaQueryList | null = null;
+  private started = false;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): AppState => this.state;
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+
+  private set(patch: Partial<AppState>): void {
+    this.state = { ...this.state, ...patch };
+    this.emit();
+  }
+
+  init(): Promise<void> {
+    if (!this.initPromise) this.initPromise = this.doInit();
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<void> {
+    const config = loadConfig();
+    if (!config.deviceName) {
+      const suffix = Math.random().toString(36).slice(2, 4).toUpperCase();
+      config.deviceName = `Terminal ${suffix}`;
+      saveConfig(config);
+    }
+    try {
+      let snapshot = await readSnapshot();
+      if (config.demo && snapshot.products.length === 0 && snapshot.sessions.length === 0) {
+        await this.seedDemoData(config.userName || 'Operador Demo');
+        snapshot = await readSnapshot();
+      }
+      this.state = {
+        ...this.state,
+        ready: true,
+        config,
+        products: snapshot.products,
+        sessions: snapshot.sessions,
+        events: snapshot.events,
+        movements: snapshot.movements,
+        outboxCount: snapshot.outbox.length,
+        remoteRev: snapshot.remoteRev,
+        lastSyncAt: snapshot.lastSyncAt,
+        catalogAt: snapshot.catalogAt,
+        catalogInfo: snapshot.catalogInfo,
+        online: navigator.onLine,
+        phase: config.demo ? 'demo' : 'idle',
+      };
+      this.emit();
+    } catch (error) {
+      this.state = { ...this.state, ready: true, config, syncError: getErrorMessage(error) };
+      this.emit();
+      toast.error('No se pudo abrir el almacenamiento local', getErrorMessage(error));
+    }
+
+    this.applyTheme();
+    this.attachListeners();
+    this.scheduleAutoSync();
+    if (config.onboarded && config.apiUrl && !config.demo) {
+      window.setTimeout(() => void this.syncNow('init'), 150);
+    }
+  }
+
+  private attachListeners(): void {
+    if (this.started || typeof window === 'undefined') return;
+    this.started = true;
+
+    window.addEventListener('online', this.handleOnline);
+    window.addEventListener('offline', this.handleOffline);
+
+    if (typeof window.matchMedia === 'function') {
+      this.themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+      this.themeMedia.addEventListener('change', this.applyTheme);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const { config, lastSyncAt } = this.state;
+      if (!config.autoSync || !config.apiUrl || config.demo) return;
+      if (!lastSyncAt || Date.now() - lastSyncAt > 30_000) void this.syncNow('visibility');
+    });
+  }
+
+  private handleOnline = (): void => {
+    this.set({ online: true, phase: this.state.config.demo ? 'demo' : 'idle' });
+    if (this.state.config.autoSync && this.state.config.apiUrl && !this.state.config.demo) {
+      void this.syncNow('online');
+    }
+  };
+
+  private handleOffline = (): void => {
+    this.set({ online: false, phase: 'offline' });
+  };
+
+  private scheduleAutoSync(): void {
+    if (this.autoTimer) window.clearInterval(this.autoTimer);
+    this.autoTimer = null;
+    const { config } = this.state;
+    if (!config.autoSync || !config.apiUrl || config.demo) return;
+    this.autoTimer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void this.syncNow('auto');
+    }, 25_000);
+  }
+
+  applyTheme = (): void => {
+    if (typeof document === 'undefined') return;
+    const mode = this.state.config.theme;
+    const prefersDark =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = mode === 'dark' || (mode === 'system' && prefersDark);
+    document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? '#0b1220' : '#f5f7fb');
+  };
+
+  updateConfig(patch: Partial<AppConfig>): AppConfig {
+    const config = { ...this.state.config, ...patch };
+    saveConfig(config);
+    this.set({ config });
+    this.applyTheme();
+    this.scheduleAutoSync();
+    if (config.demo) this.set({ phase: 'demo' });
+    return config;
+  }
+
+  private async seedDemoData(userName: string): Promise<void> {
+    const dataset = buildDemoDataset();
+    await replaceAllData(dataset);
+    await dbClear('outbox');
+    await metaSet('remoteRev', 0);
+    await metaSet('lastSyncAt', null);
+    await metaSet('catalogAt', Date.now());
+    await metaSet('catalogInfo', {
+      sheet: 'Demo',
+      headers: [],
+      mapping: {},
+      total: dataset.products.length,
+      fetchedAt: Date.now(),
+    } satisfies CatalogSyncInfo);
+    await metaSet('demoUser', userName);
+  }
+
+  async loadDemo(userName?: string): Promise<void> {
+    const name =
+      userName?.trim() || this.state.config.userName.trim() || 'Operador Demo';
+    await clearLocalData();
+    const dataset = buildDemoDataset();
+    await replaceAllData(dataset);
+    await metaSet('remoteRev', 0);
+    await metaSet('lastSyncAt', null);
+    await metaSet('catalogAt', Date.now());
+    await metaSet('catalogInfo', {
+      sheet: 'Demo',
+      headers: [],
+      mapping: {},
+      total: dataset.products.length,
+      fetchedAt: Date.now(),
+    } satisfies CatalogSyncInfo);
+    const config = this.updateConfig({
+      demo: true,
+      onboarded: true,
+      userName: name,
+      catalogSheet: '',
+    });
+    this.set({
+      products: dataset.products,
+      sessions: dataset.sessions,
+      events: dataset.events,
+      movements: dataset.movements,
+      outboxCount: 0,
+      phase: 'demo',
+      syncError: null,
+      remoteRev: 0,
+      lastSyncAt: null,
+      catalogAt: Date.now(),
+      catalogInfo: {
+        sheet: 'Demo',
+        headers: [],
+        mapping: {},
+        total: dataset.products.length,
+        fetchedAt: Date.now(),
+      },
+      online: navigator.onLine,
+      ready: true,
+      config,
+    });
+  }
+
+  /**
+   * Sale del modo demo sin arrastrar datos de ejemplo a la planilla real.
+   * Limpia sesiones, lecturas y movimientos de demostración y deja la
+   * conexión configurada lista para sincronizar.
+   */
+  async leaveDemo(): Promise<void> {
+    await clearLocalData();
+    await metaSet('remoteRev', 0);
+    await metaSet('lastSyncAt', null);
+    await metaSet('catalogAt', null);
+    await metaSet('catalogInfo', null);
+    const config = this.updateConfig({ demo: false });
+    this.set({
+      config,
+      products: [],
+      sessions: [],
+      events: [],
+      movements: [],
+      outboxCount: 0,
+      remoteRev: 0,
+      lastSyncAt: null,
+      catalogAt: null,
+      catalogInfo: null,
+      phase: 'idle',
+      syncError: null,
+    });
+    this.scheduleAutoSync();
+  }
+
+  async applySetup(
+    patch: Partial<AppConfig>,
+    catalog: { products: CatalogProduct[]; info: CatalogSyncInfo },
+  ): Promise<void> {
+    const config = this.updateConfig({
+      ...patch,
+      demo: false,
+      onboarded: true,
+      catalogSheet: catalog.info.sheet || patch.catalogSheet || '',
+    });
+    await dbClear('products');
+    await dbPutMany('products', catalog.products);
+    await metaSet('catalogAt', catalog.info.fetchedAt);
+    await metaSet('catalogInfo', catalog.info);
+    // La nueva conexión arranca con una lectura limpia del registro remoto.
+    await metaSet('remoteRev', 0);
+    this.set({
+      config,
+      products: catalog.products,
+      catalogAt: catalog.info.fetchedAt,
+      catalogInfo: catalog.info,
+      remoteRev: 0,
+      phase: 'idle',
+      syncError: null,
+    });
+    this.scheduleAutoSync();
+    void this.syncNow('setup');
+  }
+
+  async syncCatalog(): Promise<CatalogSyncInfo> {
+    const { config } = this.state;
+    if (config.demo) throw new Error('Estás en modo demo. Conecta Google Sheets para sincronizar.');
+    if (!config.apiUrl) throw new Error('Configura la URL de Apps Script en Ajustes.');
+    const { products, info } = await fetchCatalog(
+      { url: config.apiUrl, token: config.token },
+      config.catalogSheet,
+    );
+    const previous = await dbGetAll<CatalogProduct>('products');
+    const nextSkus = new Set(products.map((product) => product.sku));
+    const removed = previous.filter((product) => !nextSkus.has(product.sku)).map((p) => p.sku);
+    await dbPutMany('products', products);
+    if (removed.length) await dbDeleteMany('products', removed);
+    await metaSet('catalogAt', info.fetchedAt);
+    await metaSet('catalogInfo', info);
+    const config2 = this.updateConfig({ catalogSheet: info.sheet });
+    this.set({
+      config: config2,
+      products,
+      catalogAt: info.fetchedAt,
+      catalogInfo: info,
+    });
+    return info;
+  }
+
+  async createSession(input: CreateSessionInput): Promise<CountSession> {
+    const { config, products, sessions } = this.state;
+    const scope = input.scope.trim();
+    const inScope = (product: CatalogProduct): boolean => {
+      if (!scope) return true;
+      const haystack = `${product.location ?? ''} ${product.category ?? ''} ${product.name}`.toLowerCase();
+      return haystack.includes(scope.toLowerCase());
+    };
+    const scoped = products.filter(inScope);
+    const expected: Record<string, number> = {};
+    let expectedTotal = 0;
+    for (const product of scoped) {
+      if (product.expectedQty > 0) {
+        expected[product.sku] = product.expectedQty;
+        expectedTotal += product.expectedQty;
+      }
+    }
+    const now = Date.now();
+    const session: CountSession = {
+      id: uid('ses_'),
+      code: sessionCode(sessions.map((item) => item.code)),
+      name: input.name.trim() || `Conteo ${new Date(now).toLocaleDateString('es-CL')}`,
+      mode: input.mode,
+      status: 'open',
+      location: input.location.trim(),
+      notes: input.notes.trim(),
+      createdAt: now,
+      createdBy: config.userName.trim() || 'Operador',
+      updatedAt: now,
+      expected,
+      expectedTotal,
+      hasTheoretical: scoped.some((product) => product.hasStock && product.expectedQty > 0),
+      scopeLabel: scope || 'Todo el catálogo',
+    };
+    await this.persistSession(session);
+    return session;
+  }
+
+  private async persistSession(session: CountSession, enqueue = true): Promise<void> {
+    await dbPut('sessions', session);
+    if (enqueue) {
+      await this.enqueueOutbox('session', session.id, session);
+    }
+    const exists = this.state.sessions.some((item) => item.id === session.id);
+    this.set({
+      sessions: exists
+        ? this.state.sessions.map((item) => (item.id === session.id ? session : item))
+        : [...this.state.sessions, session],
+    });
+  }
+
+  private async enqueueOutbox(
+    kind: OutboxItem['kind'],
+    refId: string,
+    payload: unknown,
+  ): Promise<void> {
+    // En modo demo no se encola nada: los datos de ejemplo nunca deben
+    // terminar en la planilla real al salir del demo.
+    if (this.state.config.demo) return;
+    const item: OutboxItem = {
+      id: `${kind}:${refId}`,
+      kind,
+      refId,
+      payload,
+      createdAt: Date.now(),
+      attempts: 0,
+      nextAttemptAt: 0,
+    };
+    await dbPut('outbox', item);
+    const count = await dbCount('outbox');
+    this.set({ outboxCount: count });
+  }
+
+  private currentSkuQty(sessionId: string, sku: string): number {
+    return this.state.events.reduce(
+      (sum, event) =>
+        event.sessionId === sessionId && event.sku === sku ? sum + event.delta : sum,
+      0,
+    );
+  }
+
+  async addCount(input: CountInput): Promise<CountEvent | null> {
+    const session = this.state.sessions.find((item) => item.id === input.sessionId);
+    if (!session || session.deletedAt) throw new Error('La sesión no existe.');
+    if (session.status === 'closed') throw new Error('La sesión está cerrada. Reábrela para contar.');
+    let delta = Number(input.delta);
+    if (!Number.isFinite(delta) || delta === 0) return null;
+    if (Math.abs(delta) > 100_000) throw new Error('Cantidad fuera de rango.');
+    if (delta < 0) {
+      const current = this.currentSkuQty(input.sessionId, input.sku);
+      if (current + delta < 0) {
+        toast.warning(
+          'Cantidad mínima alcanzada',
+          `${input.skuName} ya está en ${current}. No se puede restar más.`,
+        );
+        return null;
+      }
+    }
+    const config = this.state.config;
+    const event: CountEvent = {
+      id: uid('cnt_'),
+      sessionId: input.sessionId,
+      sku: input.sku,
+      skuName: input.skuName || input.sku,
+      barcode: input.barcode || '',
+      delta,
+      kind: input.kind ?? 'scan',
+      userId: config.userName.trim() || 'operador',
+      userName: config.userName.trim() || 'Operador',
+      deviceId: deviceId(),
+      createdAt: Date.now(),
+      note: input.note?.trim() || undefined,
+    };
+    await dbPut('events', event);
+    await this.enqueueOutbox('count', event.id, event);
+    this.set({ events: [...this.state.events, event] });
+    return event;
+  }
+
+  async setCountedQuantity(
+    sessionId: string,
+    meta: { sku: string; skuName: string; barcode: string },
+    target: number,
+  ): Promise<CountEvent | null> {
+    if (!Number.isFinite(target) || target < 0) {
+      toast.warning('Cantidad inválida', 'La cantidad física no puede ser negativa.');
+      return null;
+    }
+    const current = this.currentSkuQty(sessionId, meta.sku);
+    const delta = target - current;
+    if (delta === 0) return null;
+    return this.addCount({
+      sessionId,
+      sku: meta.sku,
+      skuName: meta.skuName,
+      barcode: meta.barcode,
+      delta,
+      kind: 'adjust',
+      note: 'Cantidad fijada manualmente',
+    });
+  }
+
+  async undoLastEvent(sessionId: string): Promise<CountEvent | null> {
+    const events = this.state.events.filter((event) => event.sessionId === sessionId);
+    if (events.length === 0) return null;
+    const last = events.reduce((latest, event) =>
+      event.createdAt >= latest.createdAt ? event : latest,
+    );
+    return this.addCount({
+      sessionId,
+      sku: last.sku,
+      skuName: last.skuName,
+      barcode: last.barcode,
+      delta: -last.delta,
+      kind: 'adjust',
+      note: `Anula lectura ${last.id.slice(0, 10)}`,
+    });
+  }
+
+  async reverseEvent(sessionId: string, eventId: string): Promise<CountEvent | null> {
+    const event = this.state.events.find(
+      (item) => item.id === eventId && item.sessionId === sessionId,
+    );
+    if (!event) return null;
+    return this.addCount({
+      sessionId,
+      sku: event.sku,
+      skuName: event.skuName,
+      barcode: event.barcode,
+      delta: -event.delta,
+      kind: 'adjust',
+      note: `Anula lectura ${event.id.slice(0, 10)}`,
+    });
+  }
+
+  async addMovement(input: MovementInput): Promise<StockMovement | null> {
+    const session = this.state.sessions.find((item) => item.id === input.sessionId);
+    if (!session || session.deletedAt) throw new Error('La sesión no existe.');
+    if (session.status === 'closed') throw new Error('La sesión está cerrada.');
+    const delta = Number(input.delta);
+    if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 100_000) return null;
+    const config = this.state.config;
+    const movement: StockMovement = {
+      id: uid('mov_'),
+      sessionId: input.sessionId,
+      sku: input.sku,
+      skuName: input.skuName || input.sku,
+      delta,
+      kind: input.kind,
+      note: input.note?.trim() || undefined,
+      userId: config.userName.trim() || 'operador',
+      userName: config.userName.trim() || 'Operador',
+      createdAt: Date.now(),
+    };
+    await dbPut('movements', movement);
+    await this.enqueueOutbox('movement', movement.id, movement);
+    this.set({ movements: [...this.state.movements, movement] });
+    return movement;
+  }
+
+  async updateSession(
+    sessionId: string,
+    patch: Partial<Pick<CountSession, 'name' | 'location' | 'notes' | 'mode' | 'status'>>,
+  ): Promise<CountSession | null> {
+    const session = this.state.sessions.find((item) => item.id === sessionId);
+    if (!session) return null;
+    const now = Date.now();
+    const next: CountSession = {
+      ...session,
+      ...patch,
+      updatedAt: now,
+    };
+    if (patch.status === 'closed' && session.status !== 'closed') next.closedAt = now;
+    if (patch.status === 'open') delete next.closedAt;
+    await this.persistSession(next);
+    return next;
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    const session = this.state.sessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    const now = Date.now();
+    await this.persistSession({ ...session, deletedAt: now, updatedAt: now });
+  }
+
+  async joinByCode(rawCode: string): Promise<CountSession | null> {
+    const code = normalizeJoinCode(rawCode);
+    if (!code) return null;
+    const local = this.state.sessions.find(
+      (session) => session.code === code && !session.deletedAt,
+    );
+    if (local) return local;
+    if (!this.state.config.apiUrl || this.state.config.demo) return null;
+    try {
+      await this.syncNow('join');
+      const afterSync = this.state.sessions.find(
+        (session) => session.code === code && !session.deletedAt,
+      );
+      if (afterSync) return afterSync;
+      const remote = await fetchSessionByCode(
+        { url: this.state.config.apiUrl, token: this.state.config.token },
+        code,
+      );
+      if (!remote || remote.deletedAt) return null;
+      await dbPut('sessions', remote);
+      this.set({ sessions: [...this.state.sessions.filter((s) => s.id !== remote.id), remote] });
+      return remote;
+    } catch (error) {
+      toast.error('No se pudo unir a la sesión', getErrorMessage(error));
+      return null;
+    }
+  }
+
+  private backoffMs(attempts: number): number {
+    return Math.min(15 * 60_000, 2_000 * 2 ** Math.min(attempts, 6));
+  }
+
+  private async flushOutbox(): Promise<void> {
+    const all = await dbGetAll<OutboxItem>('outbox');
+    const now = Date.now();
+    const eligible = sortByCreated(all)
+      .filter((item) => item.nextAttemptAt <= now)
+      .slice(0, 200);
+    if (eligible.length === 0) return;
+
+    const payload: PushPayload = {
+      sessions: eligible
+        .filter((item) => item.kind === 'session')
+        .map((item) => item.payload as CountSession),
+      counts: eligible
+        .filter((item) => item.kind === 'count')
+        .map((item) => item.payload as CountEvent),
+      movements: eligible
+        .filter((item) => item.kind === 'movement')
+        .map((item) => item.payload as StockMovement),
+    };
+    const { config } = this.state;
+    const result = await pushChanges(
+      { url: config.apiUrl, token: config.token },
+      payload,
+    );
+    const ackedSessions = new Set(result.acked.sessions);
+    const ackedCounts = new Set(result.acked.counts);
+    const ackedMovements = new Set(result.acked.movements);
+    const anyAck =
+      result.acked.sessions.length + result.acked.counts.length + result.acked.movements.length > 0;
+    const failures: OutboxItem[] = [];
+    const removeIds: string[] = [];
+    for (const item of eligible) {
+      const acked = anyAck
+        ? item.kind === 'session'
+          ? ackedSessions.has(item.refId)
+          : item.kind === 'count'
+            ? ackedCounts.has(item.refId)
+            : ackedMovements.has(item.refId)
+        : true;
+      if (acked) {
+        removeIds.push(item.id);
+      } else {
+        failures.push(item);
+      }
+    }
+    if (removeIds.length) await dbDeleteMany('outbox', removeIds);
+    if (failures.length) {
+      await dbPutMany(
+        'outbox',
+        failures.map((item) => ({
+          ...item,
+          attempts: item.attempts + 1,
+          nextAttemptAt: Date.now() + this.backoffMs(item.attempts + 1),
+          lastError: 'El servidor no confirmó este registro.',
+        })),
+      );
+    }
+    const count = await dbCount('outbox');
+    this.set({ outboxCount: count });
+  }
+
+  private async pullRemote(): Promise<void> {
+    const { config, remoteRev } = this.state;
+    const remote = await pullChanges(
+      { url: config.apiUrl, token: config.token },
+      remoteRev,
+    );
+
+    const localSessions = new Map(this.state.sessions.map((session) => [session.id, session]));
+    const outboxToDelete: string[] = [];
+    let changed = false;
+
+    for (const session of remote.sessions) {
+      const local = localSessions.get(session.id);
+      if (!local) {
+        localSessions.set(session.id, session);
+        changed = true;
+        continue;
+      }
+      if (session.updatedAt >= local.updatedAt) {
+        localSessions.set(session.id, session);
+        outboxToDelete.push(`session:${session.id}`);
+        changed = true;
+      }
+    }
+
+    const localEventIds = new Set(this.state.events.map((event) => event.id));
+    const newEvents = remote.events.filter((event) => !localEventIds.has(event.id));
+    for (const event of newEvents) outboxToDelete.push(`count:${event.id}`);
+
+    const localMovementIds = new Set(this.state.movements.map((movement) => movement.id));
+    const newMovements = remote.movements.filter(
+      (movement) => !localMovementIds.has(movement.id),
+    );
+    for (const movement of newMovements) outboxToDelete.push(`movement:${movement.id}`);
+
+    if (remote.sessions.length) await dbPutMany('sessions', [...localSessions.values()]);
+    if (newEvents.length) await dbPutMany('events', newEvents);
+    if (newMovements.length) await dbPutMany('movements', newMovements);
+    if (outboxToDelete.length) await dbDeleteMany('outbox', outboxToDelete);
+
+    const nextRev = Math.max(remote.rev, remoteRev);
+    await metaSet('remoteRev', nextRev);
+
+    if (changed || newEvents.length || newMovements.length || outboxToDelete.length) {
+      const outboxCount = await dbCount('outbox');
+      this.set({
+        sessions: [...localSessions.values()],
+        events:
+          newEvents.length > 0
+            ? sortByCreated([...this.state.events, ...newEvents])
+            : this.state.events,
+        movements:
+          newMovements.length > 0 ? [...this.state.movements, ...newMovements] : this.state.movements,
+        remoteRev: nextRev,
+        outboxCount,
+      });
+    } else {
+      this.set({ remoteRev: nextRev });
+    }
+  }
+
+  async syncNow(
+    trigger: 'manual' | 'auto' | 'init' | 'online' | 'visibility' | 'join' | 'setup' = 'auto',
+  ): Promise<{ ok: boolean; message?: string }> {
+    const { config, online } = this.state;
+    if (config.demo) {
+      this.set({ phase: 'demo' });
+      if (trigger === 'manual') toast.info('Modo demo', 'Conecta Google Sheets para sincronizar.');
+      return { ok: true };
+    }
+    if (!config.apiUrl) {
+      if (trigger === 'manual') toast.error('Sin conexión configurada', 'Agrega la URL de Apps Script.');
+      return { ok: false, message: 'Sin URL de Apps Script' };
+    }
+    if (!online) {
+      this.set({ phase: 'offline' });
+      if (trigger === 'manual') toast.error('Sin conexión a internet', 'Los datos quedan en cola local.');
+      return { ok: false, message: 'Offline' };
+    }
+    if (this.syncing) return { ok: false, message: 'Sincronización en curso' };
+    this.syncing = true;
+    this.set({ phase: 'syncing', syncError: null });
+    try {
+      await this.flushOutbox();
+      await this.pullRemote();
+      const now = Date.now();
+      await metaSet('lastSyncAt', now);
+      this.set({ phase: 'ok', lastSyncAt: now, syncError: null });
+      if (trigger === 'manual') toast.success('Sincronización completa');
+      return { ok: true };
+    } catch (error) {
+      const message = getErrorMessage(error);
+      this.set({ phase: 'error', syncError: message });
+      if (trigger === 'manual' || trigger === 'setup') {
+        toast.error('No se pudo sincronizar', message);
+      }
+      return { ok: false, message };
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  async archiveSession(sessionId: string): Promise<{ rows: number; sheet: string }> {
+    const { config } = this.state;
+    if (!config.apiUrl || config.demo) {
+      throw new Error('Conecta Google Sheets para archivar en la nube.');
+    }
+    const session = this.state.sessions.find((item) => item.id === sessionId);
+    if (!session) throw new Error('Sesión no encontrada.');
+    const reconciliation = buildReconciliation({
+      session,
+      products: this.state.products,
+      events: this.state.events.filter((event) => event.sessionId === sessionId),
+      movements: this.state.movements.filter((movement) => movement.sessionId === sessionId),
+    });
+    const rows = reconciliation.rows.map((row) => ({
+      sessionId: session.id,
+      code: session.code,
+      sessionName: session.name,
+      location: session.location,
+      closedAt: session.closedAt ?? Date.now(),
+      sku: row.sku,
+      name: row.name,
+      barcode: row.barcode,
+      expected: row.expected,
+      movements: row.movements,
+      effectiveExpected: row.effectiveExpected,
+      counted: row.counted,
+      diff: row.diff,
+      status: row.status,
+      contributors: row.contributors.join(' | '),
+    }));
+    const result = await archiveSessionApi(
+      { url: config.apiUrl, token: config.token },
+      { session, rows },
+    );
+    await metaSet('lastSyncAt', Date.now());
+    this.set({ lastSyncAt: Date.now() });
+    return result;
+  }
+
+  async exportBackup(): Promise<BackupFile> {
+    const snapshot = await readSnapshot();
+    return {
+      app: 'ConteoPro',
+      version: 1,
+      exportedAt: Date.now(),
+      config: { ...this.state.config, token: '' },
+      products: snapshot.products,
+      sessions: snapshot.sessions,
+      events: snapshot.events,
+      movements: snapshot.movements,
+      meta: { remoteRev: snapshot.remoteRev, catalogAt: snapshot.catalogAt },
+    };
+  }
+
+  async importBackup(text: string): Promise<void> {
+    const parsed = JSON.parse(text) as Partial<BackupFile>;
+    if (parsed.app !== 'ConteoPro' || parsed.version !== 1) {
+      throw new Error('El archivo no es un respaldo válido de ConteoPro.');
+    }
+    if (
+      !Array.isArray(parsed.products) ||
+      !Array.isArray(parsed.sessions) ||
+      !Array.isArray(parsed.events) ||
+      !Array.isArray(parsed.movements)
+    ) {
+      throw new Error('El respaldo está incompleto.');
+    }
+    await replaceAllData({
+      products: parsed.products,
+      sessions: parsed.sessions,
+      events: parsed.events,
+      movements: parsed.movements,
+    });
+    await dbClear('outbox');
+    await metaSet('remoteRev', 0);
+    await metaSet('lastSyncAt', null);
+    await metaSet('catalogAt', parsed.meta?.catalogAt ?? null);
+    const mergedConfig: AppConfig = {
+      ...this.state.config,
+      ...(parsed.config ?? {}),
+      token: this.state.config.token || parsed.config?.token || '',
+      onboarded: parsed.config?.onboarded ?? true,
+    };
+    saveConfig(mergedConfig);
+    this.set({
+      config: mergedConfig,
+      products: parsed.products,
+      sessions: parsed.sessions,
+      events: parsed.events,
+      movements: parsed.movements,
+      outboxCount: 0,
+      remoteRev: 0,
+      lastSyncAt: null,
+      catalogAt: parsed.meta?.catalogAt ?? null,
+      phase: mergedConfig.demo ? 'demo' : 'idle',
+      syncError: null,
+    });
+    this.applyTheme();
+    this.scheduleAutoSync();
+  }
+
+  async clearAllLocal(options: { reseedDemo?: boolean } = {}): Promise<void> {
+    await clearLocalData();
+    if (options.reseedDemo) {
+      await this.loadDemo();
+      return;
+    }
+    this.set({
+      products: [],
+      sessions: [],
+      events: [],
+      movements: [],
+      outboxCount: 0,
+      remoteRev: 0,
+      lastSyncAt: null,
+      catalogAt: null,
+      catalogInfo: null,
+      phase: 'idle',
+      syncError: null,
+    });
+  }
+
+  dismissSyncError(): void {
+    this.set({ syncError: null, phase: this.state.config.demo ? 'demo' : 'idle' });
+  }
+}
+
+export const store = new AppStore();
+
+export function useApp(): AppState {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+export function getSessionById(state: AppState, id: string | undefined): CountSession | undefined {
+  if (!id) return undefined;
+  return state.sessions.find((session) => session.id === id && !session.deletedAt);
+}
+
+export function sessionEvents(state: AppState, sessionId: string): CountEvent[] {
+  return state.events.filter((event) => event.sessionId === sessionId);
+}
+
+export function sessionMovements(state: AppState, sessionId: string): StockMovement[] {
+  return state.movements.filter((movement) => movement.sessionId === sessionId);
+}
+
+export function pendingSessionCount(state: AppState): number {
+  return state.outboxCount;
+}
+
+export { metaGet };

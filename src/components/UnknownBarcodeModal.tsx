@@ -1,0 +1,80 @@
+import { Barcode, PackagePlus, Search, UserRoundX } from 'lucide-react';
+import { Modal } from './ui/Modal';
+import { Button } from './ui/Button';
+
+export function UnknownBarcodeModal({
+  open,
+  code,
+  onClose,
+  onSearchProduct,
+  onCountUnknown,
+}: {
+  open: boolean;
+  code: string;
+  onClose: () => void;
+  onSearchProduct: () => void;
+  onCountUnknown: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Código no catalogado"
+      subtitle="Este código no está en tu catálogo. Decide cómo registrarlo."
+      icon={<Barcode className="h-5 w-5" />}
+      size="sm"
+      footer={
+        <Button variant="secondary" block onClick={onClose}>
+          Cancelar
+        </Button>
+      }
+    >
+      <div className="space-y-3">
+        <div className="rounded-2xl border border-warning/25 bg-warning-soft px-3 py-4 text-center">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-warning">
+            Código leído
+          </p>
+          <p className="mt-1 break-all font-mono text-xl font-bold tracking-tight text-ink">{code}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onSearchProduct}
+          className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface px-3 py-3 text-left transition hover:border-brand/40 hover:bg-brand-soft/40"
+        >
+          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-strong dark:text-brand">
+            <Search className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-ink">Buscar el producto</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">
+              Asocia esta lectura a un producto existente. Se guarda el código leído en el evento.
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onCountUnknown}
+          className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface px-3 py-3 text-left transition hover:border-warning/40 hover:bg-warning-soft/50"
+        >
+          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-warning-soft text-warning">
+            <UserRoundX className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-ink">Contar como hallazgo</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">
+              Suma 1 unidad no catalogada. Aparecerá en la cuadratura para revisión.
+            </span>
+          </span>
+        </button>
+
+        <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-muted">
+          <PackagePlus className="mt-0.5 h-3 w-3 shrink-0" />
+          Los hallazgos no modifican tu planilla de catálogo; quedan registrados como eventos para
+          auditoría.
+        </p>
+      </div>
+    </Modal>
+  );
+}

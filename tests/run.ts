@@ -1,0 +1,422 @@
+import assert from 'node:assert/strict';
+import {
+  buildCatalogIndex,
+  codeVariants,
+  eanCheckDigit,
+  findProductByCode,
+  isValidEan,
+  normalizeCode,
+  parseBarcodeList,
+  searchProducts,
+} from '../src/lib/barcode';
+import {
+  aggregateEvents,
+  buildReconciliation,
+  filterReconciliation,
+  formatDelta,
+  movementLabel,
+  sessionSkuCount,
+  sessionUnits,
+} from '../src/lib/aggregation';
+import { normalizeEvent, normalizeMovement, normalizeSession } from '../src/lib/api';
+import { buildDemoDataset } from '../src/lib/demo';
+import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
+import { DEFAULT_CONFIG } from '../src/lib/storage';
+import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
+import type { CatalogProduct, CountEvent, CountSession, StockMovement } from '../src/types';
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => void): void {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  ✗ ${name}`);
+    console.error(error instanceof Error ? error.stack : error);
+  }
+}
+
+function section(name: string): void {
+  console.log(`\n${name}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* Códigos de barras                                                   */
+/* ------------------------------------------------------------------ */
+
+section('Códigos de barras');
+
+test('normalizeCode limpia controles, espacios y prefijo GS1', () => {
+  assert.equal(normalizeCode('  ]C1 7801234567894 \n'), '7801234567894');
+  assert.equal(normalizeCode('\u0000780123\t'), '780123');
+  assert.equal(normalizeCode(''), '');
+});
+
+test('codeVariants tolera ceros iniciales y mayúsculas', () => {
+  const variants = codeVariants('000123');
+  assert.ok(variants.includes('000123'));
+  assert.ok(variants.includes('123'));
+  assert.ok(variants.includes('0000000000123'));
+  assert.ok(codeVariants('abc').includes('ABC'));
+});
+
+test('eanCheckDigit e isValidEan calculan el dígito verificador', () => {
+  assert.equal(eanCheckDigit('780123456789'), 4);
+  assert.equal(isValidEan('7801234567894'), true);
+  assert.equal(isValidEan('7801234567891'), false);
+  assert.equal(isValidEan('123'), false);
+});
+
+test('parseBarcodeList separa múltiples códigos y elimina duplicados', () => {
+  assert.deepEqual(parseBarcodeList('123, 456;789 | 123'), ['123', '456', '789']);
+  assert.deepEqual(parseBarcodeList(['111', '222,333']), ['111', '222', '333']);
+  assert.deepEqual(parseBarcodeList(''), []);
+});
+
+/* ------------------------------------------------------------------ */
+/* Catálogo                                                            */
+/* ------------------------------------------------------------------ */
+
+const PRODUCTS: CatalogProduct[] = [
+  {
+    sku: 'P-1',
+    name: 'Paracetamol 500 mg',
+    barcodes: ['7801234567894', '000111'],
+    expectedQty: 10,
+    hasStock: true,
+    unit: 'caja',
+    category: 'Analgésicos',
+    location: 'Mueble A',
+  },
+  {
+    sku: 'P-2',
+    name: 'Ibuprofeno 400 mg',
+    barcodes: ['7809876543210'],
+    expectedQty: 5,
+    hasStock: true,
+    unit: 'caja',
+    category: 'Antiinflamatorios',
+    location: 'Mueble B',
+  },
+  {
+    sku: 'P-3',
+    name: 'Suero fisiológico',
+    barcodes: ['7805555555555'],
+    expectedQty: 0,
+    hasStock: true,
+    unit: 'botella',
+    location: 'Bodega',
+  },
+];
+
+section('Catálogo');
+
+test('buildCatalogIndex encuentra por SKU, código y variante de ceros', () => {
+  const index = buildCatalogIndex(PRODUCTS);
+  assert.equal(findProductByCode(index, 'P-1')?.sku, 'P-1');
+  assert.equal(findProductByCode(index, '7801234567894')?.sku, 'P-1');
+  assert.equal(findProductByCode(index, '111')?.sku, 'P-1');
+  assert.equal(findProductByCode(index, 'NO-EXISTE'), undefined);
+});
+
+test('searchProducts puntúa coincidencias y respeta el límite', () => {
+  assert.equal(searchProducts(PRODUCTS, 'paracetamol')[0]?.sku, 'P-1');
+  assert.equal(searchProducts(PRODUCTS, '7809876543210')[0]?.sku, 'P-2');
+  assert.equal(searchProducts(PRODUCTS, 'analgésicos')[0]?.sku, 'P-1');
+  assert.equal(searchProducts(PRODUCTS, 'zzz').length, 0);
+  assert.equal(searchProducts(PRODUCTS, '', 2).length, 2);
+});
+
+/* ------------------------------------------------------------------ */
+/* Agregación y cuadratura                                             */
+/* ------------------------------------------------------------------ */
+
+function event(
+  id: string,
+  sku: string,
+  delta: number,
+  createdAt: number,
+  userName = 'María',
+): CountEvent {
+  return {
+    id,
+    sessionId: 'ses-1',
+    sku,
+    skuName: `Producto ${sku}`,
+    barcode: '',
+    delta,
+    kind: 'scan',
+    userId: 'u1',
+    userName,
+    deviceId: 'd1',
+    createdAt,
+  };
+}
+
+function movement(id: string, sku: string, delta: number): StockMovement {
+  return {
+    id,
+    sessionId: 'ses-1',
+    sku,
+    skuName: `Producto ${sku}`,
+    delta,
+    kind: delta < 0 ? 'venta' : 'ingreso',
+    userId: 'u1',
+    userName: 'María',
+    createdAt: Date.now(),
+  };
+}
+
+function session(): CountSession {
+  return {
+    id: 'ses-1',
+    code: 'ABC123',
+    name: 'Conteo de prueba',
+    mode: 'guided',
+    status: 'open',
+    location: 'Bodega',
+    notes: '',
+    createdAt: 1,
+    createdBy: 'María',
+    updatedAt: 1,
+    expected: { 'P-1': 10, 'P-2': 5 },
+    expectedTotal: 15,
+    hasTheoretical: true,
+  };
+}
+
+section('Agregación y cuadratura');
+
+test('aggregateEvents acumula deltas, contribuyentes y última lectura', () => {
+  const totals = aggregateEvents([
+    event('1', 'P-1', 3, 10, 'María'),
+    event('2', 'P-1', 2, 20, 'Carlos'),
+    event('3', 'P-1', -1, 15, 'María'),
+    event('4', 'P-2', 4, 12, 'María'),
+  ]);
+  assert.equal(totals.get('P-1')?.qty, 4);
+  assert.equal(totals.get('P-1')?.events, 3);
+  assert.equal(totals.get('P-1')?.lastAt, 20);
+  assert.deepEqual(totals.get('P-1')?.contributors.sort(), ['Carlos', 'María']);
+  assert.equal(totals.get('P-2')?.qty, 4);
+});
+
+test('sessionUnits y sessionSkuCount resumen la sesión', () => {
+  const events = [event('1', 'P-1', 3, 1), event('2', 'P-1', 2, 2), event('3', 'P-2', 4, 3)];
+  assert.equal(sessionUnits(events), 9);
+  assert.equal(sessionSkuCount(events), 2);
+});
+
+test('buildReconciliation aplica stock en movimiento y clasifica estados', () => {
+  const events = [
+    event('1', 'P-1', 8, 1),
+    event('2', 'P-2', 4, 2),
+    event('3', 'NC-999', 2, 3), // No catalogado → hallazgo
+  ];
+  const movements = [movement('m1', 'P-1', -2), movement('m2', 'P-2', 1)];
+  const result = buildReconciliation({
+    session: session(),
+    products: PRODUCTS,
+    events,
+    movements,
+  });
+
+  const row = (sku: string) => result.rows.find((item) => item.sku === sku);
+  // P-1: esperado 10 − 2 vendidos = 8; contado 8 → ok
+  assert.equal(row('P-1')?.effectiveExpected, 8);
+  assert.equal(row('P-1')?.counted, 8);
+  assert.equal(row('P-1')?.diff, 0);
+  assert.equal(row('P-1')?.status, 'ok');
+  // P-2: esperado 5 + 1 ingreso = 6; contado 4 → faltante
+  assert.equal(row('P-2')?.effectiveExpected, 6);
+  assert.equal(row('P-2')?.status, 'faltante');
+  // Hallazgo no catalogado
+  assert.equal(row('NC-999')?.status, 'hallazgo');
+  assert.equal(result.summary.hallazgo, 1);
+  assert.equal(result.summary.faltante, 1);
+  assert.equal(result.summary.ok, 1);
+  assert.equal(result.summary.expectedSkus, 2);
+  assert.equal(result.summary.countedUnits, 14);
+});
+
+test('buildReconciliation marca pendientes y no cuenta filas vacías', () => {
+  const emptySession: CountSession = {
+    ...session(),
+    expected: { 'P-1': 10, 'P-2': 0 },
+    expectedTotal: 10,
+  };
+  const result = buildReconciliation({
+    session: emptySession,
+    products: PRODUCTS,
+    events: [],
+    movements: [],
+  });
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].sku, 'P-1');
+  assert.equal(result.rows[0].status, 'pendiente');
+  assert.equal(result.summary.pendiente, 1);
+  assert.equal(result.summary.coverage, 0);
+});
+
+test('filterReconciliation filtra por estado, diferencias y texto', () => {
+  const result = buildReconciliation({
+    session: session(),
+    products: PRODUCTS,
+    events: [event('1', 'P-1', 8, 1), event('2', 'P-2', 4, 2)],
+    movements: [movement('m1', 'P-1', -2)],
+  });
+  assert.equal(filterReconciliation(result.rows, 'todos').length, result.rows.length);
+  assert.equal(filterReconciliation(result.rows, 'faltante').every((row) => row.status === 'faltante'), true);
+  assert.equal(filterReconciliation(result.rows, 'ok').every((row) => row.status === 'ok'), true);
+  assert.equal(
+    filterReconciliation(result.rows, 'diferencias').every(
+      (row) => row.status !== 'ok' && row.status !== 'pendiente',
+    ),
+    true,
+  );
+  assert.equal(filterReconciliation(result.rows, 'todos', 'paracetamol')[0]?.sku, 'P-1');
+});
+
+test('formatDelta y movementLabel son estables para la UI', () => {
+  assert.equal(formatDelta(3), '+3');
+  assert.equal(formatDelta(-2), '-2');
+  assert.equal(formatDelta(0), '0');
+  assert.equal(movementLabel('venta'), 'Venta');
+  assert.equal(movementLabel('ingreso'), 'Ingreso');
+  assert.equal(movementLabel('ajuste'), 'Ajuste');
+});
+
+/* ------------------------------------------------------------------ */
+/* Normalización de la API                                             */
+/* ------------------------------------------------------------------ */
+
+section('Normalización de la API');
+
+test('normalizeSession convierte tipos y esperados', () => {
+  const parsed = normalizeSession({
+    id: 'ses-9',
+    code: ' abc123 ',
+    name: 'Conteo',
+    mode: 'blind',
+    status: 'closed',
+    expected: '{"P-1":"10","P-2":5}',
+    expectedTotal: '15',
+  });
+  assert.ok(parsed);
+  assert.equal(parsed?.code, 'ABC123');
+  assert.equal(parsed?.mode, 'blind');
+  assert.equal(parsed?.status, 'closed');
+  assert.equal(parsed?.expected['P-1'], 10);
+  assert.equal(parsed?.expectedTotal, 15);
+  assert.equal(parsed?.hasTheoretical, true);
+});
+
+test('normalizeEvent y normalizeMovement rechazan registros sin claves', () => {
+  assert.equal(normalizeEvent({ id: '', sessionId: 's', sku: 'x' }), null);
+  assert.equal(normalizeMovement({ id: 'm', sku: 'x' }), null);
+  const eventOk = normalizeEvent({
+    id: 'e1',
+    sessionId: 's1',
+    sku: 'P-1',
+    delta: '-2',
+    kind: 'adjust',
+    createdAt: '1000',
+  });
+  assert.equal(eventOk?.delta, -2);
+  assert.equal(eventOk?.kind, 'adjust');
+  assert.equal(eventOk?.createdAt, 1000);
+  const movementOk = normalizeMovement({
+    id: 'm1',
+    sessionId: 's1',
+    sku: 'P-1',
+    delta: '1',
+    kind: 'venta',
+  });
+  assert.equal(movementOk?.kind, 'venta');
+});
+
+/* ------------------------------------------------------------------ */
+/* Utilidades                                                          */
+/* ------------------------------------------------------------------ */
+
+section('Utilidades');
+
+test('toCsv escapa comas, comillas y saltos de línea', () => {
+  assert.equal(escapeCsv('simple'), 'simple');
+  assert.equal(escapeCsv('con, coma'), '"con, coma"');
+  assert.equal(escapeCsv('dice "hola"'), '"dice ""hola"""');
+  const csv = toCsv(['A', 'B'], [['1', 'x,y']]);
+  assert.ok(csv.startsWith('\ufeff'));
+  assert.ok(csv.includes('"x,y"'));
+});
+
+test('safeFilename normaliza acentos y caracteres peligrosos', () => {
+  assert.equal(safeFilename('Conteo Mueble A / 2026'), 'Conteo-Mueble-A-2026');
+  assert.equal(safeFilename('ñandú'), 'nandu');
+  assert.equal(safeFilename(''), 'conteo');
+});
+
+test('normalizeJoinCode limpia guiones y sessionCode evita colisiones', () => {
+  assert.equal(normalizeJoinCode(' ab-c 12 '), 'ABC12');
+  const code = sessionCode(['ABC123', 'ABC124']);
+  assert.equal(code.length, 6);
+  assert.ok(!['ABC123', 'ABC124'].includes(code));
+});
+
+test('DEFAULT_CONFIG está en español y sin conexión', () => {
+  assert.equal(DEFAULT_CONFIG.demo, false);
+  assert.equal(DEFAULT_CONFIG.onboarded, false);
+  assert.equal(DEFAULT_CONFIG.theme, 'system');
+  assert.equal(DEFAULT_CONFIG.cameraFacing, 'environment');
+});
+
+/* ------------------------------------------------------------------ */
+/* Datos de demostración                                               */
+/* ------------------------------------------------------------------ */
+
+section('Datos de demostración');
+
+test('buildDemoDataset genera datos coherentes y códigos válidos', () => {
+  const dataset = buildDemoDataset(1_700_000_000_000);
+  assert.ok(dataset.products.length >= 24);
+  assert.equal(dataset.sessions.length, 3);
+  assert.ok(dataset.events.length > 10);
+  assert.ok(dataset.movements.length >= 1);
+
+  const skus = new Set(dataset.products.map((product) => product.sku));
+  for (const item of dataset.events) {
+    assert.ok(item.delta !== 0);
+    // Los hallazgos usan prefijo NC- y no están en el catálogo.
+    if (!item.sku.startsWith('NC-')) assert.ok(skus.has(item.sku), `SKU desconocido: ${item.sku}`);
+  }
+  for (const item of dataset.movements) {
+    assert.ok(skus.has(item.sku));
+  }
+  for (const product of dataset.products) {
+    assert.ok(product.barcodes.length > 0);
+    for (const barcode of product.barcodes) {
+      assert.equal(isValidEan(barcode), true, `EAN inválido: ${barcode}`);
+    }
+  }
+  for (const item of dataset.sessions) {
+    const expected = Object.values(item.expected).reduce((sum, value) => sum + value, 0);
+    assert.equal(expected, item.expectedTotal);
+  }
+});
+
+test('buildDemoDataset es determinista con la misma fecha base', () => {
+  const a = buildDemoDataset(1_700_000_000_000);
+  const b = buildDemoDataset(1_700_000_000_000);
+  assert.deepEqual(a.products, b.products);
+  assert.deepEqual(a.events, b.events);
+  assert.deepEqual(a.sessions, b.sessions);
+});
+
+/* ------------------------------------------------------------------ */
+
+console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
+if (failed > 0) process.exit(1);

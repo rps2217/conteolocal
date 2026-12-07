@@ -1,0 +1,137 @@
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import { AlertTriangle, ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
+import { useApp, store } from './store/appStore';
+import { useRoute, go } from './lib/router';
+import { AppShell } from './components/AppShell';
+import { SessionShell } from './components/SessionShell';
+import { SetupScreen } from './components/SetupScreen';
+import { SessionsScreen } from './components/screens/SessionsScreen';
+import { SettingsScreen } from './components/screens/SettingsScreen';
+import { CountScreen } from './components/screens/CountScreen';
+import { ReadingsScreen } from './components/screens/ReadingsScreen';
+import { ReconcileScreen } from './components/screens/ReconcileScreen';
+import { SessionSettingsScreen } from './components/screens/SessionSettingsScreen';
+import { Logo } from './components/ui/Logo';
+import { Button } from './components/ui/Button';
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('ConteoPro', error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="flex min-h-full items-center justify-center bg-canvas p-5">
+        <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 text-center shadow-[var(--shadow-lift)]">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-danger-soft text-danger">
+            <AlertTriangle className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-lg font-bold text-ink">Algo salió mal</h1>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            La app encontró un error inesperado. Tus datos siguen guardados en este dispositivo.
+          </p>
+          <pre className="mt-3 max-h-32 overflow-auto rounded-xl border border-line bg-surface-2 p-2 text-left text-[10px] text-muted">
+            {this.state.error.message}
+          </pre>
+          <div className="mt-4 flex justify-center gap-2">
+            <Button
+              onClick={() => {
+                this.setState({ error: null });
+                window.location.reload();
+              }}
+              icon={<RefreshCw className="h-4 w-4" />}
+            >
+              Recargar app
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
+function Splash() {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center gap-4 bg-canvas px-6 text-center">
+      <div className="relative">
+        <Logo size={64} />
+        <span className="absolute -inset-3 -z-10 rounded-3xl bg-brand/10 blur-xl" />
+      </div>
+      <div>
+        <p className="text-xl font-black tracking-tight text-ink">
+          Conteo<span className="text-brand">Pro</span>
+        </p>
+        <p className="mt-1 text-[11px] text-muted">Preparando tu inventario local…</p>
+      </div>
+      <Loader2 className="h-5 w-5 animate-spin text-brand" />
+    </div>
+  );
+}
+
+function SessionScreen({ sessionId }: { sessionId: string }) {
+  const state = useApp();
+  const route = useRoute();
+  const session = state.sessions.find(
+    (item) => item.id === sessionId && !item.deletedAt,
+  );
+  const tab = route.name === 'session' ? route.tab : 'count';
+
+  if (!session) {
+    return (
+      <AppShell route={{ name: 'sessions' }} title="Sesión no encontrada">
+        <div className="rounded-2xl border border-line bg-surface p-8 text-center shadow-[var(--shadow-card)]">
+          <p className="text-sm font-semibold text-ink">Esta sesión no existe o fue eliminada.</p>
+          <p className="mt-1 text-xs text-muted">
+            Vuelve a la lista de conteos o sincroniza para traer cambios de otros equipos.
+          </p>
+          <Button className="mt-4" onClick={() => go('/')} icon={<ArrowLeft className="h-4 w-4" />}>
+            Volver a conteos
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell
+      route={{ name: 'session', sessionId, tab }}
+      title={session.name}
+      subtitle={`${session.code} · ${session.location || 'Sin ubicación'} · ${
+        session.mode === 'blind' ? 'Conteo a ciegas' : 'Conteo guiado'
+      }`}
+    >
+      <SessionShell session={session} active={tab}>
+        {tab === 'count' ? <CountScreen session={session} /> : null}
+        {tab === 'readings' ? <ReadingsScreen session={session} /> : null}
+        {tab === 'reconcile' ? <ReconcileScreen session={session} /> : null}
+        {tab === 'settings' ? <SessionSettingsScreen session={session} /> : null}
+      </SessionShell>
+    </AppShell>
+  );
+}
+
+export default function App() {
+  const state = useApp();
+  const route = useRoute();
+
+  useEffect(() => {
+    void store.init();
+  }, []);
+
+  if (!state.ready) return <Splash />;
+
+  if (!state.config.onboarded) return <SetupScreen />;
+
+  if (route.name === 'settings') return <SettingsScreen />;
+  if (route.name === 'session') return <SessionScreen sessionId={route.sessionId} />;
+  return <SessionsScreen />;
+}
+
+export { ErrorBoundary };

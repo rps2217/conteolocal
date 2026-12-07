@@ -1,0 +1,667 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  CheckCircle2,
+  Cloud,
+  CloudOff,
+  Database,
+  Download,
+  Eye,
+  FileJson,
+  FlaskConical,
+  KeyRound,
+  Link2,
+  Moon,
+  MonitorSmartphone,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Sun,
+  Trash2,
+  UserRound,
+  Volume2,
+  WifiOff,
+  Wrench,
+} from 'lucide-react';
+import { AppShell } from '../AppShell';
+import { Card, CardHeader } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
+import { Toggle } from '../ui/Toggle';
+import { Segmented } from '../ui/Segmented';
+import { Badge } from '../ui/Badge';
+import { useConfirm } from '../ui/Confirm';
+import { useApp, store } from '../../store/appStore';
+import { listSheets, ping } from '../../lib/api';
+import { downloadFile, formatDateTime, safeFilename } from '../../lib/format';
+import { toast } from '../../lib/toast';
+import { go } from '../../lib/router';
+import { cn } from '../../lib/cn';
+
+export function SettingsScreen() {
+  const state = useApp();
+  const confirm = useConfirm();
+  const { config } = state;
+  const [draft, setDraft] = useState({
+    apiUrl: config.apiUrl,
+    token: config.token,
+    userName: config.userName,
+    deviceName: config.deviceName,
+    catalogSheet: config.catalogSheet,
+  });
+  const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
+  const [testing, setTesting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [connectionInfo, setConnectionInfo] = useState<{ spreadsheet: string; version: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const scriptUrl = useMemo(() => {
+    const base = import.meta.env.BASE_URL ?? '/';
+    return `${base}Code.gs`.replace(/\/+/g, '/').replace(':/', '://');
+  }, []);
+
+  const identityDirty =
+    draft.userName.trim() !== config.userName ||
+    draft.deviceName.trim() !== config.deviceName;
+  const connectionDirty =
+    draft.apiUrl.trim() !== config.apiUrl ||
+    draft.token.trim() !== config.token ||
+    draft.catalogSheet !== config.catalogSheet;
+
+  const persist = (patch: Partial<typeof draft> = {}) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    store.updateConfig({
+      apiUrl: next.apiUrl.trim(),
+      token: next.token.trim(),
+      userName: next.userName.trim(),
+      deviceName: next.deviceName.trim(),
+      catalogSheet: next.catalogSheet,
+    });
+  };
+
+  const saveIdentity = () => {
+    persist();
+    toast.success('Preferencias guardadas');
+  };
+
+  const testConnection = async () => {
+    setError(null);
+    setTesting(true);
+    try {
+      const connection = { url: draft.apiUrl.trim(), token: draft.token.trim() };
+      if (!connection.url) throw new Error('Pega primero la URL /exec de Apps Script.');
+      const info = await ping(connection);
+      const list = await listSheets(connection);
+      setSheets(list);
+      setConnectionInfo({ spreadsheet: info.spreadsheet, version: info.version });
+      const candidate =
+        draft.catalogSheet ||
+        list.find((sheet) => !sheet.name.startsWith('_') && !sheet.name.startsWith('CONTEO_'))?.name ||
+        '';
+      if (candidate && !draft.catalogSheet) setDraft((current) => ({ ...current, catalogSheet: candidate }));
+      toast.success('Conexión verificada', `${info.spreadsheet} · v${info.version}`);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      setConnectionInfo(null);
+      toast.error('No se pudo conectar', message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const syncCatalog = async () => {
+    setError(null);
+    setSyncing(true);
+    try {
+      persist();
+      const info = await store.syncCatalog();
+      toast.success('Catálogo actualizado', `${info.total} productos desde ${info.sheet}.`);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      toast.error('No se pudo sincronizar el catálogo', message);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const exportBackup = async () => {
+    try {
+      const backup = await store.exportBackup();
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadFile(
+        `conteopro-respaldo-${safeFilename(stamp)}.json`,
+        JSON.stringify(backup, null, 2),
+        'application/json',
+      );
+      toast.success('Respaldo descargado', 'Incluye catálogo, sesiones, lecturas y movimientos.');
+    } catch (caught) {
+      toast.error('No se pudo exportar', caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const importBackup = async (file: File) => {
+    const ok = await confirm({
+      title: 'Restaurar respaldo',
+      message:
+        'Se reemplazarán los datos locales actuales (catálogo, sesiones, lecturas y movimientos). La conexión y el token actuales se conservan.',
+      confirmLabel: 'Restaurar',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    try {
+      const text = await file.text();
+      await store.importBackup(text);
+      toast.success('Respaldo restaurado', 'Los datos se cargaron en este dispositivo.');
+    } catch (caught) {
+      toast.error('Respaldo inválido', caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const startDemo = async () => {
+    const ok = await confirm({
+      title: 'Cargar modo demostración',
+      message:
+        'Se reemplazarán los datos locales por un catálogo y sesiones de ejemplo. Tu conexión a Google Sheets se conserva para cuando quieras volver.',
+      confirmLabel: 'Cargar demo',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    await store.loadDemo(config.userName);
+    toast.success('Modo demo activo', 'Explora la app con datos de ejemplo.');
+  };
+
+  const leaveDemo = async () => {
+    const ok = await confirm({
+      title: 'Salir del modo demo',
+      message:
+        'Se borrarán del dispositivo el catálogo y las sesiones de ejemplo. Tu conexión a Google Sheets se conserva; después se cargará el catálogo real.',
+      confirmLabel: 'Salir del demo',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    persist();
+    await store.leaveDemo();
+    if (draft.apiUrl) {
+      try {
+        await store.syncCatalog();
+        void store.syncNow('manual');
+      } catch (caught) {
+        const message = caught instanceof Error ? caught.message : String(caught);
+        setError(message);
+        toast.error('No se pudo cargar el catálogo real', message);
+        return;
+      }
+      toast.success('Modo real', 'Catálogo actualizado y sincronización iniciada.');
+      return;
+    }
+    toast.success('Modo real', 'Configura tu planilla para sincronizar.');
+  };
+
+  const clearData = async () => {
+    const ok = await confirm({
+      title: 'Borrar datos locales',
+      message:
+        'Se eliminarán catálogo, sesiones, lecturas y cola de sincronización de este dispositivo. Los datos ya respaldados en Google Sheets no se modifican.',
+      confirmLabel: 'Borrar datos',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    await store.clearAllLocal();
+    store.updateConfig({ onboarded: false });
+    toast.success('Datos locales borrados');
+    go('/settings');
+  };
+
+  const installHint =
+    typeof window !== 'undefined' &&
+    /iPhone|iPad|iPod/i.test(navigator.userAgent)
+      ? 'En iPhone/iPad: Compartir → «Añadir a pantalla de inicio».'
+      : 'En Android/Chrome: menú ⋮ → «Instalar aplicación» o «Añadir a pantalla de inicio».';
+
+  return (
+    <AppShell
+      route={{ name: 'settings' }}
+      title="Ajustes"
+      subtitle="Dispositivo, conexión a Google Sheets, escaneo y respaldos"
+    >
+      <div className="space-y-3.5">
+        {state.config.demo ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-3.5 py-2.5 text-[11px] text-info">
+            <FlaskConical className="h-4 w-4 shrink-0" />
+            <span className="flex-1">
+              Modo demo activo. Los cambios no se sincronizan con Google Sheets.
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => void leaveDemo()}>
+              Salir del demo
+            </Button>
+          </div>
+        ) : null}
+
+        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Card>
+            <CardHeader
+              icon={<UserRound className="h-4 w-4" />}
+              title="Operario y dispositivo"
+              subtitle="Así se identifica cada lectura en la auditoría."
+            />
+            <div className="space-y-3 p-4">
+              <Input
+                label="Tu nombre"
+                value={draft.userName}
+                onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
+                placeholder="Ej. María González"
+                icon={<UserRound className="h-4 w-4" />}
+              />
+              <Input
+                label="Nombre del equipo"
+                value={draft.deviceName}
+                onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
+                placeholder="Ej. PDA bodega 02"
+                icon={<Smartphone className="h-4 w-4" />}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] text-muted">
+                  Se guarda sólo en este dispositivo y viaja con cada evento.
+                </p>
+                <Button size="sm" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
+                  Guardar
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              icon={<Sun className="h-4 w-4" />}
+              title="Apariencia y feedback"
+              subtitle="Optimizado para uso prolongado en bodega."
+            />
+            <div className="p-4">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+                Tema
+              </p>
+              <Segmented
+                value={config.theme}
+                onChange={(theme) => store.updateConfig({ theme })}
+                options={[
+                  { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
+                  { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
+                  { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
+                ]}
+                className="w-full [&>button]:flex-1"
+              />
+              <div className="mt-2 divide-y divide-line">
+                <Toggle
+                  label="Sonido de confirmación"
+                  description="Un tono distinto por lectura correcta, advertencia o error."
+                  checked={config.sound}
+                  onChange={(sound) => store.updateConfig({ sound })}
+                  icon={<Volume2 className="h-4 w-4" />}
+                />
+                <Toggle
+                  label="Vibración"
+                  description="Confirma cada escaneo con una vibración corta."
+                  checked={config.vibrate}
+                  onChange={(vibrate) => store.updateConfig({ vibrate })}
+                  icon={<Smartphone className="h-4 w-4" />}
+                />
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader
+            icon={<Cloud className="h-4 w-4" />}
+            title="Conexión con Google Sheets"
+            subtitle="La URL /exec de Apps Script y el token protegen el acceso a tu planilla."
+            action={
+              <Badge tone={config.demo ? 'info' : config.apiUrl ? 'success' : 'warning'} dot>
+                {config.demo ? 'Demo' : config.apiUrl ? 'Configurada' : 'Sin configurar'}
+              </Badge>
+            }
+          />
+          <div className="grid gap-3 p-4 lg:grid-cols-2">
+            <div className="space-y-3">
+              <Input
+                label="URL del Web App"
+                value={draft.apiUrl}
+                onChange={(event) => setDraft((current) => ({ ...current, apiUrl: event.target.value }))}
+                placeholder="https://script.google.com/macros/s/…/exec"
+                icon={<Link2 className="h-4 w-4" />}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                inputMode="url"
+              />
+              <Input
+                label="Token"
+                value={draft.token}
+                onChange={(event) => setDraft((current) => ({ ...current, token: event.target.value }))}
+                placeholder="Token generado por configurar()"
+                icon={<KeyRound className="h-4 w-4" />}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} icon={<Cloud className="h-4 w-4" />}>
+                  Probar conexión
+                </Button>
+                <Button size="sm" loading={syncing} onClick={() => void syncCatalog()} icon={<RefreshCw className="h-4 w-4" />}>
+                  Sincronizar catálogo
+                </Button>
+              </div>
+              {error ? (
+                <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              ) : null}
+              {connectionInfo ? (
+                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-[11px] text-success">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="space-y-3">
+              {sheets.length > 0 ? (
+                <Select
+                  label="Pestaña del catálogo"
+                  value={draft.catalogSheet}
+                  onChange={(catalogSheet) => setDraft((current) => ({ ...current, catalogSheet }))}
+                  options={[
+                    { value: '', label: 'Detección automática' },
+                    ...sheets.map((sheet) => ({
+                      value: sheet.name,
+                      label: `${sheet.name} · ${sheet.rows} filas`,
+                    })),
+                  ]}
+                  hint="Se detectan SKU, código de barras, nombre y stock por encabezados."
+                />
+              ) : (
+                <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-4 text-center">
+                  <Database className="mx-auto h-5 w-5 text-muted" />
+                  <p className="mt-1.5 text-[11px] text-muted">
+                    Prueba la conexión para listar las pestañas de tu planilla.
+                  </p>
+                </div>
+              )}
+              <div className="rounded-xl border border-line bg-surface-2 p-3 text-[11px] text-muted">
+                <p className="font-semibold text-ink">¿Primera vez?</p>
+                <p className="mt-1 leading-relaxed">
+                  Instala el backend descargando el archivo{' '}
+                  <a
+                    href={scriptUrl}
+                    download="Code.gs"
+                    aria-label="Descargar Code.gs para instalar el backend"
+                    className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
+                  >
+                    Descargar Code.gs <Download className="h-3 w-3" />
+                  </a>{' '}
+                  y ejecuta <code className="rounded bg-surface px-1">configurar()</code> en Apps
+                  Script. Te mostrará el token y las instrucciones de implementación.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty} icon={<Save className="h-4 w-4" />}>
+                  Guardar conexión
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void store.syncNow('manual')}
+                  disabled={!config.apiUrl || config.demo}
+                  icon={<RefreshCw className="h-4 w-4" />}
+                >
+                  Sincronizar ahora
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Card>
+            <CardHeader
+              icon={<SlidersHorizontal className="h-4 w-4" />}
+              title="Escaneo y sincronización"
+              subtitle="Ajusta el comportamiento según tu equipo y tu red."
+            />
+            <div className="divide-y divide-line px-4 pb-3">
+              <Toggle
+                label="Escaneo continuo"
+                description="Mantiene la cámara abierta para leer varios códigos seguidos."
+                checked={config.continuousScan}
+                onChange={(continuousScan) => store.updateConfig({ continuousScan })}
+                icon={<Eye className="h-4 w-4" />}
+              />
+              <Toggle
+                label="Sincronización automática"
+                description="Envía cambios y trae novedades cada 25 segundos cuando hay conexión."
+                checked={config.autoSync}
+                onChange={(autoSync) => store.updateConfig({ autoSync })}
+                icon={<RefreshCw className="h-4 w-4" />}
+              />
+              <div className="py-3">
+                <Select
+                  label="Cámara preferida"
+                  value={config.cameraFacing}
+                  onChange={(value) =>
+                    store.updateConfig({ cameraFacing: value === 'user' ? 'user' : 'environment' })
+                  }
+                  options={[
+                    { value: 'environment', label: 'Trasera (recomendada para bodega)' },
+                    { value: 'user', label: 'Frontal' },
+                  ]}
+                />
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              icon={<WifiOff className="h-4 w-4" />}
+              title="Estado de la sincronización"
+              subtitle="Tus datos viven en el equipo hasta que se respaldan en la nube."
+              action={
+                <Badge
+                  tone={state.syncError ? 'danger' : state.online ? 'success' : 'warning'}
+                  dot
+                >
+                  {state.syncError ? 'Con error' : state.online ? 'En línea' : 'Sin conexión'}
+                </Badge>
+              }
+            />
+            <div className="space-y-2 p-4">
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
+                  <p className="text-[10px] uppercase tracking-wide text-muted">En cola</p>
+                  <p className="tabular text-lg font-bold text-ink">{state.outboxCount}</p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
+                  <p className="text-[10px] uppercase tracking-wide text-muted">Última sync</p>
+                  <p className="text-xs font-semibold text-ink">
+                    {state.lastSyncAt ? formatDateTime(state.lastSyncAt) : 'Nunca'}
+                  </p>
+                </div>
+              </div>
+              {state.syncError ? (
+                <p className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
+                  {state.syncError}
+                </p>
+              ) : (
+                <p className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
+                  {state.outboxCount === 0
+                    ? 'No hay cambios pendientes. Todo está respaldado.'
+                    : `${state.outboxCount} cambio${state.outboxCount === 1 ? '' : 's'} esperando conexión.`}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => void store.syncNow('manual')} disabled={config.demo} icon={<RefreshCw className="h-4 w-4" />}>
+                  Reintentar
+                </Button>
+                {state.syncError ? (
+                  <Button size="sm" variant="ghost" onClick={() => store.dismissSyncError()}>
+                    Descartar aviso
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader
+            icon={<FileJson className="h-4 w-4" />}
+            title="Respaldo y datos"
+            subtitle="Descarga un respaldo completo o restaura en otro dispositivo."
+          />
+          <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Button variant="secondary" onClick={() => void exportBackup()} icon={<ArrowDownToLine className="h-4 w-4" />}>
+              Exportar respaldo JSON
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => fileRef.current?.click()}
+              icon={<ArrowUpFromLine className="h-4 w-4" />}
+            >
+              Restaurar respaldo
+            </Button>
+            <Button variant="secondary" onClick={() => void startDemo()} icon={<FlaskConical className="h-4 w-4" />}>
+              Cargar demo
+            </Button>
+            <Button variant="danger" onClick={() => void clearData()} icon={<Trash2 className="h-4 w-4" />}>
+              Borrar datos locales
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void importBackup(file);
+              }}
+            />
+          </div>
+          <p className="px-4 pb-4 text-[10px] leading-relaxed text-muted">
+            El respaldo JSON incluye catálogo, sesiones, lecturas y movimientos. No incluye el token
+            de conexión por seguridad. Para respaldar en Google Sheets usa «Archivar» dentro de cada
+            sesión.
+          </p>
+        </Card>
+
+        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Card>
+            <CardHeader
+              icon={<Smartphone className="h-4 w-4" />}
+              title="Instalar en el móvil o PDA"
+              subtitle="Funciona como app, incluso sin señal."
+            />
+            <div className="space-y-2 p-4 text-[11px] text-muted">
+              <p className="flex items-start gap-2">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                <span>{installHint}</span>
+              </p>
+              <p className="flex items-start gap-2">
+                <WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                <span>
+                  La app guarda todo en IndexedDB. Si se corta la red, sigue contando y sincroniza al
+                  volver.
+                </span>
+              </p>
+              <p className="flex items-start gap-2">
+                <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                <span>
+                  En PDA con lector láser, el campo de escaneo queda enfocado. Si usas teclado en
+                  pantalla, activa «Teclado» en la pantalla de conteo.
+                </span>
+              </p>
+              <p className="flex items-start gap-2">
+                <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                <span>
+                  La cámara requiere HTTPS. Si abres la app en una IP local sin certificado, usa la
+                  pistola lectora o ingresa el código manualmente.
+                </span>
+              </p>
+            </div>
+          </Card>
+
+          <Card className="border-danger/25">
+            <CardHeader
+              icon={<Wrench className="h-4 w-4" />}
+              title="Mantenimiento"
+              subtitle="Herramientas de diagnóstico y reinicio."
+            />
+            <div className="space-y-2 p-4">
+              <div className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">Productos en catálogo</span>
+                  <span className="tabular font-semibold text-ink">{state.products.length}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-muted">Sesiones locales</span>
+                  <span className="tabular font-semibold text-ink">
+                    {state.sessions.filter((session) => !session.deletedAt).length}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-muted">Eventos de conteo</span>
+                  <span className="tabular font-semibold text-ink">{state.events.length}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-muted">Versión</span>
+                  <span className="font-mono text-[10px] text-muted">ConteoPro 1.0</span>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void store.syncCatalog()}
+                  disabled={!config.apiUrl || config.demo}
+                  icon={<RefreshCw className="h-4 w-4" />}
+                >
+                  Recargar catálogo
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => go('/')}>
+                  Volver a conteos
+                </Button>
+              </div>
+              <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-muted">
+                <CloudOff className="mt-0.5 h-3 w-3 shrink-0" />
+                Si el catálogo no se actualiza, revisa que la implementación siga publicada como
+                «Cualquier persona» y que el token no haya cambiado.
+              </p>
+            </div>
+          </Card>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[10px] text-muted">
+          <span className="inline-flex items-center gap-1">
+            <ShieldCheck className="h-3 w-3" /> Los datos viajan por HTTPS y el token se guarda en
+            este dispositivo.
+          </span>
+          <span className={cn('inline-flex items-center gap-1', state.online ? 'text-success' : 'text-warning')}>
+            {state.online ? <Cloud className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+            {state.online ? 'Conectado' : 'Sin conexión'}
+          </span>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
