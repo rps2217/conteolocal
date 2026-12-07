@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  Copy,
   Database,
   Download,
   Eye,
@@ -37,7 +38,7 @@ import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
 import { listSheets, ping } from '../../lib/api';
-import { downloadFile, formatDateTime, safeFilename } from '../../lib/format';
+import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
@@ -58,6 +59,7 @@ export function SettingsScreen() {
   const [syncing, setSyncing] = useState(false);
   const [connectionInfo, setConnectionInfo] = useState<{ spreadsheet: string; version: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copyingScript, setCopyingScript] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const scriptUrl = useMemo(() => {
@@ -129,6 +131,21 @@ export function SettingsScreen() {
       toast.error('No se pudo sincronizar el catálogo', message);
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const copyScript = async () => {
+    setCopyingScript(true);
+    try {
+      const response = await fetch(scriptUrl);
+      if (!response.ok) throw new Error('No se pudo cargar Code.gs.');
+      const copied = await copyText(await response.text());
+      if (!copied) throw new Error('El navegador no permitió acceder al portapapeles.');
+      toast.success('Code.gs copiado', 'Ahora puedes pegarlo directamente en Apps Script.');
+    } catch (caught) {
+      toast.error('No se pudo copiar Code.gs', caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setCopyingScript(false);
     }
   };
 
@@ -406,15 +423,25 @@ export function SettingsScreen() {
                   <code className="rounded bg-surface px-1">configurar()</code> en Apps Script. Te
                   mostrará el token y las instrucciones de implementación.
                 </p>
-                <a
-                  href={scriptUrl}
-                  download="Code.gs"
-                  aria-label="Descargar Code.gs para instalar el backend"
-                  className="mt-3 inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand/25 bg-brand-soft px-3.5 text-xs font-bold text-brand-strong transition hover:border-brand/40 hover:bg-brand/10 active:scale-[0.98] dark:text-brand"
-                >
-                  <Download className="h-4 w-4" />
-                  Descargar Code.gs
-                </a>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => void copyScript()}
+                    loading={copyingScript}
+                    icon={<Copy className="h-4 w-4" />}
+                  >
+                    Copiar Code.gs
+                  </Button>
+                  <a
+                    href={scriptUrl}
+                    download="Code.gs"
+                    aria-label="Descargar Code.gs para instalar el backend"
+                    className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-muted transition hover:text-ink active:scale-[0.98]"
+                  >
+                    <Download className="h-4 w-4" />
+                    Descargar
+                  </a>
+                </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty} icon={<Save className="h-4 w-4" />}>
