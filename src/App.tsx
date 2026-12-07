@@ -1,4 +1,4 @@
-import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { useApp, store } from './store/appStore';
 import { useRoute, go } from './lib/router';
@@ -13,6 +13,7 @@ import { ReconcileScreen } from './components/screens/ReconcileScreen';
 import { SessionSettingsScreen } from './components/screens/SessionSettingsScreen';
 import { Logo } from './components/ui/Logo';
 import { Button } from './components/ui/Button';
+import { isDeviceUnlocked, PinScreen } from './components/PinScreen';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -120,6 +121,7 @@ function SessionScreen({ sessionId }: { sessionId: string }) {
 export default function App() {
   const state = useApp();
   const route = useRoute();
+  const [deviceUnlocked, setDeviceUnlocked] = useState(isDeviceUnlocked);
 
   useEffect(() => {
     void store.init();
@@ -128,6 +130,9 @@ export default function App() {
   if (!state.ready) return <Splash />;
 
   if (!state.config.onboarded) return <SetupScreen />;
+  if (state.config.demo && !deviceUnlocked) {
+    return <PinScreen onUnlock={() => setDeviceUnlocked(true)} />;
+  }
 
   if (route.name === 'settings') return <SettingsScreen />;
   if (route.name === 'session') return <SessionScreen sessionId={route.sessionId} />;
