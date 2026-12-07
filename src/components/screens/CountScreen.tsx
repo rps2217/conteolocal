@@ -36,6 +36,7 @@ import { ProductPicker } from '../ProductPicker';
 import { QuantityModal, type QuantityTarget } from '../QuantityModal';
 import { MovementModal, type MovementDraft } from '../MovementModal';
 import { UnknownBarcodeModal } from '../UnknownBarcodeModal';
+import { InlineScanner } from '../InlineScanner';
 import { useApp, store } from '../../store/appStore';
 import type { CatalogProduct, CountEvent, CountSession } from '../../types';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../../lib/barcode';
@@ -67,6 +68,9 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardEnabled, setKeyboardEnabled] = useState(
     () => typeof window === 'undefined' || !window.matchMedia('(pointer: coarse)').matches,
+  );
+  const [mobileCamera, setMobileCamera] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
   );
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -163,6 +167,13 @@ export function CountScreen({ session }: { session: CountSession }) {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [session.id, sessionOpen]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(pointer: coarse)');
+    const update = () => setMobileCamera(media.matches);
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
 
   useEffect(() => {
     if (!flash) return;
@@ -384,19 +395,13 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setScannerOpen(true)}
-                className="mobile-camera-stage group relative mt-3 hidden h-[142px] w-full overflow-hidden rounded-xl border border-white/25 bg-black/20 text-left sm:hidden"
-                aria-label="Abrir cámara para escanear"
-              >
-                <span className="absolute inset-x-5 top-1/2 border-t border-white/75 shadow-[0_0_12px_rgb(255_255_255/0.35)]" />
-                <span className="absolute inset-4 rounded-lg border border-dashed border-white/35" />
-                <span className="absolute inset-x-0 bottom-3 text-center text-[11px] font-semibold text-white/85">
-                  Toca para escanear con la cámara
-                </span>
-                <Camera className="absolute left-1/2 top-1/2 h-8 w-8 -translate-x-1/2 -translate-y-1/2 text-white/80 transition group-active:scale-90" />
-              </button>
+              <div className="mt-3">
+                <InlineScanner
+                  enabled={mobileCamera}
+                  onScan={(code) => handleScan(code, 'camera')}
+                  initialFacing={config.cameraFacing}
+                />
+              </div>
 
               <form
                 onSubmit={(event) => {
