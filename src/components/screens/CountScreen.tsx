@@ -127,6 +127,11 @@ export function CountScreen({ session }: { session: CountSession }) {
         expected: session.hasTheoretical ? activeExpected + activeMovement : undefined,
       }
     : null;
+  const hasActiveTheoretical =
+    !blind &&
+    session.hasTheoretical &&
+    Boolean(rowSku && Object.prototype.hasOwnProperty.call(session.expected, rowSku));
+  const theoreticalTarget = activeExpected + activeMovement;
 
   const progress =
     session.hasTheoretical && session.expectedTotal > 0
@@ -224,6 +229,22 @@ export function CountScreen({ session }: { session: CountSession }) {
     } catch (caught) {
       notify('error', 'No se pudo registrar', caught instanceof Error ? caught.message : String(caught));
     }
+  };
+
+  const matchTheoretical = async () => {
+    if (!activeMeta || !hasActiveTheoretical) return;
+    const delta = theoreticalTarget - activeTotal;
+    if (delta === 0) {
+      notify('ok', 'Ya coincide con el teórico', `Cantidad actual: ${formatNumber(activeTotal)}.`);
+      return;
+    }
+    await applyDelta(
+      activeMeta,
+      delta,
+      'adjust',
+      activeMeta.barcode,
+      'Igualar cantidad al teórico',
+    );
   };
 
   const handleScan = useCallback(
@@ -606,7 +627,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     </div>
                   )}
 
-                   <div className="mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid">
+                    <div className="mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid">
                      <Button
                        variant="danger"
                        size="lg"
@@ -632,8 +653,20 @@ export function CountScreen({ session }: { session: CountSession }) {
                        onClick={() => void applyDelta(activeMeta, 1, 'manual', activeMeta.barcode, 'Suma manual')}
                        icon={<Plus className="h-5 w-5" />}
                        aria-label="Sumar una unidad"
-                     />
-                   </div>
+                      />
+                    </div>
+                    {hasActiveTheoretical ? (
+                      <Button
+                        size="sm"
+                        block
+                        variant="secondary"
+                        className="mt-2 sm:hidden"
+                        onClick={() => void matchTheoretical()}
+                        icon={<Equal className="h-3.5 w-3.5" />}
+                      >
+                        Igualar al teórico · {formatNumber(theoreticalTarget)}
+                      </Button>
+                    ) : null}
 
                    <div className="mt-3 grid grid-cols-2 gap-2 max-sm:hidden sm:grid-cols-4">
                     <Button
@@ -672,6 +705,17 @@ export function CountScreen({ session }: { session: CountSession }) {
                   </div>
 
                   <div className="mt-2 flex flex-wrap gap-1.5">
+                    {hasActiveTheoretical ? (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        className="max-sm:hidden"
+                        onClick={() => void matchTheoretical()}
+                        icon={<Equal className="h-3.5 w-3.5" />}
+                      >
+                        Igualar al teórico · {formatNumber(theoreticalTarget)}
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="soft"
