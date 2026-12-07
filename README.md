@@ -78,12 +78,13 @@ Ejecuta `probarCatalogo()` en Apps Script. Verás la hoja detectada, los encabez
 
 La app detecta encabezados con o sin acentos y en distintos órdenes. Ejemplo:
 
-| SKU | Código de barras | Producto | Stock | Unidad | Categoría | Ubicación |
-| --- | --- | --- | --- | --- | --- | --- |
-| P-1001 | 7801234567894 | Paracetamol 500 mg | 24 | caja | Analgésicos | Mueble A |
-| P-1002 | 7809876543210 | Ibuprofeno 400 mg | 18 | caja | Antiinflamatorios | Mueble A |
+| Código SKU | Descripción | Proveedor | Stock | Código de barras | Unidad | Categoría | Ubicación |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P-1001 | Paracetamol 500 mg | Laboratorio Demo | 24 | 7801234567894 | caja | Analgésicos | Mueble A |
+| P-1002 | Ibuprofeno 400 mg | Laboratorio Demo | 18 | 7809876543210 | caja | Antiinflamatorios | Mueble A |
 
 - **SKU** es obligatorio (si falta, se usa el primer código de barras).
+- Para un archivo como `balance-productos`, las columnas **B:E** (`Código SKU`, `Descripción`, `Proveedor`, `Stock`) son suficientes. La columna **Proveedor** se conserva en el catálogo.
 - **Código de barras** admite varios códigos separados por coma, punto y coma, barra o tabulación.
 - **Stock** es opcional: si la columna no existe, la app trabaja en modo conteo puro sin comparación teórica.
 - Los códigos se leen como texto para **preservar ceros iniciales**.

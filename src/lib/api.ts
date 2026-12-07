@@ -199,6 +199,7 @@ function normalizeProduct(raw: RawRecord): CatalogProduct | null {
     expectedQty: asNumber(raw.expectedQty, 0),
     hasStock: asBoolean(raw.hasStock, false),
     unit: asString(raw.unit).trim() || undefined,
+    provider: asString(raw.provider).trim() || undefined,
     category: asString(raw.category).trim() || undefined,
     location: asString(raw.location).trim() || undefined,
   };

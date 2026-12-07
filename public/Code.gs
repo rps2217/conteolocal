@@ -56,6 +56,7 @@ var ALIASES = {
   name: ['nombre', 'producto', 'descripcion', 'detalle', 'articulo', 'nombre producto', 'descripcion producto', 'glosa', 'item'],
   stock: ['stock', 'stock actual', 'cantidad', 'cantidad actual', 'existencia', 'existencias', 'saldo', 'inventario', 'qty', 'unidades', 'stock teórico', 'stock teorico'],
   unit: ['unidad', 'unidad de medida', 'um', 'medida', 'formato', 'presentacion', 'presentación'],
+  provider: ['proveedor', 'provider', 'laboratorio', 'marca proveedor', 'fabricante'],
   category: ['categoria', 'rubro', 'familia', 'grupo', 'tipo', 'linea', 'línea', 'departamento'],
   location: ['ubicacion', 'bodega', 'pasillo', 'estante', 'posicion', 'posición', 'sector', 'almacen', 'almacén', 'mueble', 'rack'],
 };
@@ -302,6 +303,7 @@ function getCatalog_(spreadsheet, requestedSheet) {
         expectedQty: expectedQty,
         hasStock: hasStock,
         unit: cell_(row, mapping.unit).trim() || undefined,
+        provider: cell_(row, mapping.provider).trim() || undefined,
         category: cell_(row, mapping.category).trim() || undefined,
         location: cell_(row, mapping.location).trim() || undefined,
       });
@@ -326,6 +328,7 @@ function emptyMapping_() {
     name: null,
     stock: null,
     unit: null,
+    provider: null,
     category: null,
     location: null,
   };
@@ -354,6 +357,7 @@ function detectHeader_(values) {
     if (mapping.barcode !== null) score += 3;
     if (mapping.stock !== null) score += 2;
     if (mapping.unit !== null) score += 1;
+    if (mapping.provider !== null) score += 1;
     if (mapping.category !== null) score += 1;
     if (mapping.location !== null) score += 1;
     if (score > best.score) {

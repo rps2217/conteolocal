@@ -11,6 +11,7 @@ export interface CatalogProduct {
   expectedQty: number;
   hasStock: boolean;
   unit?: string;
+  provider?: string;
   category?: string;
   location?: string;
 }
