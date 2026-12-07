@@ -402,18 +402,19 @@ export function SettingsScreen() {
               <div className="rounded-xl border border-line bg-surface-2 p-3 text-[11px] text-muted">
                 <p className="font-semibold text-ink">¿Primera vez?</p>
                 <p className="mt-1 leading-relaxed">
-                  Instala el backend descargando el archivo{' '}
-                  <a
-                    href={scriptUrl}
-                    download="Code.gs"
-                    aria-label="Descargar Code.gs para instalar el backend"
-                    className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
-                  >
-                    Descargar Code.gs <Download className="h-3 w-3" />
-                  </a>{' '}
-                  y ejecuta <code className="rounded bg-surface px-1">configurar()</code> en Apps
-                  Script. Te mostrará el token y las instrucciones de implementación.
+                  Instala el backend descargando el código y ejecuta{' '}
+                  <code className="rounded bg-surface px-1">configurar()</code> en Apps Script. Te
+                  mostrará el token y las instrucciones de implementación.
                 </p>
+                <a
+                  href={scriptUrl}
+                  download="Code.gs"
+                  aria-label="Descargar Code.gs para instalar el backend"
+                  className="mt-3 inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand/25 bg-brand-soft px-3.5 text-xs font-bold text-brand-strong transition hover:border-brand/40 hover:bg-brand/10 active:scale-[0.98] dark:text-brand"
+                >
+                  <Download className="h-4 w-4" />
+                  Descargar Code.gs
+                </a>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty} icon={<Save className="h-4 w-4" />}>
