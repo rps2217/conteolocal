@@ -365,9 +365,9 @@ export function CountScreen({ session }: { session: CountSession }) {
       <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <div className="space-y-3.5">
           <Card className="overflow-hidden">
-            <div className="relative border-b border-line bg-gradient-to-br from-brand-soft/70 via-surface to-surface px-4 py-4 sm:px-5 max-sm:bg-[#8f1d16] max-sm:text-white">
+            <div className="relative border-b border-line bg-gradient-to-br from-brand-soft/70 via-surface to-surface px-4 py-4 max-sm:bg-surface max-sm:px-3 max-sm:py-2.5 sm:px-5">
               <div className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-brand/10 blur-2xl" />
-              <div className="relative flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex flex-wrap items-center justify-between gap-2 max-sm:hidden">
                 <div className="flex items-center gap-2">
                   <span className="pulse-ring flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-on-brand max-sm:bg-white max-sm:text-[#8f1d16]">
                     <ScanLine className="h-4.5 w-4.5" />
@@ -395,7 +395,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </div>
               </div>
 
-              <div className="mt-3">
+              <div className="mt-3 max-sm:mt-0">
                 <InlineScanner
                   enabled={mobileCamera}
                   onScan={(code) => handleScan(code, 'camera')}
@@ -408,7 +408,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                   event.preventDefault();
                   submitInput();
                 }}
-                className="relative mt-3 flex gap-2"
+                className="relative mt-3 flex gap-2 max-sm:mt-2"
               >
                 <div className="relative flex-1">
                   <Barcode className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-brand" />
@@ -437,7 +437,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     enterKeyHint="done"
                     inputMode={keyboardEnabled ? 'text' : 'none'}
                     aria-label="Código de barras"
-                    className="h-14 w-full rounded-2xl border-2 border-brand/30 bg-surface pl-11 pr-10 text-base font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 max-sm:border-white/30 max-sm:focus:border-white"
+                    className="h-14 w-full rounded-2xl border-2 border-brand/30 bg-surface pl-11 pr-10 text-base font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 max-sm:h-11 max-sm:rounded-xl"
                   />
                   {codeInput ? (
                     <button
@@ -476,7 +476,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </Button>
               </form>
 
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <div className="no-scrollbar mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto max-sm:mt-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -484,7 +484,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     focusInput();
                   }}
                    className={cn(
-                     'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white',
+                     'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition',
                     keyboardEnabled
                       ? 'border-brand/30 bg-brand-soft text-brand-strong dark:text-brand'
                       : 'border-line bg-surface text-muted hover:text-ink',
@@ -499,14 +499,14 @@ export function CountScreen({ session }: { session: CountSession }) {
                     setPickerCode('');
                     setPickerOpen(true);
                   }}
-                   className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
                 >
                   <Search className="h-3 w-3" /> Buscar producto
                 </button>
                 <button
                   type="button"
                   onClick={() => openMovement(product ?? null)}
-                   className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
                 >
                   <Repeat2 className="h-3 w-3" /> Movimiento de stock
                 </button>

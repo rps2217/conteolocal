@@ -50,18 +50,18 @@ export function SessionShell({
 
   return (
     <div className="pb-24 lg:pb-2">
-      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] sm:p-4">
+      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-[#8f1d16] max-sm:p-2.5 max-sm:shadow-none sm:p-4">
         <div className="flex items-start gap-3">
           <button
             type="button"
             onClick={() => go('/')}
-            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:text-ink"
+            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
             aria-label="Volver a conteos"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
               <Badge tone={session.status === 'open' ? 'success' : 'neutral'} dot>
                 {session.status === 'open' ? 'Abierta' : 'Cerrada'}
               </Badge>
@@ -76,10 +76,10 @@ export function SessionShell({
               )}
               {session.location ? <Badge tone="outline">{session.location}</Badge> : null}
             </div>
-            <h1 className="mt-1.5 truncate text-lg font-bold tracking-tight text-ink sm:text-xl">
+            <h1 className="mt-1.5 truncate text-lg font-bold tracking-tight text-ink max-sm:mt-0 max-sm:text-base max-sm:text-white sm:text-xl">
               {session.name}
             </h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted max-sm:text-white/75">
               <button
                 type="button"
                 onClick={() => void copyCode()}
@@ -89,7 +89,7 @@ export function SessionShell({
                 {session.code}
                 <Copy className="h-3 w-3" />
               </button>
-              <span className="inline-flex items-center gap-1">
+              <span className="hidden items-center gap-1 sm:inline-flex">
                 <ClipboardList className="h-3 w-3" />
                 {formatNumber(units)} un · {formatNumber(skuCount)} SKU
               </span>

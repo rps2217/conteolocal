@@ -170,7 +170,12 @@ export function AppShell({
       </aside>
 
       <div className="flex min-h-full flex-col lg:pl-[264px]">
-        <header className="safe-top sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
+        <header
+          className={cn(
+            'safe-top sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md',
+            sessionActive && 'max-sm:hidden',
+          )}
+        >
           <div className="mx-auto flex w-full max-w-[1480px] items-center gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
             <button type="button" onClick={() => go('/')} className="lg:hidden">
               <Logo size={32} />
