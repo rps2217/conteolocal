@@ -13,7 +13,7 @@ import { ReconcileScreen } from './components/screens/ReconcileScreen';
 import { SessionSettingsScreen } from './components/screens/SessionSettingsScreen';
 import { Logo } from './components/ui/Logo';
 import { Button } from './components/ui/Button';
-import { isDeviceUnlocked, PinScreen } from './components/PinScreen';
+import { PinScreen } from './components/PinScreen';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -121,7 +121,7 @@ function SessionScreen({ sessionId }: { sessionId: string }) {
 export default function App() {
   const state = useApp();
   const route = useRoute();
-  const [deviceUnlocked, setDeviceUnlocked] = useState(isDeviceUnlocked);
+  const [deviceUnlocked, setDeviceUnlocked] = useState(false);
 
   useEffect(() => {
     void store.init();
@@ -129,10 +129,10 @@ export default function App() {
 
   if (!state.ready) return <Splash />;
 
-  if (!state.config.onboarded) return <SetupScreen />;
-  if (state.config.demo && !deviceUnlocked) {
+  if (!deviceUnlocked) {
     return <PinScreen onUnlock={() => setDeviceUnlocked(true)} />;
   }
+  if (!state.config.onboarded) return <SetupScreen />;
 
   if (route.name === 'settings') return <SettingsScreen />;
   if (route.name === 'session') return <SessionScreen sessionId={route.sessionId} />;

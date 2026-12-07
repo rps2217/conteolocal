@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Delete, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { Logo } from './ui/Logo';
 
 const ACCESS_PIN = '2410';
-const PIN_STORAGE_KEY = 'conteopro-device-unlocked';
-
-export function isDeviceUnlocked(): boolean {
-  return typeof window !== 'undefined' && window.localStorage.getItem(PIN_STORAGE_KEY) === 'true';
-}
 
 export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
   const [pin, setPin] = useState('');
@@ -19,7 +15,6 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
     setPin(next);
     if (next.length === ACCESS_PIN.length) {
       if (next === ACCESS_PIN) {
-        window.localStorage.setItem(PIN_STORAGE_KEY, 'true');
         onUnlock();
       } else {
         setError(true);
@@ -49,15 +44,19 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
     <main className="pin-screen min-h-full bg-[#f4f5f0] px-4 py-6 text-[#17231f] sm:flex sm:items-center sm:justify-center">
       <section className="mx-auto flex min-h-[calc(100dvh-3rem)] w-full max-w-[480px] flex-col rounded-[2.5rem] border border-[#d5dacd] bg-[#fffefa] px-6 py-10 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:px-12 sm:py-14">
         <div className="flex flex-1 flex-col items-center">
+          <Logo size={42} withWordmark />
+          <p className="mt-8 text-[11px] font-bold uppercase tracking-[0.2em] text-[#6b8174]">
+            Inventario simple y seguro
+          </p>
           <div className="flex h-32 w-32 items-center justify-center rounded-[2rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52]">
             <LockKeyhole className="h-14 w-14 stroke-[1.8]" />
           </div>
 
-          <h1 className="mt-12 text-center text-[29px] font-extrabold tracking-[-0.04em]">
-            Acceso protegido a ConteoPro
+          <h1 className="mt-10 text-center text-[29px] font-extrabold tracking-[-0.04em]">
+            Bienvenido a tu conteo
           </h1>
           <p className="mt-3 max-w-[360px] text-center text-[18px] leading-snug text-[#3f4c45]">
-            Ingresa tu PIN de 4 dígitos para desbloquear este dispositivo.
+            Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
           </p>
 
           <div className="mt-12 flex gap-6" aria-label={`${pin.length} de 4 dígitos ingresados`}>

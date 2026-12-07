@@ -64,7 +64,7 @@ const FEATURES = [
 
 export function SetupScreen() {
   const state = useApp();
-  const [url, setUrl] = useState(state.config.apiUrl);
+  const [url] = useState(state.config.apiUrl);
   const [token, setToken] = useState(state.config.token);
   const [userName, setUserName] = useState(state.config.userName);
   const [busy, setBusy] = useState(false);
@@ -280,15 +280,13 @@ export function SetupScreen() {
 
               <div className="mt-5 space-y-3.5">
                 <Input
-                  label="URL del Web App de Apps Script"
+                  label="Conexión integrada"
                   placeholder="https://script.google.com/macros/s/…/exec"
                   value={url}
-                  onChange={(event) => setUrl(event.target.value)}
+                  readOnly
+                  hint="La URL de tu Apps Script ya está integrada. Solo necesitas el token de acceso."
                   icon={<Link2 className="h-4 w-4" />}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  inputMode="url"
+                  className="bg-surface-2 text-muted"
                 />
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   <Input
