@@ -48,7 +48,8 @@ export function UnknownBarcodeModal({
           <span>
             <span className="block text-sm font-semibold text-ink">Buscar el producto</span>
             <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">
-              Asocia esta lectura a un producto existente. Se guarda el código leído en el evento.
+              Asocia esta lectura a un producto existente. El código quedará aprendido en este
+              dispositivo para futuras lecturas.
             </span>
           </span>
         </button>
@@ -71,8 +72,8 @@ export function UnknownBarcodeModal({
 
         <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-muted">
           <PackagePlus className="mt-0.5 h-3 w-3 shrink-0" />
-          Los hallazgos no modifican tu planilla de catálogo; quedan registrados como eventos para
-          auditoría.
+          Los hallazgos no modifican tu planilla de catálogo. La asociación aprendida queda local
+          hasta que se publique una nueva versión del catálogo.
         </p>
       </div>
     </Modal>

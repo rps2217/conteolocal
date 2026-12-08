@@ -1005,14 +1005,17 @@ export function CountScreen({ session }: { session: CountSession }) {
             expected: session.hasTheoretical ? Number(session.expected[selected.sku] ?? 0) : undefined,
           };
           if (pickerCode) {
+            const associatedCode = pickerCode;
             setPickerCode('');
+            void store.associateBarcode(selected.sku, associatedCode);
             void applyDelta(
-              { sku: selected.sku, name: selected.name, barcode: selected.barcodes[0] ?? pickerCode, unit: selected.unit },
+              { sku: selected.sku, name: selected.name, barcode: selected.barcodes[0] ?? associatedCode, unit: selected.unit },
               1,
               'scan',
-              pickerCode,
-              `Código leído asociado: ${pickerCode}`,
+              associatedCode,
+              `Código leído asociado: ${associatedCode}`,
             );
+            toast.success('Código asociado', `${associatedCode} → ${selected.name}`);
           } else {
             openQuantity(meta, 'delta');
           }

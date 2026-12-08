@@ -401,6 +401,23 @@ class AppStore {
     return info;
   }
 
+  async associateBarcode(sku: string, barcode: string): Promise<CatalogProduct | null> {
+    const normalizedBarcode = barcode.trim();
+    if (!normalizedBarcode) return null;
+    const product = this.state.products.find((item) => item.sku === sku);
+    if (!product) return null;
+    if (product.barcodes.includes(normalizedBarcode)) return product;
+    const updated = {
+      ...product,
+      barcodes: [...product.barcodes, normalizedBarcode],
+    };
+    await dbPut('products', updated);
+    this.set({
+      products: this.state.products.map((item) => (item.sku === sku ? updated : item)),
+    });
+    return updated;
+  }
+
   async createSession(input: CreateSessionInput): Promise<CountSession> {
     const { config, products, sessions } = this.state;
     const scope = input.scope.trim();
