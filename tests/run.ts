@@ -21,6 +21,7 @@ import {
 import { normalizeEvent, normalizeMovement, normalizeSession } from '../src/lib/api';
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
+import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
 import { DEFAULT_CONFIG } from '../src/lib/storage';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import type { CatalogProduct, CountEvent, CountSession, StockMovement } from '../src/types';
@@ -344,6 +345,18 @@ test('normalizeEvent y normalizeMovement rechazan registros sin claves', () => {
 /* ------------------------------------------------------------------ */
 
 section('Utilidades');
+
+test('los reportes CSV agrupan sesiones, operadores y dimensiones', () => {
+  const dataset = buildDemoDataset(1_700_000_000_000);
+  const data = { ...dataset };
+  const sessionsCsv = sessionReportCsv(data);
+  const operatorsCsv = operatorReportCsv(data);
+  const locationsCsv = dimensionReportCsv('location', data);
+  assert.match(sessionsCsv, /Sesión,Código,Estado/);
+  assert.match(operatorsCsv, /Operador,Lecturas,Unidades/);
+  assert.match(locationsCsv, /Ubicación,Lecturas,Unidades contadas/);
+  assert.match(locationsCsv, /Mueble A/);
+});
 
 test('toCsv escapa comas, comillas y saltos de línea', () => {
   assert.equal(escapeCsv('simple'), 'simple');

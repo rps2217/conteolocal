@@ -18,6 +18,7 @@ export function SyncPill({
 }) {
   const state = useApp();
   const { phase, outboxCount, config, syncError } = state;
+  const syncing = phase === 'syncing';
 
   let tone = 'text-muted border-line bg-surface-2';
   let label = 'Listo';
@@ -53,9 +54,11 @@ export function SyncPill({
     <button
       type="button"
       onClick={() => void store.syncNow('manual')}
-      title={syncError ?? 'Toca para sincronizar ahora'}
+      disabled={syncing}
+      aria-live="polite"
+      title={syncError ?? (syncing ? 'Sincronización en curso' : 'Toca para sincronizar ahora')}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90 disabled:cursor-wait disabled:opacity-80',
         compact && 'px-2 py-0.5 text-[10px]',
         tone,
         className,
