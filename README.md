@@ -123,6 +123,8 @@ El catálogo conserva una versión y fecha de publicación; los equipos conectad
 cada cinco minutos y descargan la nueva versión automáticamente. En Ajustes se muestra si el catálogo
 está local, sincronizado desde Sheets o publicado en la nube. Las filas con SKU duplicado o stock vacío
 se informan al terminar la importación para poder revisar el Excel original.
+Cada publicación conserva hasta 10 versiones anteriores ocultas en la planilla. Desde **Ajustes →
+Probar conexión** puedes consultar el historial y restaurar una versión anterior.
 
 > Para habilitar esta publicación, el Web App debe tener la versión actual de `Code.gs` (v1.1.0).
 > Copia el archivo actualizado desde Ajustes, guarda el proyecto en Apps Script y crea una nueva
