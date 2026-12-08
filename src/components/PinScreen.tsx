@@ -59,7 +59,12 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
           </p>
 
-          <div className="mt-7 flex gap-4 sm:mt-12 sm:gap-6" aria-label={`${pin.length} de 4 dígitos ingresados`}>
+          <div
+            className="mt-7 flex gap-4 sm:mt-12 sm:gap-6"
+            role="status"
+            aria-live="polite"
+            aria-label={`${pin.length} de 4 dígitos ingresados`}
+          >
             {[0, 1, 2, 3].map((index) => (
               <span
                 key={index}
