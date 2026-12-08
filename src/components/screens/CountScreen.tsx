@@ -172,9 +172,13 @@ export function CountScreen({ session }: { session: CountSession }) {
   }, [products, session.expected, session.location]);
   const currentLocation = locations[locationIndex % Math.max(locations.length, 1)] ?? session.location ?? 'Sin ubicación';
   const countedRows = useMemo(
-    () =>
-      [...totals.entries()]
-        .sort((a, b) => (b[1].lastAt || 0) - (a[1].lastAt || 0))
+    () => {
+      const firstSeen = new Map<string, number>();
+      sessionEvents.forEach((event, position) => {
+        if (!firstSeen.has(event.sku)) firstSeen.set(event.sku, position);
+      });
+      return [...totals.entries()]
+        .sort((a, b) => (firstSeen.get(a[0]) ?? 0) - (firstSeen.get(b[0]) ?? 0))
         .map(([sku, total]) => {
           const item = index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
           return {
@@ -185,8 +189,9 @@ export function CountScreen({ session }: { session: CountSession }) {
             qty: total.qty,
             location: item?.location,
           };
-        }),
-    [index, products, totals],
+        });
+    },
+    [index, products, sessionEvents, totals],
   );
   const unknownEvents = useMemo(
     () =>
@@ -945,18 +950,18 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </p>
               ) : (
                 <ul className="space-y-0.5">
-                  {countedRows.map((row, rowIndex) => (
+                  {countedRows.map((row) => (
                     <li
                       key={row.sku}
                       className={cn(
                         'flex items-center gap-2 border-b border-line px-0.5 py-3',
-                        rowIndex === 0 && 'bg-info-soft/40',
+                        row.sku === lastEvent?.sku && 'bg-info-soft/40',
                       )}
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate font-mono text-sm font-bold text-ink">{row.barcode || row.sku}</p>
                         <p className="truncate text-[11px] uppercase text-muted">{row.name}</p>
-                        {rowIndex === 0 ? <Badge tone="info" className="mt-1">Último</Badge> : null}
+                        {row.sku === lastEvent?.sku ? <Badge tone="info" className="mt-1">Último</Badge> : null}
                       </div>
                       <Button
                         variant="secondary"
