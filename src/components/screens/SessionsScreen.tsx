@@ -153,6 +153,45 @@ export function SessionsScreen() {
     downloadFile(`conteopro-reporte-operadores-${safeFilename(new Date().toISOString().slice(0, 10))}.csv`, csv, 'text/csv;charset=utf-8');
   };
 
+  const exportDimensionReport = (dimension: 'location' | 'provider') => {
+    const productsBySku = new Map(state.products.map((product) => [product.sku, product]));
+    const groups = new Map<string, { readings: number; units: number; skus: Set<string>; sessions: Set<string>; movements: number }>();
+    const label = dimension === 'location' ? 'Ubicación' : 'Proveedor';
+    const getKey = (sku: string) => {
+      const product = productsBySku.get(sku);
+      const value = dimension === 'location' ? product?.location : product?.provider;
+      return value?.trim() || `Sin ${dimension === 'location' ? 'ubicación' : 'proveedor'}`;
+    };
+    for (const event of state.events) {
+      if (!liveSessions.some((session) => session.id === event.sessionId)) continue;
+      const key = getKey(event.sku);
+      const current = groups.get(key) ?? { readings: 0, units: 0, skus: new Set<string>(), sessions: new Set<string>(), movements: 0 };
+      current.readings += 1;
+      current.units += event.delta;
+      current.skus.add(event.sku);
+      current.sessions.add(event.sessionId);
+      groups.set(key, current);
+    }
+    for (const movement of state.movements) {
+      if (!liveSessions.some((session) => session.id === movement.sessionId)) continue;
+      const key = getKey(movement.sku);
+      const current = groups.get(key) ?? { readings: 0, units: 0, skus: new Set<string>(), sessions: new Set<string>(), movements: 0 };
+      current.movements += 1;
+      groups.set(key, current);
+    }
+    const csv = toCsv(
+      [label, 'Lecturas', 'Unidades contadas', 'SKU', 'Sesiones', 'Movimientos'],
+      [...groups.entries()]
+        .sort((a, b) => b[1].units - a[1].units)
+        .map(([name, item]) => [name, item.readings, item.units, item.skus.size, item.sessions.size, item.movements]),
+    );
+    downloadFile(
+      `conteopro-reporte-${dimension === 'location' ? 'ubicaciones' : 'proveedores'}-${safeFilename(new Date().toISOString().slice(0, 10))}.csv`,
+      csv,
+      'text/csv;charset=utf-8',
+    );
+  };
+
   const sessions = useMemo(() => {
     const term = query.trim().toLowerCase();
     return [...liveSessions]
@@ -361,6 +400,12 @@ export function SessionsScreen() {
               </Button>
               <Button size="sm" variant="ghost" onClick={exportOperatorReport} icon={<Users className="h-4 w-4" />}>
                 Operadores CSV
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => exportDimensionReport('location')} icon={<MapPin className="h-4 w-4" />}>
+                Ubicaciones CSV
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => exportDimensionReport('provider')} icon={<Layers className="h-4 w-4" />}>
+                Proveedores CSV
               </Button>
             </div>
           </div>
