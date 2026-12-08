@@ -684,7 +684,6 @@ export function CountScreen({ session }: { session: CountSession }) {
 
                      <div className={cn(
                        'mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid',
-                       config.simpleMode && 'max-sm:hidden',
                      )}>
                      <Button
                        variant="danger"
