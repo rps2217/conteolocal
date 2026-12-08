@@ -979,7 +979,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                       <Button
                         variant="primary"
                         size="lg"
-                        className="h-12 w-12 shrink-0 rounded-xl p-0 text-lg"
+                        className="h-12 w-12 shrink-0 rounded-xl bg-info p-0 text-lg hover:bg-info/90"
                         onClick={() => void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')}
                         aria-label={`Sumar una unidad a ${row.name}`}
                       >

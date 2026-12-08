@@ -50,7 +50,7 @@ export function SessionShell({
 
   return (
     <div className="pb-24 lg:pb-2">
-      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-brand-strong max-sm:p-2.5 max-sm:shadow-none sm:p-4">
+      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-[#10182d] max-sm:p-2.5 max-sm:shadow-none sm:p-4">
         <div className="flex items-start gap-3">
           <button
             type="button"
