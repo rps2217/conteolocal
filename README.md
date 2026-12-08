@@ -144,9 +144,10 @@ En **Ajustes → Operario y dispositivo** puedes seleccionar:
 - **Supervisor**: catálogo, conteos, movimientos, cierre y archivado.
 - **Operador**: lecturas, conteos y sincronización.
 
-Los roles actuales son permisos operativos guardados en cada dispositivo. No sustituyen una
-autenticación de usuarios: cualquier persona con acceso a Ajustes puede cambiar el rol local. La
-autenticación individual y los permisos en Apps Script quedan para la siguiente iteración de seguridad.
+Los roles actuales son ayudas operativas guardadas en cada dispositivo. No son un sistema de
+seguridad y cualquier persona con acceso a Ajustes puede cambiarlos. ConteoPro está diseñado para
+este escenario de uso local compartido y no implementará autenticación individual ni permisos
+adicionales en Apps Script.
 
 ---
 
