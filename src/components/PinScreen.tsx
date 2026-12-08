@@ -41,29 +41,29 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
   });
 
   return (
-    <main className="pin-screen min-h-full bg-[#f4f5f0] px-4 py-6 text-[#17231f] sm:flex sm:items-center sm:justify-center">
-      <section className="mx-auto flex min-h-[calc(100dvh-3rem)] w-full max-w-[480px] flex-col rounded-[2.5rem] border border-[#d5dacd] bg-[#fffefa] px-6 py-10 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:px-12 sm:py-14">
+    <main className="pin-screen min-h-[100dvh] overflow-y-auto px-3 py-3 text-[#17231f] sm:flex sm:items-center sm:justify-center sm:px-4 sm:py-6">
+      <section className="mx-auto flex min-h-[calc(100dvh-1.5rem)] w-full max-w-[480px] flex-col rounded-[2rem] border border-[#d5dacd] bg-[#fffefa] px-4 py-6 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:rounded-[2.5rem] sm:px-12 sm:py-14">
         <div className="flex flex-1 flex-col items-center">
-          <Logo size={42} withWordmark />
-          <p className="mt-8 text-[11px] font-bold uppercase tracking-[0.2em] text-[#6b8174]">
+          <Logo size={36} withWordmark />
+          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#6b8174] sm:mt-8 sm:text-[11px]">
             Inventario simple y seguro
           </p>
-          <div className="flex h-32 w-32 items-center justify-center rounded-[2rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52]">
-            <LockKeyhole className="h-14 w-14 stroke-[1.8]" />
+          <div className="mt-5 flex h-24 w-24 items-center justify-center rounded-[1.75rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52] sm:mt-0 sm:h-32 sm:w-32 sm:rounded-[2rem]">
+            <LockKeyhole className="h-10 w-10 stroke-[1.8] sm:h-14 sm:w-14" />
           </div>
 
-          <h1 className="mt-10 text-center text-[29px] font-extrabold tracking-[-0.04em]">
+          <h1 className="mt-6 text-center text-[25px] font-extrabold tracking-[-0.04em] sm:mt-10 sm:text-[29px]">
             Bienvenido a tu conteo
           </h1>
-          <p className="mt-3 max-w-[360px] text-center text-[18px] leading-snug text-[#3f4c45]">
+          <p className="mt-2 max-w-[360px] text-center text-[14px] leading-snug text-[#3f4c45] sm:mt-3 sm:text-[18px]">
             Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
           </p>
 
-          <div className="mt-12 flex gap-6" aria-label={`${pin.length} de 4 dígitos ingresados`}>
+          <div className="mt-7 flex gap-4 sm:mt-12 sm:gap-6" aria-label={`${pin.length} de 4 dígitos ingresados`}>
             {[0, 1, 2, 3].map((index) => (
               <span
                 key={index}
-                className={`h-8 w-8 rounded-full border-2 transition ${
+                className={`h-6 w-6 rounded-full border-2 transition sm:h-8 sm:w-8 ${
                   error
                     ? 'border-[#bd554d] bg-[#f8dfdc]'
                     : index < pin.length
@@ -74,7 +74,13 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             ))}
           </div>
 
-          <div className="mt-16 grid w-full max-w-[390px] grid-cols-3 gap-5">
+          {error ? (
+            <p className="mt-3 text-center text-xs font-semibold text-[#bd554d]" role="alert">
+              PIN incorrecto. Inténtalo nuevamente.
+            </p>
+          ) : null}
+
+          <div className="mt-8 grid w-full max-w-[330px] grid-cols-3 gap-3 sm:mt-16 sm:max-w-[390px] sm:gap-5">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
               <button
                 key={digit}
@@ -102,8 +108,8 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
           </div>
         </div>
 
-        <div className="mt-12 flex items-center justify-center gap-3 text-center text-[15px] text-[#65756a]">
-          <ShieldCheck className="h-6 w-6 shrink-0 text-[#176b52]" />
+        <div className="mt-8 flex items-center justify-center gap-2 text-center text-[11px] leading-snug text-[#65756a] sm:mt-12 sm:gap-3 sm:text-[15px]">
+          <ShieldCheck className="h-5 w-5 shrink-0 text-[#176b52] sm:h-6 sm:w-6" />
           <span>Acceso local exclusivo para personal autorizado</span>
         </div>
       </section>
