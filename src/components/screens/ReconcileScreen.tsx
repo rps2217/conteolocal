@@ -130,20 +130,18 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
     const ok = await confirm({
       title: 'Cerrar el conteo',
       message: (
-        <span>
-          {summary.pendiente > 0 ? (
-            <>
-              Hay <strong>{summary.pendiente} SKU sin contar</strong>.{' '}
-            </>
-          ) : null}
-          {differences > 0 ? (
-            <>
-              Hay <strong>{differences} diferencias</strong> (faltantes, sobrantes o hallazgos).{' '}
-            </>
-          ) : null}
-          Al cerrar, la sesión queda bloqueada para nuevas lecturas. Podrás reabrirla o archivarla en
-          Google Sheets.
-        </span>
+        <div>
+          <p className="mb-2">Este es el resumen antes de bloquear nuevas lecturas:</p>
+          <ul className="space-y-1 text-[12px]">
+            <li><strong>{sessionEvents.length}</strong> lecturas registradas.</li>
+            <li><strong>{summary.pendiente}</strong> SKU sin contar.</li>
+            <li><strong>{differences}</strong> diferencias para revisar.</li>
+            <li><strong>{sessionMovements.length}</strong> movimientos de stock.</li>
+          </ul>
+          <p className="mt-2">
+            Podrás reabrirla o archivarla en Google Sheets.
+          </p>
+        </div>
       ),
       confirmLabel: 'Cerrar conteo',
       variant: 'warning',
