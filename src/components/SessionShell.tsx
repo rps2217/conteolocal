@@ -50,7 +50,7 @@ export function SessionShell({
 
   return (
     <div className="pb-24 lg:pb-2">
-      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-[#8f1d16] max-sm:p-2.5 max-sm:shadow-none sm:p-4">
+      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-brand-strong max-sm:p-2.5 max-sm:shadow-none sm:p-4">
         <div className="flex items-start gap-3">
           <button
             type="button"
@@ -76,7 +76,7 @@ export function SessionShell({
               )}
               {session.location ? <Badge tone="outline">{session.location}</Badge> : null}
             </div>
-            <h1 className="mt-1.5 truncate text-lg font-bold tracking-tight text-ink max-sm:mt-0 max-sm:text-base max-sm:text-white sm:text-xl">
+             <h1 className="mt-1.5 truncate text-lg font-bold tracking-tight text-ink max-sm:mt-0 max-sm:text-base max-sm:text-on-brand sm:text-xl">
               {session.name}
             </h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted max-sm:text-white/75">
