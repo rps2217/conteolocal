@@ -210,6 +210,12 @@ function handle_(action, params, body) {
       case 'catalog_meta':
         return json_(getCatalogMeta_(spreadsheet, String(params.sheet || (body && body.sheet) || '')));
 
+      case 'catalog_history':
+        return json_(getCatalogHistory_(spreadsheet, String(params.sheet || (body && body.sheet) || '')));
+
+      case 'catalog_restore':
+        return json_(restoreCatalog_(spreadsheet, body || {}));
+
       case 'catalog_upload':
         return json_(uploadCatalog_(spreadsheet, body || {}));
 
@@ -364,6 +370,7 @@ function uploadCatalog_(spreadsheet, body) {
     if (!products.length) throw new Error('El catálogo no contiene productos para publicar.');
     var headers = ['Código SKU', 'Descripción', 'Proveedor', 'Stock'];
     var sheet = ensureSheet_(spreadsheet, name, headers);
+    var history = archiveCatalog_(spreadsheet, sheet, name);
     if (sheet.getLastRow() > 1) {
       sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).clearContent();
     }
@@ -379,6 +386,7 @@ function uploadCatalog_(spreadsheet, body) {
     var version = Date.now();
     setMeta_(spreadsheet, 'catalogVersion:' + name, version);
     setMeta_(spreadsheet, 'catalogPublishedAt:' + name, version);
+    saveCatalogHistory_(spreadsheet, name, history);
     return {
       ok: true,
       sheet: name,
@@ -388,10 +396,82 @@ function uploadCatalog_(spreadsheet, body) {
       fetchedAt: Date.now(),
       version: version,
       publishedAt: version,
+      historyCount: getCatalogHistory_(spreadsheet, name).history.length,
     };
   } finally {
     lock.releaseLock();
   }
+}
+
+function getCatalogHistory_(spreadsheet, requestedSheet) {
+  var name = String(requestedSheet || 'CONTEOPRO_CATALOGO').trim() || 'CONTEOPRO_CATALOGO';
+  var raw = getMeta_(spreadsheet, 'catalogHistory:' + name);
+  var history = [];
+  try {
+    history = raw ? JSON.parse(String(raw)) : [];
+  } catch (ignored) {
+    history = [];
+  }
+  return { ok: true, sheet: name, history: Array.isArray(history) ? history : [] };
+}
+
+function saveCatalogHistory_(spreadsheet, name, newEntry) {
+  if (!newEntry) return;
+  var current = getCatalogHistory_(spreadsheet, name).history;
+  current.unshift(newEntry);
+  var kept = current.slice(0, 10);
+  for (var i = 10; i < current.length; i += 1) {
+    var old = current[i];
+    if (old && old.historySheet) {
+      var oldSheet = spreadsheet.getSheetByName(old.historySheet);
+      if (oldSheet) spreadsheet.deleteSheet(oldSheet);
+    }
+  }
+  setMeta_(spreadsheet, 'catalogHistory:' + name, JSON.stringify(kept));
+}
+
+function archiveCatalog_(spreadsheet, sheet, name) {
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  var historySheetName = ('CONTEO_CATALOGO_HIST_' + Date.now()).slice(0, 99);
+  var copy = sheet.copyTo(spreadsheet);
+  copy.setName(historySheetName);
+  copy.hideSheet();
+  return {
+    version: toNumber_(getMeta_(spreadsheet, 'catalogVersion:' + name)) || Date.now(),
+    publishedAt: toNumber_(getMeta_(spreadsheet, 'catalogPublishedAt:' + name)) || Date.now(),
+    sheet: name,
+    historySheet: historySheetName,
+    total: Math.max(0, sheet.getLastRow() - 1),
+  };
+}
+
+function restoreCatalog_(spreadsheet, body) {
+  var name = String(body.sheet || 'CONTEOPRO_CATALOGO').trim() || 'CONTEOPRO_CATALOGO';
+  var wanted = String(body.historySheet || '').trim();
+  if (!wanted) throw new Error('Indica la versión del catálogo que quieres restaurar.');
+  var source = spreadsheet.getSheetByName(wanted);
+  if (!source || !isInternalSheet_(wanted)) throw new Error('La versión histórica no existe.');
+  var target = ensureSheet_(spreadsheet, name, ['Código SKU', 'Descripción', 'Proveedor', 'Stock']);
+  var history = archiveCatalog_(spreadsheet, target, name);
+  var values = source.getDataRange().getValues();
+  if (target.getLastRow() > 1) {
+    target.getRange(2, 1, target.getLastRow() - 1, 4).clearContent();
+  }
+  if (values.length) {
+    target.getRange(1, 1, values.length, values[0].length).setValues(values);
+  }
+  var version = Date.now();
+  setMeta_(spreadsheet, 'catalogVersion:' + name, version);
+  setMeta_(spreadsheet, 'catalogPublishedAt:' + name, version);
+  saveCatalogHistory_(spreadsheet, name, history);
+  return {
+    ok: true,
+    sheet: name,
+    total: Math.max(0, values.length - 1),
+    version: version,
+    publishedAt: version,
+    restoredFrom: wanted,
+  };
 }
 
 function emptyMapping_() {

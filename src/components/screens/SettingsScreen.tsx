@@ -40,9 +40,12 @@ import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
 import {
   type CatalogMeta,
+  type CatalogHistoryEntry,
   fetchCatalogMeta,
+  fetchCatalogHistory,
   listSheets,
   ping,
+  restoreCatalog,
   uploadCatalog,
   verifyCatalogPublication,
 } from '../../lib/api';
@@ -77,6 +80,7 @@ export function SettingsScreen() {
     catalogSheet: config.catalogSheet,
   });
   const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
+  const [catalogHistory, setCatalogHistory] = useState<CatalogHistoryEntry[]>([]);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectionInfo, setConnectionInfo] = useState<{
@@ -164,6 +168,11 @@ export function SettingsScreen() {
         // Un backend anterior puede no tener catalog_meta o la pestaña aún
         // puede no existir. La conexión principal sigue siendo válida.
       }
+      try {
+        setCatalogHistory(await fetchCatalogHistory(connection, 'CONTEOPRO_CATALOGO'));
+      } catch {
+        setCatalogHistory([]);
+      }
       setSheets(list);
       setConnectionInfo({
         spreadsheet: info.spreadsheet,
@@ -203,6 +212,40 @@ export function SettingsScreen() {
       const message = caught instanceof Error ? caught.message : String(caught);
       setError(message);
       toast.error('No se pudo sincronizar el catálogo', message);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const restoreCatalogVersion = async (entry: CatalogHistoryEntry) => {
+    if (!canManageConnection(config.role)) return;
+    const ok = await confirm({
+      title: 'Restaurar catálogo anterior',
+      message: `Se reemplazará el catálogo activo por la versión del ${formatDateTime(entry.publishedAt)} con ${entry.total} productos.`,
+      confirmLabel: 'Restaurar versión',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    setSyncing(true);
+    try {
+      await restoreCatalog(
+        { url: draft.apiUrl.trim(), token: draft.token.trim() },
+        entry.historySheet,
+        'CONTEOPRO_CATALOGO',
+      );
+      store.updateConfig({ catalogSheet: 'CONTEOPRO_CATALOGO' });
+      await store.syncCatalog();
+      toast.success('Catálogo restaurado', `${entry.total} productos cargados en este dispositivo.`);
+      setCatalogHistory(
+        await fetchCatalogHistory(
+          { url: draft.apiUrl.trim(), token: draft.token.trim() },
+          'CONTEOPRO_CATALOGO',
+        ),
+      );
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      toast.error('No se pudo restaurar', message);
     } finally {
       setSyncing(false);
     }
@@ -850,6 +893,34 @@ export function SettingsScreen() {
             >
               Exportar códigos aprendidos
             </Button>
+            {catalogHistory.length > 0 ? (
+              <div className="rounded-xl border border-line bg-surface-2 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                    Historial en Sheets
+                  </p>
+                  <span className="text-[10px] text-muted">{catalogHistory.length} versiones</span>
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {catalogHistory.slice(0, 5).map((entry) => (
+                    <div key={entry.historySheet} className="flex items-center gap-2 text-[10px]">
+                      <span className="min-w-0 flex-1 truncate text-muted">
+                        {formatDateTime(entry.publishedAt)} · {entry.total} productos
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canManageConnection(config.role) || syncing}
+                        onClick={() => void restoreCatalogVersion(entry)}
+                        className="h-7 px-2 text-[10px]"
+                      >
+                        Restaurar
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         </Card>
 

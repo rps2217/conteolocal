@@ -45,6 +45,14 @@ export interface CatalogMeta {
   publishedAt?: number;
 }
 
+export interface CatalogHistoryEntry {
+  version: number;
+  publishedAt: number;
+  sheet: string;
+  historySheet: string;
+  total: number;
+}
+
 export interface PushResult {
   rev: number;
   acked: { sessions: string[]; counts: string[]; movements: string[] };
@@ -411,6 +419,40 @@ export async function verifyCatalogPublication(
     );
   }
   return remote;
+}
+
+export async function fetchCatalogHistory(
+  connection: ApiConnection,
+  sheet = 'CONTEOPRO_CATALOGO',
+): Promise<CatalogHistoryEntry[]> {
+  const json = await request(connection, 'GET', 'catalog_history', { sheet });
+  return (Array.isArray(json.history) ? json.history : []).map((item) => {
+    const record = item as RawRecord;
+    return {
+      version: asNumber(record.version),
+      publishedAt: asNumber(record.publishedAt),
+      sheet: asString(record.sheet, sheet),
+      historySheet: asString(record.historySheet),
+      total: asNumber(record.total),
+    };
+  });
+}
+
+export async function restoreCatalog(
+  connection: ApiConnection,
+  historySheet: string,
+  sheet = 'CONTEOPRO_CATALOGO',
+): Promise<CatalogMeta> {
+  const json = await request(connection, 'POST', 'catalog_restore', {}, {
+    sheet,
+    historySheet,
+  });
+  return {
+    sheet: asString(json.sheet, sheet),
+    total: asNumber(json.total),
+    version: asNumber(json.version),
+    publishedAt: json.publishedAt == null ? undefined : asNumber(json.publishedAt),
+  };
 }
 
 export async function pullChanges(
