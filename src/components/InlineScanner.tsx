@@ -8,10 +8,14 @@ export function InlineScanner({
   enabled,
   onScan,
   initialFacing = 'environment',
+  paused: pausedProp,
+  onPausedChange,
 }: {
   enabled: boolean;
   onScan: (code: string) => void;
   initialFacing?: 'environment' | 'user';
+  paused?: boolean;
+  onPausedChange?: (paused: boolean) => void;
 }) {
   const reactId = useId();
   const regionId = `conteopro-inline-${reactId.replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -19,7 +23,12 @@ export function InlineScanner({
   const runningRef = useRef(false);
   const lastScanRef = useRef({ code: '', at: 0 });
   const [facing, setFacing] = useState(initialFacing);
-  const [paused, setPaused] = useState(false);
+  const [pausedInternal, setPausedInternal] = useState(false);
+  const paused = pausedProp ?? pausedInternal;
+  const updatePaused = (value: boolean) => {
+    setPausedInternal(value);
+    onPausedChange?.(value);
+  };
   const [pageVisible, setPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState === 'visible',
   );
@@ -175,19 +184,19 @@ export function InlineScanner({
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-white/20 bg-slate-950 sm:hidden">
-      <div id={regionId} className="h-[230px] w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
+      <div id={regionId} className="h-[300px] w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="relative h-[42%] w-[84%] overflow-hidden rounded-xl border-2 border-red-300/90 shadow-[0_0_0_9999px_rgba(2,6,23,0.28)]">
-          <div className="scanline absolute inset-x-0 top-0 h-0.5 bg-red-300 shadow-[0_0_12px_2px_rgba(248,113,113,0.9)]" />
-          <span className="absolute -left-px -top-px h-5 w-5 rounded-tl-lg border-l-2 border-t-2 border-red-200" />
-          <span className="absolute -right-px -top-px h-5 w-5 rounded-tr-lg border-r-2 border-t-2 border-red-200" />
-          <span className="absolute -bottom-px -left-px h-5 w-5 rounded-bl-lg border-b-2 border-l-2 border-red-200" />
-          <span className="absolute -bottom-px -right-px h-5 w-5 rounded-br-lg border-b-2 border-r-2 border-red-200" />
+        <div className="relative h-[42%] w-[84%] overflow-hidden rounded-xl border-2 border-brand/90 shadow-[0_0_0_9999px_rgba(2,6,23,0.28)]">
+          <div className="scanline absolute inset-x-0 top-0 h-0.5 bg-brand shadow-[0_0_12px_2px_rgba(45,212,191,0.9)]" />
+          <span className="absolute -left-px -top-px h-5 w-5 rounded-tl-lg border-l-2 border-t-2 border-brand" />
+          <span className="absolute -right-px -top-px h-5 w-5 rounded-tr-lg border-r-2 border-t-2 border-brand" />
+          <span className="absolute -bottom-px -left-px h-5 w-5 rounded-bl-lg border-b-2 border-l-2 border-brand" />
+          <span className="absolute -bottom-px -right-px h-5 w-5 rounded-br-lg border-b-2 border-r-2 border-brand" />
         </div>
       </div>
       {status !== 'running' ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/75 px-5 text-center text-white">
-          {status === 'starting' ? <RefreshCw className="h-7 w-7 animate-spin text-red-300" /> : null}
+           {status === 'starting' ? <RefreshCw className="h-7 w-7 animate-spin text-brand" /> : null}
           {status === 'paused' ? <Pause className="h-7 w-7 text-amber-300" /> : null}
           {status === 'error' ? <CameraOff className="h-7 w-7 text-amber-300" /> : null}
           <p className="max-w-xs text-[11px] leading-relaxed text-slate-200">
@@ -216,7 +225,7 @@ export function InlineScanner({
             size="sm"
             variant="secondary"
             className="h-9 rounded-full px-3"
-            onClick={() => setPaused((value) => !value)}
+             onClick={() => updatePaused(!paused)}
             icon={paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           >
             {paused ? 'Activar' : 'Pausar'}

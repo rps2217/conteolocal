@@ -14,6 +14,8 @@ import {
   ListChecks,
   Minus,
   MoreHorizontal,
+  Pause,
+  Play,
   PackageSearch,
   Plus,
   QrCode,
@@ -73,6 +75,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [mobileCamera, setMobileCamera] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
   );
+  const [scannerPaused, setScannerPaused] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerCode, setPickerCode] = useState('');
@@ -426,11 +429,30 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </div>
               </div>
 
+              <div className="mb-3 grid grid-cols-3 gap-1.5 sm:hidden">
+                <div className="rounded-xl bg-surface px-2.5 py-2">
+                  <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Items</p>
+                  <p className="tabular mt-0.5 text-lg font-black text-ink">{formatNumber(skuCount)}</p>
+                </div>
+                <div className="rounded-xl bg-surface px-2.5 py-2">
+                  <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Unidades</p>
+                  <p className="tabular mt-0.5 text-lg font-black text-ink">{formatNumber(units)}</p>
+                </div>
+                <div className="min-w-0 rounded-xl bg-surface px-2.5 py-2">
+                  <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Última</p>
+                  <p className="mt-0.5 truncate text-xs font-bold text-ink">
+                    {lastEvent ? relativeTime(lastEvent.createdAt) : '—'}
+                  </p>
+                </div>
+              </div>
+
               <div className="mt-3 max-sm:mt-0">
                 <InlineScanner
                   enabled={mobileCamera}
                   onScan={(code) => handleScan(code, 'camera')}
                   initialFacing={config.cameraFacing}
+                  paused={scannerPaused}
+                  onPausedChange={setScannerPaused}
                 />
               </div>
 
@@ -1180,43 +1202,36 @@ export function CountScreen({ session }: { session: CountSession }) {
         <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/95 px-3 pt-2 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md sm:hidden">
           <div className="mx-auto flex max-w-md items-center gap-2">
             <Button
-              variant="danger"
+              variant="secondary"
               size="lg"
               className="h-12 min-w-0 flex-1 rounded-xl px-2"
-              onClick={() => void applyDelta(activeMeta, -1, 'adjust', activeMeta.barcode, 'Resta manual')}
-              icon={<Minus className="h-5 w-5" />}
-              aria-label="Restar una unidad"
-              disabled={activeTotal <= 0}
+              onClick={() => {
+                setKeyboardEnabled(true);
+                focusInput();
+              }}
+              icon={<Keyboard className="h-4 w-4" />}
             >
-              <span className="text-sm">−1</span>
+              <span className="text-xs">Escribir código</span>
             </Button>
-            <button
-              type="button"
-              onClick={() => openQuantity(activeMeta, 'set')}
-              className="flex h-12 min-w-0 flex-[1.25] items-center justify-center rounded-xl border border-line bg-surface px-2 text-ink active:scale-[0.98]"
-              aria-label={`Editar cantidad, ${formatNumber(activeTotal)} ${activeMeta.unit ?? 'unidades'}`}
+            <Button
+              variant={scannerPaused ? 'warning' : 'secondary'}
+              size="lg"
+              className="h-12 w-12 shrink-0 rounded-full p-0"
+              onClick={() => setScannerPaused((value) => !value)}
+              icon={scannerPaused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+              aria-label={scannerPaused ? 'Reanudar cámara' : 'Pausar cámara'}
             >
-              <span className="tabular truncate text-xl font-bold">{formatNumber(activeTotal)}</span>
-              <span className="ml-1 truncate text-[10px] text-muted">{activeMeta.unit ?? 'unidades'}</span>
-            </button>
+              <span className="sr-only">{scannerPaused ? 'Reanudar' : 'Pausar'}</span>
+            </Button>
             <Button
               variant="success"
               size="lg"
               className="h-12 min-w-0 flex-1 rounded-xl px-2"
-              onClick={() => void applyDelta(activeMeta, 1, 'manual', activeMeta.barcode, 'Suma manual')}
-              icon={<Plus className="h-5 w-5" />}
-              aria-label="Sumar una unidad"
+              onClick={() => go({ name: 'session', sessionId: session.id, tab: 'reconcile' })}
+              icon={<CheckCircle2 className="h-4 w-4" />}
             >
-              <span className="text-sm">+1</span>
+              <span className="text-xs">Finalizar</span>
             </Button>
-            <Button
-              variant="secondary"
-              size="lg"
-              className="h-12 w-12 shrink-0 rounded-xl p-0"
-              onClick={() => setScannerOpen(true)}
-              icon={<Camera className="h-5 w-5" />}
-              aria-label="Abrir cámara"
-            />
           </div>
         </div>
       ) : null}
