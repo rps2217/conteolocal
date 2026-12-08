@@ -370,7 +370,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   }
 
   return (
-    <div className="space-y-3.5">
+    <div className={cn('space-y-3.5', config.simpleMode && 'pb-24 sm:pb-0')}>
       {flash ? (
         <div
           key={flash.key}
@@ -660,7 +660,10 @@ export function CountScreen({ session }: { session: CountSession }) {
                     </div>
                   )}
 
-                    <div className="mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid">
+                     <div className={cn(
+                       'mt-3 hidden grid-cols-[52px_minmax(0,1fr)_52px] items-center gap-2 max-sm:grid',
+                       config.simpleMode && 'max-sm:hidden',
+                     )}>
                      <Button
                        variant="danger"
                        size="lg"
@@ -1132,6 +1135,51 @@ export function CountScreen({ session }: { session: CountSession }) {
         showExpected={!blind}
         onSubmit={(draft) => void submitMovement(draft)}
       />
+
+      {config.simpleMode && activeMeta ? (
+        <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/95 px-3 pt-2 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md sm:hidden">
+          <div className="mx-auto flex max-w-md items-center gap-2">
+            <Button
+              variant="danger"
+              size="lg"
+              className="h-12 min-w-0 flex-1 rounded-xl px-2"
+              onClick={() => void applyDelta(activeMeta, -1, 'adjust', activeMeta.barcode, 'Resta manual')}
+              icon={<Minus className="h-5 w-5" />}
+              aria-label="Restar una unidad"
+              disabled={activeTotal <= 0}
+            >
+              <span className="text-sm">−1</span>
+            </Button>
+            <button
+              type="button"
+              onClick={() => openQuantity(activeMeta, 'set')}
+              className="flex h-12 min-w-0 flex-[1.25] items-center justify-center rounded-xl border border-line bg-surface px-2 text-ink active:scale-[0.98]"
+              aria-label={`Editar cantidad, ${formatNumber(activeTotal)} ${activeMeta.unit ?? 'unidades'}`}
+            >
+              <span className="tabular truncate text-xl font-bold">{formatNumber(activeTotal)}</span>
+              <span className="ml-1 truncate text-[10px] text-muted">{activeMeta.unit ?? 'unidades'}</span>
+            </button>
+            <Button
+              variant="success"
+              size="lg"
+              className="h-12 min-w-0 flex-1 rounded-xl px-2"
+              onClick={() => void applyDelta(activeMeta, 1, 'manual', activeMeta.barcode, 'Suma manual')}
+              icon={<Plus className="h-5 w-5" />}
+              aria-label="Sumar una unidad"
+            >
+              <span className="text-sm">+1</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              className="h-12 w-12 shrink-0 rounded-xl p-0"
+              onClick={() => setScannerOpen(true)}
+              icon={<Camera className="h-5 w-5" />}
+              aria-label="Abrir cámara"
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
