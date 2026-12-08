@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   CloudOff,
+  Download,
   Eye,
   EyeOff,
   FlaskConical,
@@ -32,7 +33,7 @@ import { JoinSessionModal } from '../JoinSessionModal';
 import { go } from '../../lib/router';
 import { useApp, store } from '../../store/appStore';
 import type { CountSession } from '../../types';
-import { formatNumber, percent, relativeTime } from '../../lib/format';
+import { downloadFile, formatDateTime, formatNumber, percent, relativeTime, safeFilename, toCsv } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { buildReconciliation } from '../../lib/aggregation';
 
@@ -94,6 +95,63 @@ export function SessionsScreen() {
     }
     return { differences, pending, hallazgos };
   }, [liveSessions, state.events, state.movements, state.products]);
+
+  const exportSessionReport = () => {
+    const rows = liveSessions.map((session) => {
+      const events = state.events.filter((event) => event.sessionId === session.id);
+      const movements = state.movements.filter((movement) => movement.sessionId === session.id);
+      const summary = buildReconciliation({ session, products: state.products, events, movements }).summary;
+      const lastAt = events.reduce((max, event) => Math.max(max, event.createdAt), session.updatedAt);
+      return [
+        session.name,
+        session.code,
+        session.status === 'open' ? 'Abierta' : 'Cerrada',
+        session.location,
+        events.length,
+        events.reduce((sum, event) => sum + event.delta, 0),
+        new Set(events.map((event) => event.sku)).size,
+        summary.pendiente,
+        summary.faltante,
+        summary.sobrante,
+        summary.hallazgo,
+        movements.length,
+        formatDateTime(lastAt),
+      ];
+    });
+    const csv = toCsv(
+      ['Sesión', 'Código', 'Estado', 'Ubicación', 'Lecturas', 'Unidades', 'SKU', 'Pendientes', 'Faltantes', 'Sobrantes', 'Hallazgos', 'Movimientos', 'Última actividad'],
+      rows,
+    );
+    downloadFile(`conteopro-reporte-sesiones-${safeFilename(new Date().toISOString().slice(0, 10))}.csv`, csv, 'text/csv;charset=utf-8');
+  };
+
+  const exportOperatorReport = () => {
+    const sessionsById = new Map(liveSessions.map((session) => [session.id, session]));
+    const operators = new Map<string, { readings: number; units: number; sessions: Set<string>; movements: number }>();
+    for (const event of state.events) {
+      if (!sessionsById.has(event.sessionId)) continue;
+      const name = event.userName || 'Operador';
+      const current = operators.get(name) ?? { readings: 0, units: 0, sessions: new Set<string>(), movements: 0 };
+      current.readings += 1;
+      current.units += event.delta;
+      current.sessions.add(event.sessionId);
+      operators.set(name, current);
+    }
+    for (const movement of state.movements) {
+      if (!sessionsById.has(movement.sessionId)) continue;
+      const name = movement.userName || 'Operador';
+      const current = operators.get(name) ?? { readings: 0, units: 0, sessions: new Set<string>(), movements: 0 };
+      current.movements += 1;
+      operators.set(name, current);
+    }
+    const csv = toCsv(
+      ['Operador', 'Lecturas', 'Unidades', 'Sesiones', 'Movimientos'],
+      [...operators.entries()]
+        .sort((a, b) => b[1].readings - a[1].readings)
+        .map(([name, item]) => [name, item.readings, item.units, item.sessions.size, item.movements]),
+    );
+    downloadFile(`conteopro-reporte-operadores-${safeFilename(new Date().toISOString().slice(0, 10))}.csv`, csv, 'text/csv;charset=utf-8');
+  };
 
   const sessions = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -268,7 +326,7 @@ export function SessionsScreen() {
               Unirme por código
             </Button>
           </div>
-          <SearchInput
+            <SearchInput
             value={query}
             onChange={setQuery}
             placeholder="Buscar por nombre, código, ubicación…"
@@ -297,6 +355,14 @@ export function SessionsScreen() {
                 </div>
               }
             />
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant="ghost" onClick={exportSessionReport} icon={<Download className="h-4 w-4" />}>
+                Sesiones CSV
+              </Button>
+              <Button size="sm" variant="ghost" onClick={exportOperatorReport} icon={<Users className="h-4 w-4" />}>
+                Operadores CSV
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
