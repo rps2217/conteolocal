@@ -169,7 +169,7 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="flex min-h-full flex-col lg:pl-[264px]">
+      <div className="flex min-h-full min-w-0 flex-col lg:pl-[264px]">
         <header
           className={cn(
             'safe-top sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md',
@@ -206,7 +206,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
+        <main className="mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
           {children}
         </main>
       </div>
