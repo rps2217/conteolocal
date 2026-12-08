@@ -34,6 +34,7 @@ import { useApp, store } from '../../store/appStore';
 import type { CountSession } from '../../types';
 import { formatNumber, percent, relativeTime } from '../../lib/format';
 import { cn } from '../../lib/cn';
+import { buildReconciliation } from '../../lib/aggregation';
 
 type Filter = 'abiertas' | 'cerradas' | 'todas';
 
@@ -76,6 +77,23 @@ export function SessionsScreen() {
   const activeUnits = activeEvents.reduce((sum, event) => sum + event.delta, 0);
   const activeSkus = new Set(activeEvents.map((event) => event.sku)).size;
   const activeContributors = new Set(activeEvents.map((event) => event.userName)).size;
+  const dashboard = useMemo(() => {
+    let differences = 0;
+    let pending = 0;
+    let hallazgos = 0;
+    for (const session of liveSessions) {
+      const result = buildReconciliation({
+        session,
+        products: state.products,
+        events: state.events.filter((event) => event.sessionId === session.id),
+        movements: state.movements.filter((movement) => movement.sessionId === session.id),
+      });
+      differences += result.summary.faltante + result.summary.sobrante;
+      pending += result.summary.pendiente;
+      hallazgos += result.summary.hallazgo;
+    }
+    return { differences, pending, hallazgos };
+  }, [liveSessions, state.events, state.movements, state.products]);
 
   const sessions = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -153,7 +171,7 @@ export function SessionsScreen() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-2.5 max-sm:hidden lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 max-sm:hidden lg:grid-cols-5">
           <StatCard
             label="Conteos abiertos"
             value={formatNumber(openSessions.length)}
@@ -194,9 +212,16 @@ export function SessionsScreen() {
             }
             tone={state.outboxCount === 0 ? 'success' : 'warning'}
           />
+          <StatCard
+            label="Diferencias"
+            value={formatNumber(dashboard.differences + dashboard.hallazgos)}
+            hint={`${formatNumber(dashboard.pending)} pendientes`}
+            icon={<AlertTriangle className="h-4 w-4" />}
+            tone={dashboard.differences + dashboard.hallazgos > 0 ? 'warning' : 'success'}
+          />
         </div>
 
-        <div className="grid grid-cols-3 gap-2 rounded-2xl border border-line bg-surface p-2.5 sm:hidden">
+        <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-line bg-surface p-2.5 sm:hidden">
           <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-2">
             <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Abiertos</p>
             <p className="tabular mt-0.5 text-lg font-black text-ink">{formatNumber(openSessions.length)}</p>
@@ -209,6 +234,12 @@ export function SessionsScreen() {
             <p className="text-[9px] font-bold uppercase tracking-wide text-muted">En cola</p>
             <p className={cn('tabular mt-0.5 text-lg font-black', state.outboxCount ? 'text-warning' : 'text-success')}>
               {formatNumber(state.outboxCount)}
+            </p>
+          </div>
+          <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Alertas</p>
+            <p className={cn('tabular mt-0.5 text-lg font-black', dashboard.differences + dashboard.hallazgos ? 'text-warning' : 'text-success')}>
+              {formatNumber(dashboard.differences + dashboard.hallazgos)}
             </p>
           </div>
         </div>
