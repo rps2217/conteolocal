@@ -12,6 +12,7 @@ import {
   History,
   Keyboard,
   ListChecks,
+  MapPin,
   Minus,
   MoreHorizontal,
   Pause,
@@ -88,6 +89,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [activeSku, setActiveSku] = useState<string | null>(null);
   const [flash, setFlash] = useState<Flash | null>(null);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const [locationIndex, setLocationIndex] = useState(0);
 
   const sessionOpen = session.status === 'open' && !session.deletedAt;
   const blind = session.mode === 'blind';
@@ -159,6 +161,32 @@ export function CountScreen({ session }: { session: CountSession }) {
   const recent = useMemo(
     () => [...sessionEvents].sort((a, b) => b.createdAt - a.createdAt).slice(0, 7),
     [sessionEvents],
+  );
+  const locations = useMemo(() => {
+    const values = new Set<string>();
+    if (session.location) values.add(session.location);
+    for (const product of products) {
+      if (session.expected[product.sku] !== undefined && product.location) values.add(product.location);
+    }
+    return [...values];
+  }, [products, session.expected, session.location]);
+  const currentLocation = locations[locationIndex % Math.max(locations.length, 1)] ?? session.location ?? 'Sin ubicación';
+  const countedRows = useMemo(
+    () =>
+      [...totals.entries()]
+        .sort((a, b) => (b[1].lastAt || 0) - (a[1].lastAt || 0))
+        .map(([sku, total]) => {
+          const item = index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
+          return {
+            sku,
+            name: item?.name ?? total.name ?? sku,
+            barcode: item?.barcodes[0] ?? total.barcode,
+            unit: item?.unit,
+            qty: total.qty,
+            location: item?.location,
+          };
+        }),
+    [index, products, totals],
   );
   const unknownEvents = useMemo(
     () =>
@@ -396,6 +424,29 @@ export function CountScreen({ session }: { session: CountSession }) {
         </div>
       ) : null}
 
+      <div className="flex items-center gap-2 overflow-x-auto max-sm:mb-2 max-sm:rounded-xl max-sm:bg-surface-2 max-sm:p-1.5 sm:hidden">
+        <button
+          type="button"
+          className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-surface px-3 py-2 text-left text-xs font-semibold text-muted"
+          onClick={() => notify('ok', 'Ubicación activa', currentLocation)}
+        >
+          <MapPin className="h-4 w-4 shrink-0 text-info" />
+          <span className="truncate">{currentLocation || 'Sin ubicación'}</span>
+        </button>
+        <button
+          type="button"
+          className="shrink-0 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-muted"
+          onClick={() => setLocationIndex((value) => (value + 1) % Math.max(locations.length, 1))}
+          aria-label="Siguiente ubicación"
+        >
+          Siguiente
+        </button>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-muted">
+          <span className="h-2 w-2 rounded-full bg-success" />
+          SYNC
+        </span>
+      </div>
+
       <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <div className="space-y-3.5">
           <Card className="overflow-hidden">
@@ -508,6 +559,14 @@ export function CountScreen({ session }: { session: CountSession }) {
                     <Zap className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-brand/50" />
                   )}
                 </div>
+                <button
+                  type="button"
+                  className="h-11 shrink-0 rounded-xl border border-line bg-surface px-4 text-sm font-bold text-ink sm:hidden"
+                  aria-label="Multiplicador de escaneo: una unidad"
+                  title="Cada escaneo suma una unidad"
+                >
+                  ×1
+                </button>
                 <Button
                   type="button"
                   size="xl"
@@ -598,7 +657,7 @@ export function CountScreen({ session }: { session: CountSession }) {
               </div>
             </div>
 
-            <div className="p-4 sm:p-5">
+            <div className="p-4 sm:p-5 max-sm:hidden">
               {activeMeta ? (
                 <div className="rise" key={`${activeMeta.sku}-${activeTotal}`}>
                   <div className="flex items-start justify-between gap-3">
@@ -873,46 +932,65 @@ export function CountScreen({ session }: { session: CountSession }) {
               compact
             />
           </div>
-          <Card className="sm:hidden">
-            <CardHeader
-              icon={<History className="h-4 w-4" />}
-              title="Lecturas recientes"
-              subtitle={`${formatNumber(sessionEvents.length)} registrada${sessionEvents.length === 1 ? '' : 's'}`}
-              action={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => go({ name: 'session', sessionId: session.id, tab: 'readings' })}
-                >
-                  Ver todas
-                </Button>
-              }
-            />
-            <div className="no-scrollbar max-h-44 overflow-y-auto px-2 pb-2">
-              {recent.length === 0 ? (
-                <p className="px-3 py-5 text-center text-[11px] text-muted">Aún no hay lecturas.</p>
+          <div className="sm:hidden">
+            <div className="flex items-center gap-2 border-y border-line px-1 py-2 text-[11px] font-semibold text-muted">
+              <span className="h-2 w-2 rounded-full bg-info" />
+              {blind ? 'Conteo a ciegas' : 'Conteo guiado'}
+              <span className="ml-auto">{formatNumber(sessionEvents.length)} lecturas</span>
+            </div>
+            <div className="no-scrollbar max-h-[360px] overflow-y-auto">
+              {countedRows.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-line px-3 py-8 text-center text-[11px] text-muted">
+                  Escanea un producto para comenzar.
+                </p>
               ) : (
                 <ul className="space-y-0.5">
-                  {recent.map((event) => (
-                    <li key={event.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2">
-                      <span className={cn(
-                        'tabular flex h-7 min-w-9 items-center justify-center rounded-lg px-1 text-[11px] font-bold',
-                        event.delta > 0 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger',
-                      )}>
-                        {formatDelta(event.delta)}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-semibold text-ink">{event.skuName}</span>
-                        <span className="block truncate text-[10px] text-muted">
-                          {event.sku} · {relativeTime(event.createdAt)}
-                        </span>
-                      </span>
+                  {countedRows.map((row, rowIndex) => (
+                    <li
+                      key={row.sku}
+                      className={cn(
+                        'flex items-center gap-2 border-b border-line px-0.5 py-3',
+                        rowIndex === 0 && 'bg-info-soft/40',
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-mono text-sm font-bold text-ink">{row.barcode || row.sku}</p>
+                        <p className="truncate text-[11px] uppercase text-muted">{row.name}</p>
+                        {rowIndex === 0 ? <Badge tone="info" className="mt-1">Último</Badge> : null}
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        className="h-12 w-12 shrink-0 rounded-xl p-0 text-lg"
+                        onClick={() => void applyDelta(row, -1, 'adjust', row.barcode, 'Resta manual')}
+                        aria-label={`Restar una unidad a ${row.name}`}
+                        disabled={row.qty <= 0}
+                      >
+                        −
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => openQuantity({ sku: row.sku, name: row.name, barcode: row.barcode, unit: row.unit, current: row.qty }, 'set')}
+                        className="flex h-12 w-14 shrink-0 items-center justify-center rounded-xl border border-info/50 bg-surface text-xl font-bold text-info"
+                        aria-label={`Editar cantidad de ${row.name}`}
+                      >
+                        {formatNumber(row.qty)}
+                      </button>
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        className="h-12 w-12 shrink-0 rounded-xl p-0 text-lg"
+                        onClick={() => void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')}
+                        aria-label={`Sumar una unidad a ${row.name}`}
+                      >
+                        +
+                      </Button>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
-          </Card>
+          </div>
           {unknownEvents.length > 0 ? (
             <div className="flex items-center gap-3 rounded-2xl border border-warning/30 bg-warning-soft px-3.5 py-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warning text-white">
