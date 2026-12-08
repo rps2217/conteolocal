@@ -157,6 +157,14 @@ export function CountScreen({ session }: { session: CountSession }) {
     () => [...sessionEvents].sort((a, b) => b.createdAt - a.createdAt).slice(0, 7),
     [sessionEvents],
   );
+  const unknownEvents = useMemo(
+    () =>
+      sessionEvents.filter(
+        (event) => event.sku.startsWith('NC-') || event.note === 'Código no catalogado',
+      ),
+    [sessionEvents],
+  );
+  const unknownSkus = new Set(unknownEvents.map((event) => event.sku)).size;
 
   const anyModal = scannerOpen || pickerOpen || Boolean(unknownCode) || quantityOpen || movementOpen;
 
@@ -841,6 +849,28 @@ export function CountScreen({ session }: { session: CountSession }) {
               compact
             />
           </div>
+          {unknownEvents.length > 0 ? (
+            <div className="flex items-center gap-3 rounded-2xl border border-warning/30 bg-warning-soft px-3.5 py-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warning text-white">
+                <TriangleAlert className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-ink">
+                  {unknownSkus} código{unknownSkus === 1 ? '' : 's'} no catalogado{unknownSkus === 1 ? '' : 's'}
+                </p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+                  {unknownEvents.length} hallazgo{unknownEvents.length === 1 ? '' : 's'} registrado{unknownEvents.length === 1 ? '' : 's'} para revisar.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="warning"
+                onClick={() => go({ name: 'session', sessionId: session.id, tab: 'reconcile' })}
+              >
+                Revisar
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-3.5">
