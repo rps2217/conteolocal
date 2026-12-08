@@ -216,6 +216,9 @@ function handle_(action, params, body) {
       case 'catalog_restore':
         return json_(restoreCatalog_(spreadsheet, body || {}));
 
+      case 'catalog_aliases':
+        return json_(publishCatalogAliases_(spreadsheet, body || {}));
+
       case 'catalog_upload':
         return json_(uploadCatalog_(spreadsheet, body || {}));
 
@@ -368,7 +371,7 @@ function uploadCatalog_(spreadsheet, body) {
     var name = requested.replace(/[\\/?*\\[\\]:]/g, '_').slice(0, 99);
     var products = Array.isArray(body.products) ? body.products.slice(0, 50000) : [];
     if (!products.length) throw new Error('El catálogo no contiene productos para publicar.');
-    var headers = ['Código SKU', 'Descripción', 'Proveedor', 'Stock'];
+    var headers = ['Código SKU', 'Descripción', 'Proveedor', 'Stock', 'Códigos de barras'];
     var sheet = ensureSheet_(spreadsheet, name, headers);
     var history = archiveCatalog_(spreadsheet, sheet, name);
     if (sheet.getLastRow() > 1) {
@@ -380,6 +383,7 @@ function uploadCatalog_(spreadsheet, body) {
         sanitizeCell_(product.name || product.sku),
         sanitizeCell_(product.provider),
         toNumber_(product.expectedQty),
+        sanitizeCell_(Array.isArray(product.barcodes) ? product.barcodes.join(', ') : ''),
       ];
     });
     appendRows_(sheet, headers, rows);
@@ -451,7 +455,7 @@ function restoreCatalog_(spreadsheet, body) {
   if (!wanted) throw new Error('Indica la versión del catálogo que quieres restaurar.');
   var source = spreadsheet.getSheetByName(wanted);
   if (!source || !isInternalSheet_(wanted)) throw new Error('La versión histórica no existe.');
-  var target = ensureSheet_(spreadsheet, name, ['Código SKU', 'Descripción', 'Proveedor', 'Stock']);
+  var target = ensureSheet_(spreadsheet, name, ['Código SKU', 'Descripción', 'Proveedor', 'Stock', 'Códigos de barras']);
   var history = archiveCatalog_(spreadsheet, target, name);
   var values = source.getDataRange().getValues();
   if (target.getLastRow() > 1) {
@@ -472,6 +476,62 @@ function restoreCatalog_(spreadsheet, body) {
     publishedAt: version,
     restoredFrom: wanted,
   };
+}
+
+function publishCatalogAliases_(spreadsheet, body) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var name = String(body.sheet || 'CONTEOPRO_CATALOGO').trim() || 'CONTEOPRO_CATALOGO';
+    var aliases = Array.isArray(body.aliases) ? body.aliases : [];
+    if (!aliases.length) throw new Error('No hay códigos aprendidos para publicar.');
+    var sheet = spreadsheet.getSheetByName(name);
+    if (!sheet || sheet.getLastRow() < 2) throw new Error('No existe un catálogo publicado para actualizar.');
+    var headers = ['Código SKU', 'Descripción', 'Proveedor', 'Stock', 'Códigos de barras'];
+    ensureSheet_(spreadsheet, name, headers);
+    var history = archiveCatalog_(spreadsheet, sheet, name);
+    var values = sheet.getRange(1, 1, sheet.getLastRow(), Math.max(sheet.getLastColumn(), 5)).getDisplayValues();
+    var skuColumn = 0;
+    var barcodeColumn = 4;
+    var rowBySku = {};
+    for (var r = 1; r < values.length; r += 1) {
+      var sku = String(values[r][skuColumn] || '').trim();
+      if (sku) rowBySku[sku] = r + 1;
+    }
+    var updated = 0;
+    for (var i = 0; i < aliases.length; i += 1) {
+      var item = aliases[i] || {};
+      var itemSku = String(item.sku || '').trim();
+      var rowNumber = rowBySku[itemSku];
+      if (!itemSku || !rowNumber) continue;
+      var incoming = Array.isArray(item.barcodes) ? item.barcodes : [];
+      var existing = String(values[rowNumber - 1][barcodeColumn] || '')
+        .split(/[,;|/\s]+/)
+        .map(function (code) { return code.trim(); })
+        .filter(Boolean);
+      var merged = existing.slice();
+      for (var b = 0; b < incoming.length; b += 1) {
+        var barcode = String(incoming[b] || '').trim();
+        if (barcode && merged.indexOf(barcode) === -1) merged.push(barcode);
+      }
+      sheet.getRange(rowNumber, barcodeColumn + 1).setValue(sanitizeCell_(merged.join(', ')));
+      updated += 1;
+    }
+    var version = Date.now();
+    setMeta_(spreadsheet, 'catalogVersion:' + name, version);
+    setMeta_(spreadsheet, 'catalogPublishedAt:' + name, version);
+    saveCatalogHistory_(spreadsheet, name, history);
+    return {
+      ok: true,
+      sheet: name,
+      updated: updated,
+      total: Math.max(0, sheet.getLastRow() - 1),
+      version: version,
+      publishedAt: version,
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function emptyMapping_() {

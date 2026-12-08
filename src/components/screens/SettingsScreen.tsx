@@ -45,6 +45,7 @@ import {
   fetchCatalogHistory,
   listSheets,
   ping,
+  publishCatalogAliases,
   restoreCatalog,
   uploadCatalog,
   verifyCatalogPublication,
@@ -307,6 +308,35 @@ export function SettingsScreen() {
       'application/json',
     );
     toast.success('Códigos aprendidos exportados', `${learned.length} SKU para revisar o incorporar al Excel.`);
+  };
+
+  const publishLearnedBarcodes = async () => {
+    if (!canManageConnection(config.role)) {
+      toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede publicar códigos.');
+      return;
+    }
+    const learned = await store.getLearnedBarcodes();
+    if (!learned.length) {
+      toast.info('Sin códigos aprendidos', 'No hay asociaciones locales pendientes de publicar.');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const result = await publishCatalogAliases(
+        { url: draft.apiUrl.trim(), token: draft.token.trim() },
+        learned,
+        'CONTEOPRO_CATALOGO',
+      );
+      store.updateConfig({ catalogSheet: 'CONTEOPRO_CATALOGO' });
+      await store.syncCatalog();
+      toast.success('Códigos publicados', `${result.updated} SKU actualizados en Sheets.`);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      toast.error('No se pudieron publicar', message);
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const importBackup = async (file: File) => {
@@ -892,6 +922,15 @@ export function SettingsScreen() {
               icon={<Download className="h-3.5 w-3.5" />}
             >
               Exportar códigos aprendidos
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
+              onClick={() => void publishLearnedBarcodes()}
+              icon={<Cloud className="h-3.5 w-3.5" />}
+            >
+              Publicar códigos aprendidos
             </Button>
             {catalogHistory.length > 0 ? (
               <div className="rounded-xl border border-line bg-surface-2 p-3">

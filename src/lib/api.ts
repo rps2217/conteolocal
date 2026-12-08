@@ -366,13 +366,12 @@ export async function uploadCatalog(
 ): Promise<CatalogSyncInfo> {
   const json = await request(connection, 'POST', 'catalog_upload', {}, {
     sheet,
-    // No enviamos metadatos innecesarios ni barcodes duplicados: reduce el
-    // tamaño de la petición para catálogos grandes.
-    products: products.map(({ sku, name, provider, expectedQty }) => ({
+    products: products.map(({ sku, name, provider, expectedQty, barcodes }) => ({
       sku,
       name,
       provider,
       expectedQty,
+      barcodes: [...new Set(barcodes)].filter(Boolean),
     })),
   });
   return {
@@ -452,6 +451,24 @@ export async function restoreCatalog(
     total: asNumber(json.total),
     version: asNumber(json.version),
     publishedAt: json.publishedAt == null ? undefined : asNumber(json.publishedAt),
+  };
+}
+
+export async function publishCatalogAliases(
+  connection: ApiConnection,
+  aliases: Array<{ sku: string; barcodes: string[] }>,
+  sheet = 'CONTEOPRO_CATALOGO',
+): Promise<CatalogMeta & { updated: number }> {
+  const json = await request(connection, 'POST', 'catalog_aliases', {}, {
+    sheet,
+    aliases,
+  });
+  return {
+    sheet: asString(json.sheet, sheet),
+    total: asNumber(json.total),
+    version: asNumber(json.version),
+    publishedAt: json.publishedAt == null ? undefined : asNumber(json.publishedAt),
+    updated: asNumber(json.updated),
   };
 }
 
