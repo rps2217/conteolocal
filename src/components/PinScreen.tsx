@@ -42,25 +42,25 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
 
   return (
     <main className="pin-screen min-h-[100dvh] overflow-y-auto px-3 py-3 text-[#17231f] sm:flex sm:items-center sm:justify-center sm:px-4 sm:py-6">
-      <section className="mx-auto flex min-h-[calc(100dvh-1.5rem)] w-full max-w-[480px] flex-col rounded-[2rem] border border-[#d5dacd] bg-[#fffefa] px-4 py-6 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:rounded-[2.5rem] sm:px-12 sm:py-14">
+      <section className="mx-auto flex min-h-[calc(100dvh-1.5rem)] w-full max-w-[480px] flex-col rounded-[2rem] border border-[#d5dacd] bg-[#fffefa] px-4 py-6 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:rounded-[2.5rem] sm:px-10 sm:py-8">
         <div className="flex flex-1 flex-col items-center">
           <Logo size={36} withWordmark />
-          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#6b8174] sm:mt-8 sm:text-[11px]">
+          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#6b8174] sm:mt-5 sm:text-[11px]">
             Inventario simple y seguro
           </p>
-          <div className="mt-5 flex h-24 w-24 items-center justify-center rounded-[1.75rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52] sm:mt-0 sm:h-32 sm:w-32 sm:rounded-[2rem]">
-            <LockKeyhole className="h-10 w-10 stroke-[1.8] sm:h-14 sm:w-14" />
+          <div className="mt-5 flex h-24 w-24 items-center justify-center rounded-[1.75rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52] sm:mt-2 sm:h-24 sm:w-24 sm:rounded-[1.75rem]">
+            <LockKeyhole className="h-10 w-10 stroke-[1.8]" />
           </div>
 
-          <h1 className="mt-6 text-center text-[25px] font-extrabold tracking-[-0.04em] sm:mt-10 sm:text-[29px]">
+          <h1 className="mt-6 text-center text-[25px] font-extrabold tracking-[-0.04em] sm:mt-5 sm:text-[27px]">
             Bienvenido a tu conteo
           </h1>
-          <p className="mt-2 max-w-[360px] text-center text-[14px] leading-snug text-[#3f4c45] sm:mt-3 sm:text-[18px]">
+          <p className="mt-2 max-w-[360px] text-center text-[14px] leading-snug text-[#3f4c45] sm:mt-2 sm:text-[16px]">
             Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
           </p>
 
           <div
-            className="mt-7 flex gap-4 sm:mt-12 sm:gap-6"
+            className="mt-7 flex gap-4 sm:mt-7 sm:gap-5"
             role="status"
             aria-live="polite"
             aria-label={`${pin.length} de 4 dígitos ingresados`}
@@ -85,7 +85,7 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             </p>
           ) : null}
 
-          <div className="mt-8 grid w-full max-w-[330px] grid-cols-3 gap-3 sm:mt-16 sm:max-w-[390px] sm:gap-5">
+          <div className="mt-8 grid w-full max-w-[330px] grid-cols-3 gap-3 sm:mt-9 sm:max-w-[350px] sm:gap-3">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
               <button
                 key={digit}
@@ -113,7 +113,7 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
           </div>
         </div>
 
-        <div className="mt-8 flex items-center justify-center gap-2 text-center text-[11px] leading-snug text-[#65756a] sm:mt-12 sm:gap-3 sm:text-[15px]">
+        <div className="mt-8 flex items-center justify-center gap-2 text-center text-[11px] leading-snug text-[#65756a] sm:mt-8 sm:gap-3 sm:text-[13px]">
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#176b52] sm:h-6 sm:w-6" />
           <span>Acceso local exclusivo para personal autorizado</span>
         </div>

@@ -148,8 +148,8 @@ select {
 
 @media (min-width: 640px) {
   .pin-key {
-    aspect-ratio: 1.55;
-    border-radius: 1.5rem;
+    aspect-ratio: 1.35;
+    border-radius: 1.25rem;
   }
 }
 
