@@ -13,6 +13,7 @@ import {
   Keyboard,
   ListChecks,
   Minus,
+  MoreHorizontal,
   PackageSearch,
   Plus,
   QrCode,
@@ -83,6 +84,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [movementProduct, setMovementProduct] = useState<CatalogProduct | null>(null);
   const [activeSku, setActiveSku] = useState<string | null>(null);
   const [flash, setFlash] = useState<Flash | null>(null);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
 
   const sessionOpen = session.status === 'open' && !session.deletedAt;
   const blind = session.mode === 'blind';
@@ -516,18 +518,38 @@ export function CountScreen({ session }: { session: CountSession }) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setMoreActionsOpen((value) => !value)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition sm:hidden',
+                    moreActionsOpen
+                      ? 'border-brand/30 bg-brand-soft text-brand-strong dark:text-brand'
+                      : 'border-line bg-surface text-muted hover:text-ink',
+                  )}
+                  aria-expanded={moreActionsOpen}
+                >
+                  <MoreHorizontal className="h-3 w-3" />
+                  Más acciones
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setPickerCode('');
                     setPickerOpen(true);
                   }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink',
+                      !moreActionsOpen && 'max-sm:hidden',
+                    )}
                 >
                   <Search className="h-3 w-3" /> Buscar producto
                 </button>
                 <button
                   type="button"
                   onClick={() => openMovement(product ?? null)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink"
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted transition hover:text-ink',
+                      !moreActionsOpen && 'max-sm:hidden',
+                    )}
                 >
                   <Repeat2 className="h-3 w-3" /> Movimiento de stock
                 </button>
@@ -535,7 +557,10 @@ export function CountScreen({ session }: { session: CountSession }) {
                   <button
                     type="button"
                     onClick={focusInput}
-                    className="inline-flex items-center gap-1 rounded-lg border border-warning/30 bg-warning-soft px-2 py-1 text-[10px] font-semibold text-warning"
+                     className={cn(
+                       'inline-flex items-center gap-1 rounded-lg border border-warning/30 bg-warning-soft px-2 py-1 text-[10px] font-semibold text-warning',
+                       !moreActionsOpen && 'max-sm:hidden',
+                     )}
                   >
                     <QrCode className="h-3 w-3" /> Reactivar lector
                   </button>
@@ -736,6 +761,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      className="max-sm:hidden"
                       onClick={() => openMovement(product ?? null)}
                       icon={<Repeat2 className="h-3.5 w-3.5" />}
                     >
