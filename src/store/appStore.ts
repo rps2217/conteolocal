@@ -365,10 +365,15 @@ class AppStore {
     const { config } = this.state;
     if (config.demo) throw new Error('Estás en modo demo. Conecta Google Sheets para sincronizar.');
     if (!config.apiUrl) throw new Error('Configura la URL de Apps Script en Ajustes.');
-    const { products, info } = await fetchCatalog(
+    const { products: fetchedProducts, info } = await fetchCatalog(
       { url: config.apiUrl, token: config.token },
       config.catalogSheet,
     );
+    const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
+    const products = fetchedProducts.map((product) => ({
+      ...product,
+      barcodes: [...new Set([...(product.barcodes ?? []), ...(aliases[product.sku] ?? [])])],
+    }));
     const previous = await dbGetAll<CatalogProduct>('products');
     const nextSkus = new Set(products.map((product) => product.sku));
     const removed = previous.filter((product) => !nextSkus.has(product.sku)).map((p) => p.sku);
@@ -388,13 +393,18 @@ class AppStore {
   }
 
   async importLocalCatalog(products: CatalogProduct[], info: CatalogSyncInfo): Promise<CatalogSyncInfo> {
+    const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
+    const productsWithAliases = products.map((product) => ({
+      ...product,
+      barcodes: [...new Set([...(product.barcodes ?? []), ...(aliases[product.sku] ?? [])])],
+    }));
     await dbClear('products');
-    await dbPutMany('products', products);
+    await dbPutMany('products', productsWithAliases);
     await metaSet('catalogAt', info.fetchedAt);
     await metaSet('catalogInfo', info);
     await metaSet('catalogCheckedAt', Date.now());
     this.set({
-      products,
+      products: productsWithAliases,
       catalogAt: info.fetchedAt,
       catalogInfo: info,
     });
@@ -411,11 +421,21 @@ class AppStore {
       ...product,
       barcodes: [...product.barcodes, normalizedBarcode],
     };
+    const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
+    aliases[sku] = [...new Set([...(aliases[sku] ?? []), normalizedBarcode])];
+    await metaSet('catalogAliases', aliases);
     await dbPut('products', updated);
     this.set({
       products: this.state.products.map((item) => (item.sku === sku ? updated : item)),
     });
     return updated;
+  }
+
+  async getLearnedBarcodes(): Promise<Array<{ sku: string; barcodes: string[] }>> {
+    const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
+    return Object.entries(aliases)
+      .filter(([, barcodes]) => barcodes.length > 0)
+      .map(([sku, barcodes]) => ({ sku, barcodes }));
   }
 
   async createSession(input: CreateSessionInput): Promise<CountSession> {

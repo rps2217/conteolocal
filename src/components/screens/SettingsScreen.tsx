@@ -246,6 +246,26 @@ export function SettingsScreen() {
     }
   };
 
+  const exportLearnedBarcodes = async () => {
+    const learned = await store.getLearnedBarcodes();
+    if (!learned.length) {
+      toast.info('Sin códigos aprendidos', 'Las asociaciones realizadas en terreno aparecerán aquí.');
+      return;
+    }
+    const productsBySku = new Map(state.products.map((product) => [product.sku, product]));
+    const rows = learned.map((item) => ({
+      sku: item.sku,
+      producto: productsBySku.get(item.sku)?.name ?? item.sku,
+      codigos: item.barcodes,
+    }));
+    downloadFile(
+      `conteopro-codigos-aprendidos-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(rows, null, 2),
+      'application/json',
+    );
+    toast.success('Códigos aprendidos exportados', `${learned.length} SKU para revisar o incorporar al Excel.`);
+  };
+
   const importBackup = async (file: File) => {
     const ok = await confirm({
       title: 'Restaurar respaldo',
@@ -798,7 +818,7 @@ export function SettingsScreen() {
                 if (file) void importExcelCatalog(file);
               }}
             />
-              {state.catalogInfo ? (
+            {state.catalogInfo ? (
               <div className="space-y-1 text-[10px] text-muted">
                 <p>
                   Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
@@ -822,6 +842,14 @@ export function SettingsScreen() {
                 ) : null}
               </div>
             ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void exportLearnedBarcodes()}
+              icon={<Download className="h-3.5 w-3.5" />}
+            >
+              Exportar códigos aprendidos
+            </Button>
           </div>
         </Card>
 
