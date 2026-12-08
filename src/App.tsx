@@ -1,19 +1,20 @@
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { useApp, store } from './store/appStore';
 import { useRoute, go } from './lib/router';
 import { AppShell } from './components/AppShell';
 import { SessionShell } from './components/SessionShell';
-import { SetupScreen } from './components/SetupScreen';
-import { SessionsScreen } from './components/screens/SessionsScreen';
-import { SettingsScreen } from './components/screens/SettingsScreen';
-import { CountScreen } from './components/screens/CountScreen';
-import { ReadingsScreen } from './components/screens/ReadingsScreen';
-import { ReconcileScreen } from './components/screens/ReconcileScreen';
-import { SessionSettingsScreen } from './components/screens/SessionSettingsScreen';
 import { Logo } from './components/ui/Logo';
 import { Button } from './components/ui/Button';
 import { PinScreen } from './components/PinScreen';
+
+const SetupScreen = lazy(() => import('./components/SetupScreen').then((module) => ({ default: module.SetupScreen })));
+const SessionsScreen = lazy(() => import('./components/screens/SessionsScreen').then((module) => ({ default: module.SessionsScreen })));
+const SettingsScreen = lazy(() => import('./components/screens/SettingsScreen').then((module) => ({ default: module.SettingsScreen })));
+const CountScreen = lazy(() => import('./components/screens/CountScreen').then((module) => ({ default: module.CountScreen })));
+const ReadingsScreen = lazy(() => import('./components/screens/ReadingsScreen').then((module) => ({ default: module.ReadingsScreen })));
+const ReconcileScreen = lazy(() => import('./components/screens/ReconcileScreen').then((module) => ({ default: module.ReconcileScreen })));
+const SessionSettingsScreen = lazy(() => import('./components/screens/SessionSettingsScreen').then((module) => ({ default: module.SessionSettingsScreen })));
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -132,11 +133,18 @@ export default function App() {
   if (!deviceUnlocked) {
     return <PinScreen onUnlock={() => setDeviceUnlocked(true)} />;
   }
-  if (!state.config.onboarded) return <SetupScreen />;
-
-  if (route.name === 'settings') return <SettingsScreen />;
-  if (route.name === 'session') return <SessionScreen sessionId={route.sessionId} />;
-  return <SessionsScreen />;
+  return (
+    <Suspense fallback={<Splash />}>
+      {!state.config.onboarded ? <SetupScreen /> : null}
+      {state.config.onboarded && route.name === 'settings' ? <SettingsScreen /> : null}
+      {state.config.onboarded && route.name === 'session' ? (
+        <SessionScreen sessionId={route.sessionId} />
+      ) : null}
+      {state.config.onboarded && route.name !== 'settings' && route.name !== 'session' ? (
+        <SessionsScreen />
+      ) : null}
+    </Suspense>
+  );
 }
 
 export { ErrorBoundary };
