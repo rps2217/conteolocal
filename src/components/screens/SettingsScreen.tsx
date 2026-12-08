@@ -19,6 +19,7 @@ import {
   MonitorSmartphone,
   RefreshCw,
   Save,
+  ScanLine,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -779,6 +780,13 @@ export function SettingsScreen() {
                 checked={config.continuousScan}
                 onChange={(continuousScan) => store.updateConfig({ continuousScan })}
                 icon={<Eye className="h-4 w-4" />}
+              />
+              <Toggle
+                label="Modo conteo simplificado"
+                description="En móvil prioriza cámara, producto y cantidad; oculta estadísticas secundarias."
+                checked={config.simpleMode}
+                onChange={(simpleMode) => store.updateConfig({ simpleMode })}
+                icon={<ScanLine className="h-4 w-4" />}
               />
               <Toggle
                 label="Sincronización automática"

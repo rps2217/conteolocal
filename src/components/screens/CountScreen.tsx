@@ -809,7 +809,7 @@ export function CountScreen({ session }: { session: CountSession }) {
             </div>
           </Card>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className={cn('grid grid-cols-2 gap-2.5 sm:grid-cols-4', config.simpleMode && 'max-sm:hidden')}>
             <StatCard
               label="Unidades"
               value={formatNumber(units)}
@@ -873,7 +873,7 @@ export function CountScreen({ session }: { session: CountSession }) {
           ) : null}
         </div>
 
-        <div className="space-y-3.5">
+        <div className={cn('space-y-3.5', config.simpleMode && 'max-sm:hidden')}>
           {!blind && session.hasTheoretical ? (
             <Card className="p-4">
               <div className="flex items-center justify-between">
