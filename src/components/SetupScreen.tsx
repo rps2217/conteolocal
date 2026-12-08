@@ -174,7 +174,7 @@ export function SetupScreen() {
   const detectedEntries = Object.entries(detected).filter(([, value]) => Boolean(value));
 
   return (
-    <div className="min-h-full bg-[#061019] text-white">
+    <main className="min-h-full bg-[#061019] text-white">
       <div className="mx-auto grid min-h-[100dvh] max-w-[1500px] lg:grid-cols-[1.02fr_0.98fr]">
         <section className="relative overflow-hidden px-6 py-8 sm:px-10 lg:flex lg:flex-col lg:justify-between lg:py-10">
           <div className="pointer-events-none absolute -left-24 -top-32 h-80 w-80 rounded-full bg-teal-500/20 blur-3xl" />
@@ -466,6 +466,6 @@ export function SetupScreen() {
           </div>
         </section>
       </div>
-    </div>
+    </main>
   );
 }
