@@ -28,13 +28,13 @@ export function Logo({
       >
         <defs>
           <linearGradient id={bgId} x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#129f8d" />
-            <stop offset="0.55" stopColor="#0a8171" />
-            <stop offset="1" stopColor="#066357" />
+            <stop stopColor="#2c2c34" />
+            <stop offset="0.55" stopColor="#1a1a20" />
+            <stop offset="1" stopColor="#0e0e12" />
           </linearGradient>
           <linearGradient id={badgeId} x1="28" y1="27" x2="39" y2="40" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#fbbf24" />
-            <stop offset="1" stopColor="#f59e0b" />
+            <stop stopColor="#ffffff" />
+            <stop offset="1" stopColor="#dcdce4" />
           </linearGradient>
           <mask id={maskId}>
             <rect width="48" height="48" fill="#ffffff" />
@@ -42,7 +42,7 @@ export function Logo({
           </mask>
         </defs>
 
-        <rect width="48" height="48" rx="14" fill={`url(#${bgId})`} />
+        <rect width="48" height="48" rx="14" fill={`url(#${bgId})`} stroke="#454552" strokeWidth="1" />
 
         <g mask={`url(#${maskId})`}>
           {/* Esquineros tipo visor de escaneo */}
@@ -78,11 +78,11 @@ export function Logo({
           <rect x="32.2" y="16" width="1.0" height="15.8" rx="0.3" fill="#ffffff" />
         </g>
 
-        {/* Sello de verificación ámbar */}
+        {/* Sello de verificación en escala de grises con máximo contraste */}
         <circle cx="33.8" cy="33.8" r="7.4" fill={`url(#${badgeId})`} />
         <path
           d="M30.4 33.9 L32.7 36.2 L37.3 31.5"
-          stroke="#ffffff"
+          stroke="#121216"
           strokeWidth="2.4"
           strokeLinecap="round"
           strokeLinejoin="round"
