@@ -1,0 +1,188 @@
+export type SessionMode = 'guided' | 'blind';
+export type SessionStatus = 'open' | 'closed';
+export type EventKind = 'scan' | 'manual' | 'adjust';
+export type MovementKind = 'venta' | 'ingreso' | 'ajuste';
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type UserRole = 'admin' | 'supervisor' | 'operator';
+
+export interface CatalogProduct {
+  sku: string;
+  name: string;
+  barcodes: string[];
+  expectedQty: number;
+  hasStock: boolean;
+  unit?: string;
+  provider?: string;
+  category?: string;
+  location?: string;
+}
+
+export interface CountSession {
+  id: string;
+  code: string;
+  name: string;
+  mode: SessionMode;
+  status: SessionStatus;
+  location: string;
+  notes: string;
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  closedAt?: number;
+  deletedAt?: number;
+  /** Stock teórico congelado al iniciar la sesión (SKU → unidades). */
+  expected: Record<string, number>;
+  expectedTotal: number;
+  /** false cuando la hoja de catálogo no trae una columna de stock teórico. */
+  hasTheoretical: boolean;
+  scopeLabel?: string;
+  rev?: number;
+}
+
+export interface CountEvent {
+  id: string;
+  sessionId: string;
+  sku: string;
+  skuName: string;
+  barcode: string;
+  /** Delta firmado: + suma, − resta. Los eventos son inmutables. */
+  delta: number;
+  kind: EventKind;
+  userId: string;
+  userName: string;
+  deviceId: string;
+  createdAt: number;
+  note?: string;
+  rev?: number;
+}
+
+export interface StockMovement {
+  id: string;
+  sessionId: string;
+  sku: string;
+  skuName: string;
+  /** Ajuste al stock teórico: venta = −1, ingreso = +1. */
+  delta: number;
+  kind: MovementKind;
+  note?: string;
+  userId: string;
+  userName: string;
+  createdAt: number;
+  rev?: number;
+}
+
+export interface AppConfig {
+  apiUrl: string;
+  token: string;
+  userName: string;
+  role: UserRole;
+  deviceName: string;
+  theme: ThemeMode;
+  sound: boolean;
+  vibrate: boolean;
+  continuousScan: boolean;
+  simpleMode: boolean;
+  askQuantityOnScan: boolean;
+  autoSync: boolean;
+  cameraFacing: 'environment' | 'user';
+  catalogSheet: string;
+  demo: boolean;
+  onboarded: boolean;
+}
+
+export interface CatalogSyncInfo {
+  sheet: string;
+  headers: string[];
+  mapping: Record<string, string | null>;
+  total: number;
+  fetchedAt: number;
+  version?: number;
+  publishedAt?: number;
+  source?: string;
+  duplicateSkus?: string[];
+}
+
+export interface OutboxItem {
+  id: string;
+  kind: 'session' | 'count' | 'movement';
+  refId: string;
+  payload: unknown;
+  createdAt: number;
+  attempts: number;
+  nextAttemptAt: number;
+  lastError?: string;
+}
+
+export type SyncPhase = 'idle' | 'syncing' | 'ok' | 'error' | 'offline' | 'demo';
+
+export interface AppState {
+  ready: boolean;
+  config: AppConfig;
+  products: CatalogProduct[];
+  sessions: CountSession[];
+  events: CountEvent[];
+  movements: StockMovement[];
+  outboxCount: number;
+  online: boolean;
+  phase: SyncPhase;
+  syncError: string | null;
+  lastSyncAt: number | null;
+  remoteRev: number;
+  catalogAt: number | null;
+  catalogInfo: CatalogSyncInfo | null;
+}
+
+export type ReconStatus =
+  | 'ok'
+  | 'faltante'
+  | 'sobrante'
+  | 'pendiente'
+  | 'hallazgo';
+
+export interface ReconciliationRow {
+  sku: string;
+  name: string;
+  barcode: string;
+  expected: number;
+  movements: number;
+  effectiveExpected: number;
+  counted: number;
+  diff: number;
+  status: ReconStatus;
+  inSnapshot: boolean;
+  events: number;
+  contributors: string[];
+  lastAt: number;
+}
+
+export interface ReconciliationSummary {
+  expectedUnits: number;
+  countedUnits: number;
+  diffUnits: number;
+  skuCount: number;
+  countedSkus: number;
+  ok: number;
+  faltante: number;
+  sobrante: number;
+  pendiente: number;
+  hallazgo: number;
+  coverage: number;
+  expectedSkus: number;
+}
+
+export interface ReconciliationResult {
+  rows: ReconciliationRow[];
+  summary: ReconciliationSummary;
+}
+
+export interface BackupFile {
+  app: 'ConteoPro';
+  version: 1;
+  exportedAt: number;
+  config?: Partial<AppConfig>;
+  products: CatalogProduct[];
+  sessions: CountSession[];
+  events: CountEvent[];
+  movements: StockMovement[];
+  meta?: { remoteRev?: number; catalogAt?: number | null };
+}

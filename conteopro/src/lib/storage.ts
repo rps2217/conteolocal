@@ -1,0 +1,69 @@
+import type { AppConfig } from '../types';
+
+const CONFIG_KEY = 'conteopro.config.v1';
+const DEVICE_KEY = 'conteopro.device.v1';
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwfnsmXOv5GOtIRJ8om4UE6VzWY6CJtWuw9BdwSDNMlsJE4NbMEl6Ev5Nd7DqTo6FJ9/exec';
+
+export const DEFAULT_CONFIG: AppConfig = {
+  apiUrl: DEFAULT_APPS_SCRIPT_URL,
+  token: '',
+  userName: '',
+  role: 'admin',
+  deviceName: '',
+  theme: 'system',
+  sound: true,
+  vibrate: true,
+  continuousScan: true,
+  simpleMode: true,
+  askQuantityOnScan: false,
+  autoSync: true,
+  cameraFacing: 'environment',
+  catalogSheet: '',
+  demo: false,
+  onboarded: false,
+};
+
+export function loadConfig(): AppConfig {
+  try {
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (!raw) return { ...DEFAULT_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<AppConfig>;
+    const role = parsed.role === 'supervisor' || parsed.role === 'operator' ? parsed.role : 'admin';
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      role,
+      // Las configuraciones antiguas podían tener la URL vacía. En ese caso
+      // usamos la implementación integrada de ConteoPro.
+      apiUrl: parsed.apiUrl?.trim() || DEFAULT_APPS_SCRIPT_URL,
+    };
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
+
+export function saveConfig(config: AppConfig): void {
+  try {
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // El almacenamiento local puede estar bloqueado (modo privado). La app
+    // sigue funcionando durante la sesión actual.
+  }
+}
+
+export function loadDeviceName(): string {
+  try {
+    return localStorage.getItem(DEVICE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveDeviceName(name: string): void {
+  try {
+    localStorage.setItem(DEVICE_KEY, name);
+  } catch {
+    /* best-effort */
+  }
+}
