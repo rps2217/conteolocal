@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Boxes, Calculator, Equal, Minus, Plus } from 'lucide-react';
+import { Boxes, Calculator, Check, Equal, Minus, Plus } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Keypad } from './ui/Keypad';
@@ -89,6 +89,10 @@ export function QuantityModal({
     });
   };
 
+  const expectedValue =
+    showExpected && product.expected !== undefined ? Math.max(0, product.expected) : null;
+  const alreadyMatches = expectedValue !== null && product.current === expectedValue;
+
   const previewTarget =
     mode === 'set' ? quantity : Math.max(0, product.current + sign * quantity);
   const negativeDelta = mode === 'delta' && sign === -1 && quantity > product.current;
@@ -99,6 +103,12 @@ export function QuantityModal({
     if (!canApply) return;
     if (mode === 'set') onSet(quantity);
     else onDelta(sign * quantity);
+    onClose();
+  };
+
+  const matchExpected = () => {
+    if (expectedValue === null || expectedValue === product.current) return;
+    onSet(expectedValue);
     onClose();
   };
 
@@ -139,25 +149,58 @@ export function QuantityModal({
       }
     >
       <div className="space-y-3 lg:space-y-4">
-        <div className="flex items-center justify-between rounded-xl border border-line bg-surface-2 px-3 py-2 lg:px-4 lg:py-3">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
-              Contado ahora
-            </p>
-            <p className="tabular text-lg font-bold text-ink lg:text-2xl">
-              {formatNumber(product.current)}{' '}
-              <span className="text-xs font-medium text-muted lg:text-sm">{product.unit ?? 'un'}</span>
-            </p>
-          </div>
-          {showExpected && product.expected !== undefined ? (
-            <div className="text-right">
+        <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5 lg:px-4 lg:py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
               <p className="text-[10px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
-                Teórico
+                Contado ahora
               </p>
-              <p className="tabular text-sm font-bold text-muted lg:text-lg">
-                {formatNumber(product.expected)}
+              <p className="tabular text-lg font-bold text-ink lg:text-2xl">
+                {formatNumber(product.current)}{' '}
+                <span className="text-xs font-medium text-muted lg:text-sm">
+                  {product.unit ?? 'un'}
+                </span>
               </p>
             </div>
+            {expectedValue !== null ? (
+              <div className="text-right">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
+                  Teórico
+                </p>
+                <p className="tabular text-lg font-bold text-ink lg:text-2xl">
+                  {formatNumber(expectedValue)}{' '}
+                  <span className="text-xs font-medium text-muted lg:text-sm">
+                    {product.unit ?? 'un'}
+                  </span>
+                </p>
+              </div>
+            ) : null}
+          </div>
+
+          {expectedValue !== null ? (
+            <button
+              type="button"
+              onClick={matchExpected}
+              disabled={alreadyMatches}
+              className={cn(
+                'mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition lg:mt-3 lg:py-2.5 lg:text-sm',
+                alreadyMatches
+                  ? 'cursor-default border-success/30 bg-success-soft/60 text-success'
+                  : 'border-brand/45 bg-brand-soft text-brand-strong shadow-xs active:scale-[0.98] hover:border-brand hover:bg-brand/15 dark:border-brand/50 dark:text-brand dark:hover:bg-brand/20',
+              )}
+            >
+              {alreadyMatches ? (
+                <>
+                  <Check className="h-4 w-4 shrink-0" />
+                  Igualado al teórico ({formatNumber(expectedValue)})
+                </>
+              ) : (
+                <>
+                  <Equal className="h-4 w-4 shrink-0" />
+                  Igualar teórico ({formatNumber(expectedValue)})
+                </>
+              )}
+            </button>
           ) : null}
         </div>
 
@@ -279,19 +322,6 @@ export function QuantityModal({
                 : `El total contado quedará en ${formatNumber(previewTarget)} ${product.unit ?? 'un'}.`}
           </p>
         </div>
-
-        {mode === 'set' && showExpected && product.expected !== undefined && product.expected > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              setPackMode(false);
-              setValue(String(product.expected));
-            }}
-            className="w-full rounded-xl border border-brand/25 bg-brand-soft px-3 py-2 text-[11px] font-semibold text-brand-strong dark:text-brand lg:py-2.5 lg:text-sm"
-          >
-            Usar el stock teórico ({formatNumber(product.expected)})
-          </button>
-        ) : null}
 
         {!packMode ? (
           <Keypad
