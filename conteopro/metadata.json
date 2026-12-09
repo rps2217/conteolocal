@@ -1,6 +1,0 @@
-{
-  "name": "ConteoPro",
-  "description": "Conteo de inventario local-first con Google Sheets y Apps Script",
-  "requestFramePermissions": [],
-  "majorCapabilities": []
-}
