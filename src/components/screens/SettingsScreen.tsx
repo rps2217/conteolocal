@@ -175,7 +175,10 @@ export function SettingsScreen() {
       } catch {
         setCatalogHistory([]);
       }
-      setSheets(list);
+      const visibleSheets = list.filter(
+        (sheet) => !sheet.name.startsWith('_') && !sheet.name.startsWith('CONTEO_'),
+      );
+      setSheets(visibleSheets.length ? visibleSheets : list);
       setConnectionInfo({
         spreadsheet: info.spreadsheet,
         version: info.version,
@@ -184,7 +187,9 @@ export function SettingsScreen() {
       });
       const candidate =
         draft.catalogSheet ||
-        list.find((sheet) => !sheet.name.startsWith('_') && !sheet.name.startsWith('CONTEO_'))?.name ||
+        visibleSheets.find((sheet) => sheet.name === 'CONTEOPRO_CATALOGO')?.name ||
+        visibleSheets.find((sheet) => sheet.rows > 0)?.name ||
+        visibleSheets[0]?.name ||
         '';
       if (candidate && !draft.catalogSheet) setDraft((current) => ({ ...current, catalogSheet: candidate }));
       toast.success(

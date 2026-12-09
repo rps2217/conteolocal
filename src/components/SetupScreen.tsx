@@ -98,10 +98,16 @@ export function SetupScreen() {
         throw new Error('Esta implementación exige TOKEN. Pégalo en el campo correspondiente.');
       }
       const sheets = await listSheets(connection);
+      const visibleSheets = sheets.filter(
+        (sheet) =>
+          !sheet.name.startsWith('_') &&
+          !sheet.name.startsWith('CONTEO_'),
+      );
+      const pool = visibleSheets.length ? visibleSheets : sheets;
       const candidate =
-        sheets.find((sheet) => !sheet.name.startsWith('_') && sheet.name !== 'CONTEO_REGISTRO')
-          ?.name ??
-        sheets.find((sheet) => !sheet.name.startsWith('_'))?.name ??
+        pool.find((sheet) => sheet.name === 'CONTEOPRO_CATALOGO')?.name ??
+        pool.find((sheet) => sheet.rows > 0)?.name ??
+        pool[0]?.name ??
         '';
       if (!candidate) throw new Error('La planilla no tiene pestañas disponibles.');
       const catalog = await fetchCatalog(connection, candidate);
@@ -109,7 +115,7 @@ export function SetupScreen() {
         spreadsheet: pingResult.spreadsheet || 'Google Sheets',
         version: pingResult.version,
         tokenRequired: pingResult.tokenRequired,
-        sheets,
+        sheets: pool,
         sheet: catalog.info.sheet || candidate,
         catalog,
       });

@@ -24,6 +24,7 @@ import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
 import { DEFAULT_CONFIG } from '../src/lib/storage';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
+import { parseCatalogRows } from '../src/lib/excelCatalog';
 import type { CatalogProduct, CountEvent, CountSession, StockMovement } from '../src/types';
 
 let passed = 0;
@@ -130,6 +131,21 @@ test('searchProducts puntúa coincidencias y respeta el límite', () => {
   assert.equal(searchProducts(PRODUCTS, 'analgésicos')[0]?.sku, 'P-1');
   assert.equal(searchProducts(PRODUCTS, 'zzz').length, 0);
   assert.equal(searchProducts(PRODUCTS, '', 2).length, 2);
+});
+
+test('parseCatalogRows detecta encabezados alternativos sin incluir la fila de títulos', () => {
+  const rows = [
+    ['Reporte de Inventario', '', '', ''],
+    ['', 'SKU', 'Descripción', 'Stock', 'Código de barras'],
+    ['', '00123', 'Paracetamol 500mg', '1.250', '7801234567894, 7800000000001'],
+    ['', '00456', 'Ibuprofeno 400mg', '', ''],
+  ];
+  const parsed = parseCatalogRows(rows, 'Stock');
+  assert.equal(parsed.products.length, 2);
+  assert.equal(parsed.products[0].sku, '00123');
+  assert.equal(parsed.products[0].expectedQty, 1250);
+  assert.deepEqual(parsed.products[0].barcodes, ['00123', '7801234567894', '7800000000001']);
+  assert.equal(parsed.emptyStockRows, 1);
 });
 
 /* ------------------------------------------------------------------ */

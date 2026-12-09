@@ -52,6 +52,6 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
-  server: { port: 5173, host: true },
-  preview: { port: 4173, host: true },
+  server: { host: '0.0.0.0', port: 3000, allowedHosts: true },
+  preview: { host: '0.0.0.0', port: 4173 },
 });

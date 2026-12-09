@@ -361,13 +361,14 @@ class AppStore {
     void this.syncNow('setup');
   }
 
-  async syncCatalog(): Promise<CatalogSyncInfo> {
+  async syncCatalog(sheetOverride?: string): Promise<CatalogSyncInfo> {
     const { config } = this.state;
     if (config.demo) throw new Error('Estás en modo demo. Conecta Google Sheets para sincronizar.');
     if (!config.apiUrl) throw new Error('Configura la URL de Apps Script en Ajustes.');
+    const targetSheet = sheetOverride ?? config.catalogSheet;
     const { products: fetchedProducts, info } = await fetchCatalog(
       { url: config.apiUrl, token: config.token },
-      config.catalogSheet,
+      targetSheet,
     );
     const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
     const products = fetchedProducts.map((product) => ({
@@ -848,18 +849,53 @@ class AppStore {
       // En un equipo nuevo, trae el catálogo publicado por el PC antes de
       // intentar comenzar a contar. Así no hace falta repetir la importación.
       if (this.state.products.length === 0 || !this.state.catalogAt) {
-        await this.syncCatalog();
+        const info = await this.syncCatalog();
+        if (info.total === 0 && info.sheet !== 'CONTEOPRO_CATALOGO') {
+          try {
+            const cloudRemote = await fetchCatalogMeta(
+              { url: config.apiUrl, token: config.token },
+              'CONTEOPRO_CATALOGO',
+            );
+            if (cloudRemote.sheet === 'CONTEOPRO_CATALOGO' && cloudRemote.total > 0) {
+              await this.syncCatalog('CONTEOPRO_CATALOGO');
+            }
+          } catch {
+            // La pestaña CONTEOPRO_CATALOGO puede no existir aún.
+          }
+        }
       } else if (this.state.catalogInfo) {
         const checkedAt = await metaGet<number>('catalogCheckedAt', 0);
-        if (Date.now() - checkedAt > 5 * 60_000) {
+        const shouldCheckNow = trigger !== 'auto' || Date.now() - checkedAt > 5 * 60_000;
+        if (shouldCheckNow) {
           await metaSet('catalogCheckedAt', Date.now());
           try {
+            const activeSheet =
+              config.catalogSheet || this.state.catalogInfo.sheet || 'CONTEOPRO_CATALOGO';
             const remote = await fetchCatalogMeta(
               { url: config.apiUrl, token: config.token },
-              config.catalogSheet,
+              activeSheet,
             );
-            if (remote.version && remote.version !== this.state.catalogInfo.version) {
-              await this.syncCatalog();
+            if (
+              remote.version &&
+              (remote.version !== this.state.catalogInfo.version ||
+                remote.sheet !== this.state.catalogInfo.sheet)
+            ) {
+              await this.syncCatalog(remote.sheet || activeSheet);
+            } else if (activeSheet !== 'CONTEOPRO_CATALOGO') {
+              const cloudRemote = await fetchCatalogMeta(
+                { url: config.apiUrl, token: config.token },
+                'CONTEOPRO_CATALOGO',
+              );
+              const localTimestamp =
+                this.state.catalogInfo.publishedAt ?? this.state.catalogAt ?? 0;
+              if (
+                cloudRemote.sheet === 'CONTEOPRO_CATALOGO' &&
+                cloudRemote.total > 0 &&
+                cloudRemote.version > 0 &&
+                (cloudRemote.publishedAt ?? cloudRemote.version) > localTimestamp
+              ) {
+                await this.syncCatalog('CONTEOPRO_CATALOGO');
+              }
             }
           } catch {
             // Un backend antiguo no tiene catalog_meta. No bloqueamos el
