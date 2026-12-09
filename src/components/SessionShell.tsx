@@ -7,13 +7,14 @@ import {
   Eye,
   EyeOff,
   List,
-  ScanLine,
-  Scale,
-  SlidersHorizontal,
   Lock,
+  Scale,
+  ScanLine,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { CountSession } from '../types';
 import { Badge } from './ui/Badge';
+import { SyncPill } from './ui/SyncPill';
 import { go, type SessionTab } from '../lib/router';
 import { aggregateEvents } from '../lib/aggregation';
 import { cn } from '../lib/cn';
@@ -49,26 +50,27 @@ export function SessionShell({
   };
 
   return (
-    <div className="pb-24 lg:pb-2">
-      <div className="mb-4 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:mb-2 max-sm:rounded-xl max-sm:border-0 max-sm:bg-[#10182d] max-sm:p-2.5 max-sm:shadow-none sm:p-4">
-        <div className="flex items-start gap-3">
+    <div className="pb-20 lg:pb-2">
+      <div className="mb-3 rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-card)] max-sm:-mx-1 max-sm:mb-2.5 max-sm:rounded-2xl max-sm:border-0 max-sm:bg-[#0f172a] max-sm:px-3 max-sm:py-2.5 max-sm:text-white max-sm:shadow-none sm:mb-4 sm:p-4">
+        <div className="flex items-center gap-2.5 sm:items-start sm:gap-3">
           <button
             type="button"
             onClick={() => go('/')}
-            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:text-ink max-sm:border-white/20 max-sm:bg-white/10 max-sm:text-white"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:text-ink max-sm:border-white/15 max-sm:bg-white/10 max-sm:text-white"
             aria-label="Volver a conteos"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
+
           <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
+            <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
               <Badge tone={session.status === 'open' ? 'success' : 'neutral'} dot>
                 {session.status === 'open' ? 'Abierta' : 'Cerrada'}
               </Badge>
               {session.mode === 'blind' ? (
                 <Badge tone="warning" icon={<EyeOff className="h-3 w-3" />}>
                   A ciegas
-              </Badge>
+                </Badge>
               ) : (
                 <Badge tone="info" icon={<Eye className="h-3 w-3" />}>
                   Guiado
@@ -76,24 +78,31 @@ export function SessionShell({
               )}
               {session.location ? <Badge tone="outline">{session.location}</Badge> : null}
             </div>
-             <h1 className="mt-1.5 truncate text-lg font-bold tracking-tight text-ink max-sm:mt-0 max-sm:text-base max-sm:text-on-brand sm:text-xl">
+
+            <h1 className="truncate text-[15px] font-bold tracking-tight text-ink max-sm:text-white sm:mt-1.5 sm:text-xl">
               {session.name}
             </h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted max-sm:text-white/75">
+
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted max-sm:text-slate-300 sm:mt-1">
               <button
                 type="button"
                 onClick={() => void copyCode()}
-                className="inline-flex items-center gap-1 font-mono font-semibold text-ink/80 hover:text-brand"
+                className="inline-flex items-center gap-1 font-mono font-semibold text-ink/80 hover:text-brand max-sm:text-teal-300"
                 title="Copiar código para unir desde otro dispositivo"
               >
-                {session.code}
+                #{session.code}
                 <Copy className="h-3 w-3" />
               </button>
+              {session.mode === 'blind' ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 sm:hidden">
+                  <EyeOff className="h-3 w-3" /> A ciegas
+                </span>
+              ) : null}
               <span className="hidden items-center gap-1 sm:inline-flex">
                 <ClipboardList className="h-3 w-3" />
                 {formatNumber(units)} un · {formatNumber(skuCount)} SKU
               </span>
-              <span className="inline-flex items-center gap-1">
+              <span className="hidden items-center gap-1 sm:inline-flex">
                 {session.status === 'open' ? (
                   <>
                     <Lock className="h-3 w-3" />
@@ -107,6 +116,10 @@ export function SessionShell({
                 )}
               </span>
             </div>
+          </div>
+
+          <div className="shrink-0 sm:hidden">
+            <SyncPill compact />
           </div>
         </div>
 
@@ -136,7 +149,10 @@ export function SessionShell({
 
       {children}
 
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur-md sm:hidden">
+      <nav
+        className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md sm:hidden"
+        aria-label="Navegación de sesión"
+      >
         <div className="grid grid-cols-4">
           {TABS.map((tab) => {
             const Icon = tab.icon;

@@ -74,6 +74,7 @@ function MobileNav({ route }: { route: Route }) {
   const sessionActive = route.name === 'session';
   const { phase, config } = useApp();
   const syncing = phase === 'syncing';
+  if (sessionActive) return null;
   return (
     <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-3 pt-2 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md lg:hidden" aria-label="Navegación principal">
       <div className="mx-auto grid max-w-md grid-cols-3 gap-1">

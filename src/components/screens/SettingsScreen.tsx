@@ -782,11 +782,18 @@ export function SettingsScreen() {
                 icon={<Eye className="h-4 w-4" />}
               />
               <Toggle
-                label="Modo conteo simplificado"
-                description="En móvil prioriza cámara, producto y cantidad; oculta estadísticas secundarias."
+                label="Modo conteo compacto"
+                description="En móvil prioriza visor, producto activo y ajuste rápido de unidades."
                 checked={config.simpleMode}
                 onChange={(simpleMode) => store.updateConfig({ simpleMode })}
                 icon={<ScanLine className="h-4 w-4" />}
+              />
+              <Toggle
+                label="Pedir cantidad al escanear"
+                description="Abre el teclado numérico tras cada código nuevo para ingresar bultos o cajas de una vez."
+                checked={config.askQuantityOnScan}
+                onChange={(askQuantityOnScan) => store.updateConfig({ askQuantityOnScan })}
+                icon={<SlidersHorizontal className="h-4 w-4" />}
               />
               <Toggle
                 label="Sincronización automática"

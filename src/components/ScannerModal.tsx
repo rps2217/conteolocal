@@ -71,15 +71,29 @@ export function ScannerModal({
         if (cancelled) return;
         const element = document.getElementById(regionId);
         if (!element) throw new Error('No se encontró el contenedor de la cámara.');
-        const instance = new module.Html5Qrcode(regionId, { verbose: false });
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = module;
+        const instance = new Html5Qrcode(regionId, {
+          verbose: false,
+          useBarCodeDetectorIfSupported: true,
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.QR_CODE,
+          ],
+        });
         instanceRef.current = instance;
         await instance.start(
           { facingMode: facing },
           {
-            fps: 12,
+            fps: 15,
             qrbox: (width, height) => ({
-              width: Math.max(160, Math.min(width * 0.82, 340)),
-              height: Math.max(120, Math.min(height * 0.42, 220)),
+              width: Math.max(180, Math.min(width * 0.84, 360)),
+              height: Math.max(110, Math.min(height * 0.45, 220)),
             }),
             aspectRatio: 1.6,
             disableFlip: false,

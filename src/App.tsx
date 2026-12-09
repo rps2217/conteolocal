@@ -119,10 +119,20 @@ function SessionScreen({ sessionId }: { sessionId: string }) {
   );
 }
 
+const PIN_UNLOCK_STORAGE_KEY = 'conteopro.pin.unlocked';
+
+function readPinUnlocked(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(PIN_UNLOCK_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const state = useApp();
   const route = useRoute();
-  const [deviceUnlocked, setDeviceUnlocked] = useState(false);
+  const [deviceUnlocked, setDeviceUnlocked] = useState<boolean>(readPinUnlocked);
 
   useEffect(() => {
     void store.init();
@@ -131,7 +141,18 @@ export default function App() {
   if (!state.ready) return <Splash />;
 
   if (!deviceUnlocked) {
-    return <PinScreen onUnlock={() => setDeviceUnlocked(true)} />;
+    return (
+      <PinScreen
+        onUnlock={() => {
+          try {
+            window.sessionStorage.setItem(PIN_UNLOCK_STORAGE_KEY, '1');
+          } catch {
+            /* noop */
+          }
+          setDeviceUnlocked(true);
+        }}
+      />
+    );
   }
   return (
     <Suspense fallback={<Splash />}>

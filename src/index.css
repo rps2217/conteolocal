@@ -132,14 +132,14 @@ select {
 
 .pin-key {
   display: flex;
-  aspect-ratio: 1.25;
+  height: clamp(3rem, 7.2dvh, 3.75rem);
   align-items: center;
   justify-content: center;
   border: 2px solid #d7dccf;
-  border-radius: 1.1rem;
+  border-radius: 1rem;
   background: #fffefa;
   color: #17231f;
-  font-size: clamp(1.75rem, 8vw, 2.5rem);
+  font-size: clamp(1.35rem, 4.5vw, 1.85rem);
   font-weight: 700;
   line-height: 1;
   box-shadow: 0 2px 3px rgb(24 39 28 / 0.06);
@@ -148,8 +148,8 @@ select {
 
 @media (min-width: 640px) {
   .pin-key {
-    aspect-ratio: 1.6;
-    border-radius: 1.15rem;
+    height: 3.65rem;
+    border-radius: 1.1rem;
   }
 }
 

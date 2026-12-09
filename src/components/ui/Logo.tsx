@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { cn } from '../../lib/cn';
 
 export function Logo({
@@ -9,6 +10,11 @@ export function Logo({
   className?: string;
   withWordmark?: boolean;
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const bgId = `cp-bg-${uid}`;
+  const badgeId = `cp-badge-${uid}`;
+  const maskId = `cp-mask-${uid}`;
+
   return (
     <div className={cn('flex items-center gap-2.5', className)}>
       <svg
@@ -18,27 +24,66 @@ export function Logo({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className="shrink-0"
+        className="shrink-0 drop-shadow-xs"
       >
         <defs>
-          <linearGradient id="cp-logo" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#14b8a6" />
-            <stop offset="0.55" stopColor="#0d9488" />
-            <stop offset="1" stopColor="#0f766e" />
+          <linearGradient id={bgId} x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#129f8d" />
+            <stop offset="0.55" stopColor="#0a8171" />
+            <stop offset="1" stopColor="#066357" />
           </linearGradient>
+          <linearGradient id={badgeId} x1="28" y1="27" x2="39" y2="40" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#fbbf24" />
+            <stop offset="1" stopColor="#f59e0b" />
+          </linearGradient>
+          <mask id={maskId}>
+            <rect width="48" height="48" fill="#ffffff" />
+            <circle cx="33.8" cy="33.8" r="9.2" fill="#000000" />
+          </mask>
         </defs>
-        <rect width="48" height="48" rx="14" fill="url(#cp-logo)" />
-        <rect x="11" y="12" width="2.6" height="19" rx="1.3" fill="white" fillOpacity="0.92" />
-        <rect x="16" y="12" width="1.7" height="19" rx="0.85" fill="white" fillOpacity="0.72" />
-        <rect x="20.2" y="12" width="3.4" height="19" rx="1.7" fill="white" fillOpacity="0.92" />
-        <rect x="26" y="12" width="1.7" height="19" rx="0.85" fill="white" fillOpacity="0.72" />
-        <rect x="30.2" y="12" width="2.6" height="19" rx="1.3" fill="white" fillOpacity="0.92" />
-        <rect x="35.2" y="12" width="1.7" height="19" rx="0.85" fill="white" fillOpacity="0.72" />
-        <circle cx="34" cy="34" r="8.5" fill="white" />
+
+        <rect width="48" height="48" rx="14" fill={`url(#${bgId})`} />
+
+        <g mask={`url(#${maskId})`}>
+          {/* Esquineros tipo visor de escaneo */}
+          <path
+            d="M10.5 16.5 V12.4 C10.5 11.1 11.5 10.2 12.8 10.2 H16.8"
+            stroke="#ffffff"
+            strokeWidth="3.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M31.2 10.2 H35.2 C36.5 10.2 37.5 11.1 37.5 12.4 V16.5"
+            stroke="#ffffff"
+            strokeWidth="3.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10.5 31.5 V35.6 C10.5 36.9 11.5 37.8 12.8 37.8 H16.8"
+            stroke="#ffffff"
+            strokeWidth="3.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {/* Código de barras limpio */}
+          <rect x="15.4" y="16" width="1.6" height="15.8" rx="0.4" fill="#ffffff" />
+          <rect x="18.1" y="16" width="1.0" height="15.8" rx="0.3" fill="#ffffff" />
+          <rect x="20.3" y="16" width="2.5" height="15.8" rx="0.4" fill="#ffffff" />
+          <rect x="23.9" y="16" width="1.1" height="15.8" rx="0.3" fill="#ffffff" />
+          <rect x="26.1" y="16" width="1.6" height="15.8" rx="0.4" fill="#ffffff" />
+          <rect x="28.8" y="16" width="2.4" height="15.8" rx="0.4" fill="#ffffff" />
+          <rect x="32.2" y="16" width="1.0" height="15.8" rx="0.3" fill="#ffffff" />
+        </g>
+
+        {/* Sello de verificación ámbar */}
+        <circle cx="33.8" cy="33.8" r="7.4" fill={`url(#${badgeId})`} />
         <path
-          d="M30.2 34.1L32.8 36.7L38 31.4"
-          stroke="#0f766e"
-          strokeWidth="2.8"
+          d="M30.4 33.9 L32.7 36.2 L37.3 31.5"
+          stroke="#ffffff"
+          strokeWidth="2.4"
           strokeLinecap="round"
           strokeLinejoin="round"
         />

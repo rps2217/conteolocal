@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   vibrate: true,
   continuousScan: true,
   simpleMode: true,
+  askQuantityOnScan: false,
   autoSync: true,
   cameraFacing: 'environment',
   catalogSheet: '',

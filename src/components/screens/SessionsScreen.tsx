@@ -301,7 +301,7 @@ export function SessionsScreen() {
               placeholder="Buscar por nombre, código, ubicación…"
               className="sm:max-w-xs"
             />
-            <div className="flex flex-wrap gap-1.5">
+            <div className="hidden flex-wrap gap-1.5 sm:flex">
               <Button size="sm" variant="ghost" onClick={exportSessionReport} icon={<Download className="h-4 w-4" />}>
                 Sesiones CSV
               </Button>
@@ -440,7 +440,7 @@ export function SessionsScreen() {
         )}
 
         {!state.config.onboarded ? null : (
-          <div className="flex items-start gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[11px] text-muted">
+          <div className="hidden items-start gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[11px] text-muted sm:flex">
             <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
             <span>
               Varios equipos pueden trabajar en la misma sesión compartiendo su código. Cada lectura
@@ -454,7 +454,7 @@ export function SessionsScreen() {
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label="Nuevo conteo"
-        className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-on-brand shadow-[var(--shadow-lift)] transition active:scale-95 sm:hidden"
+        className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-on-brand shadow-[var(--shadow-lift)] transition active:scale-95 sm:hidden"
       >
         <Plus className="h-6 w-6" />
       </button>

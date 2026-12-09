@@ -11,10 +11,21 @@ function getContext(): AudioContext | null {
   return context;
 }
 
-const TONES: Record<'ok' | 'warn' | 'error', Array<{ frequency: number; delay: number }>> = {
+export type FeedbackKind = 'ok' | 'warn' | 'error' | 'match' | 'over';
+
+const TONES: Record<FeedbackKind, Array<{ frequency: number; delay: number }>> = {
   ok: [
     { frequency: 880, delay: 0 },
     { frequency: 1320, delay: 70 },
+  ],
+  match: [
+    { frequency: 880, delay: 0 },
+    { frequency: 1175, delay: 80 },
+    { frequency: 1568, delay: 160 },
+  ],
+  over: [
+    { frequency: 1046, delay: 0 },
+    { frequency: 587, delay: 110 },
   ],
   warn: [
     { frequency: 660, delay: 0 },
@@ -23,7 +34,7 @@ const TONES: Record<'ok' | 'warn' | 'error', Array<{ frequency: number; delay: n
   error: [{ frequency: 220, delay: 0 }],
 };
 
-export function beep(kind: 'ok' | 'warn' | 'error' = 'ok', enabled = true): void {
+export function beep(kind: FeedbackKind = 'ok', enabled = true): void {
   if (!enabled) return;
   const audio = getContext();
   if (!audio) return;
@@ -53,11 +64,13 @@ export function vibrate(pattern: number | number[], enabled = true): void {
 }
 
 export function feedback(
-  kind: 'ok' | 'warn' | 'error',
+  kind: FeedbackKind,
   options: { sound: boolean; vibrate: boolean },
 ): void {
   beep(kind, options.sound);
   if (kind === 'ok') vibrate(30, options.vibrate);
+  else if (kind === 'match') vibrate([40, 50, 85], options.vibrate);
+  else if (kind === 'over') vibrate([70, 55, 110], options.vibrate);
   else if (kind === 'warn') vibrate([40, 60, 40], options.vibrate);
   else vibrate([60, 40, 60, 40, 120], options.vibrate);
 }

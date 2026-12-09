@@ -386,6 +386,7 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.onboarded, false);
   assert.equal(DEFAULT_CONFIG.theme, 'system');
   assert.equal(DEFAULT_CONFIG.cameraFacing, 'environment');
+  assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
 });
 
 /* ------------------------------------------------------------------ */

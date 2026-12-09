@@ -231,8 +231,53 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    <div className="space-y-3">
+      {/* Resumen compacto de 1 fila en móvil */}
+      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-line bg-surface p-2 sm:hidden">
+        <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-1.5 text-center">
+          <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Contado</p>
+          <p className="tabular mt-0.5 truncate text-sm font-black text-ink">
+            {formatNumber(summary.countedUnits)}
+          </p>
+        </div>
+        <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-1.5 text-center">
+          <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Teórico</p>
+          <p className="tabular mt-0.5 truncate text-sm font-black text-ink">
+            {session.hasTheoretical ? formatNumber(summary.expectedUnits) : '—'}
+          </p>
+        </div>
+        <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-1.5 text-center">
+          <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Dif.</p>
+          <p
+            className={cn(
+              'tabular mt-0.5 truncate text-sm font-black',
+              !session.hasTheoretical
+                ? 'text-muted'
+                : summary.diffUnits === 0
+                  ? 'text-success'
+                  : summary.diffUnits < 0
+                    ? 'text-danger'
+                    : 'text-warning',
+            )}
+          >
+            {session.hasTheoretical ? formatDelta(summary.diffUnits) : '—'}
+          </p>
+        </div>
+        <div className="min-w-0 rounded-xl bg-surface-2 px-2 py-1.5 text-center">
+          <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Cob.</p>
+          <p
+            className={cn(
+              'tabular mt-0.5 truncate text-sm font-black',
+              summary.coverage >= 0.95 ? 'text-success' : 'text-brand-strong dark:text-brand',
+            )}
+          >
+            {session.hasTheoretical ? percent(summary.coverage) : '—'}
+          </p>
+        </div>
+      </div>
+
+      {/* Tarjetas completas en tablet / escritorio */}
+      <div className="hidden grid-cols-2 gap-2.5 sm:grid lg:grid-cols-4">
         <StatCard
           label="Contado"
           value={formatNumber(summary.countedUnits)}
@@ -285,16 +330,16 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
         />
       </div>
 
-      <Card className="p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <Card className="p-3 sm:p-4">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold tracking-tight text-ink">Cuadratura de la sesión</h2>
+            <div className="flex items-center justify-between gap-2 sm:justify-start">
+              <h2 className="text-sm font-bold tracking-tight text-ink">Cuadratura</h2>
               <Badge tone={session.status === 'closed' ? 'neutral' : 'success'} dot>
                 {session.status === 'closed' ? 'Cerrada' : 'Abierta'}
               </Badge>
             </div>
-            <p className="mt-0.5 text-[11px] text-muted">
+            <p className="mt-0.5 hidden text-[11px] text-muted sm:block">
               {session.hasTheoretical
                 ? 'Teórico ajustado = stock congelado al iniciar + ventas, ingresos y ajustes en curso.'
                 : 'Tu catálogo no trae stock teórico: se muestran las cantidades contadas por SKU.'}
@@ -334,15 +379,20 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                   : 'Agregar los resultados a la planilla'
               }
             >
-              Archivar en Sheets
+              <span className="sm:hidden">Sheets</span>
+              <span className="hidden sm:inline">Archivar en Sheets</span>
             </Button>
           </div>
         </div>
 
         {session.hasTheoretical ? (
-          <div className="mt-3 rounded-xl border border-line bg-surface-2/70 p-3">
+          <div className="mt-2.5 rounded-xl border border-line bg-surface-2/70 p-2.5 sm:mt-3 sm:p-3">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-ink">Cobertura de SKUs teóricos</span>
+              <span className="font-semibold text-ink">
+                {summary.pendiente > 0
+                  ? `${formatNumber(summary.pendiente)} SKU sin contar`
+                  : 'Cobertura completa'}
+              </span>
               <span className="tabular font-bold text-brand-strong dark:text-brand">
                 {formatNumber(summary.expectedSkus - summary.pendiente)} / {formatNumber(summary.expectedSkus)}
               </span>
@@ -350,9 +400,9 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             <Progress
               value={summary.coverage}
               tone={summary.coverage >= 0.95 ? 'success' : summary.coverage >= 0.7 ? 'brand' : 'warning'}
-              className="mt-2"
+              className="mt-1.5 sm:mt-2"
             />
-            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted">
+            <div className="mt-2 hidden flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted sm:flex">
               <span className="inline-flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-danger" /> {summary.faltante} faltantes
               </span>
@@ -373,7 +423,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
         ) : null}
 
         {session.hasTheoretical && summary.pendiente > 0 ? (
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] text-warning">
+          <div className="mt-3 hidden items-start gap-2 rounded-xl border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] text-warning sm:flex">
             <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               Quedan {summary.pendiente} SKU con stock teórico sin lecturas. Revísalos antes de

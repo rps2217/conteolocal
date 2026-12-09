@@ -82,6 +82,7 @@ export interface AppConfig {
   vibrate: boolean;
   continuousScan: boolean;
   simpleMode: boolean;
+  askQuantityOnScan: boolean;
   autoSync: boolean;
   cameraFacing: 'environment' | 'user';
   catalogSheet: string;

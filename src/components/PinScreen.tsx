@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Delete, LockKeyhole, ShieldCheck } from 'lucide-react';
-import { Logo } from './ui/Logo';
 
 const ACCESS_PIN = '2410';
 
@@ -41,26 +40,26 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
   });
 
   return (
-    <main className="pin-screen min-h-[100dvh] overflow-y-auto px-3 py-3 text-[#17231f] sm:flex sm:items-center sm:justify-center sm:px-4 sm:py-6">
-      <section className="mx-auto flex min-h-[calc(100dvh-1.5rem)] w-full max-w-[480px] flex-col rounded-[2rem] border border-[#d5dacd] bg-[#fffefa] px-4 py-6 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:min-h-0 sm:rounded-[2.5rem] sm:px-10 sm:py-6">
-        <div className="flex flex-1 flex-col items-center">
-          <Logo size={36} withWordmark />
-          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#6b8174] sm:mt-5 sm:text-[11px]">
+    <main className="pin-screen flex min-h-[100dvh] items-center justify-center overflow-y-auto px-3 py-3 text-[#17231f] sm:px-6 sm:py-8">
+      <section className="mx-auto flex w-full max-w-[400px] flex-col justify-between rounded-[1.75rem] border border-[#d5dacd] bg-[#fffefa] px-5 py-5 shadow-[0_24px_60px_-30px_rgb(24_39_28/0.4)] sm:max-w-[440px] sm:rounded-[2.25rem] sm:px-9 sm:py-7">
+        <div className="flex flex-col items-center">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#6b8174] sm:text-[11px]">
             Inventario simple y seguro
           </p>
-          <div className="mt-5 flex h-24 w-24 items-center justify-center rounded-[1.75rem] border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52] sm:mt-1 sm:h-[88px] sm:w-[88px] sm:rounded-[1.5rem]">
-            <LockKeyhole className="h-10 w-10 stroke-[1.8]" />
+
+          <div className="mt-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#a9d7c2] bg-[#e5f2eb] text-[#176b52] sm:mt-4 sm:h-16 sm:w-16">
+            <LockKeyhole className="h-7 w-7 stroke-[1.8] sm:h-8 sm:w-8" />
           </div>
 
-          <h1 className="mt-6 text-center text-[25px] font-extrabold tracking-[-0.04em] sm:mt-5 sm:text-[27px]">
+          <h1 className="mt-3 text-center text-[22px] font-extrabold leading-tight tracking-[-0.03em] sm:mt-4 sm:text-[26px]">
             Bienvenido a tu conteo
           </h1>
-          <p className="mt-2 max-w-[360px] text-center text-[14px] leading-snug text-[#3f4c45] sm:mt-2 sm:text-[16px]">
+          <p className="mt-1 max-w-[300px] text-center text-xs leading-snug text-[#3f4c45] sm:text-sm">
             Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
           </p>
 
           <div
-            className="mt-7 flex gap-4 sm:mt-7 sm:gap-5"
+            className="mt-4 flex gap-3.5 sm:mt-5 sm:gap-4"
             role="status"
             aria-live="polite"
             aria-label={`${pin.length} de 4 dígitos ingresados`}
@@ -68,7 +67,7 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             {[0, 1, 2, 3].map((index) => (
               <span
                 key={index}
-                className={`h-6 w-6 rounded-full border-2 transition sm:h-8 sm:w-8 ${
+                className={`h-4.5 w-4.5 rounded-full border-2 transition sm:h-5 sm:w-5 ${
                   error
                     ? 'border-[#bd554d] bg-[#f8dfdc]'
                     : index < pin.length
@@ -79,13 +78,15 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             ))}
           </div>
 
-          {error ? (
-            <p className="mt-3 text-center text-xs font-semibold text-[#bd554d]" role="alert">
-              PIN incorrecto. Inténtalo nuevamente.
-            </p>
-          ) : null}
+          <div className="mt-2 flex min-h-[18px] items-center justify-center">
+            {error ? (
+              <p className="text-center text-xs font-semibold text-[#bd554d]" role="alert">
+                PIN incorrecto. Inténtalo nuevamente.
+              </p>
+            ) : null}
+          </div>
 
-          <div className="mt-8 grid w-full max-w-[330px] grid-cols-3 gap-3 sm:mt-7 sm:max-w-[350px] sm:gap-2.5">
+          <div className="mt-2 grid w-full max-w-[276px] grid-cols-3 gap-2 sm:mt-3 sm:max-w-[320px] sm:gap-2.5">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
               <button
                 key={digit}
@@ -108,13 +109,13 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
               aria-label="Borrar último dígito"
               disabled={pin.length === 0}
             >
-              <Delete className="h-8 w-8" />
+              <Delete className="h-6 w-6 sm:h-7 sm:w-7" />
             </button>
           </div>
         </div>
 
-        <div className="mt-8 flex items-center justify-center gap-2 text-center text-[11px] leading-snug text-[#65756a] sm:mt-6 sm:gap-3 sm:text-[13px]">
-          <ShieldCheck className="h-5 w-5 shrink-0 text-[#176b52] sm:h-6 sm:w-6" />
+        <div className="mt-4 flex items-center justify-center gap-2 text-center text-[11px] leading-snug text-[#65756a] sm:mt-5 sm:text-xs">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#176b52] sm:h-4.5 sm:w-4.5" />
           <span>Acceso local exclusivo para personal autorizado</span>
         </div>
       </section>

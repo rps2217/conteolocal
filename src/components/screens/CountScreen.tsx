@@ -3,27 +3,34 @@ import {
   ArrowUp,
   Barcode,
   Camera,
-  CheckCircle2,
   ClipboardCheck,
   Equal,
+  Hash,
   Keyboard,
   ListChecks,
-  Pause,
-  Play,
+  Minus,
+  MoreHorizontal,
+  Plus,
+  Repeat2,
   ScanLine,
-  TriangleAlert,
+  Search,
+  Trash2,
+  Zap,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { Progress } from '../ui/Progress';
+import { SwipeToDelete } from '../ui/SwipeToDelete';
+import { useConfirm } from '../ui/Confirm';
 import { ScannerModal } from '../ScannerModal';
 import { QuantityModal, type QuantityTarget } from '../QuantityModal';
 import { MovementModal, type MovementDraft } from '../MovementModal';
 import { UnknownBarcodeModal } from '../UnknownBarcodeModal';
-import { InlineScanner } from '../InlineScanner';
+import { ProductPicker } from '../ProductPicker';
+import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { useApp, store } from '../../store/appStore';
-import type { CountEvent, CountSession } from '../../types';
+import type { CatalogProduct, CountEvent, CountSession } from '../../types';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../../lib/barcode';
 import { aggregateEvents, formatDelta } from '../../lib/aggregation';
 import { feedback } from '../../lib/feedback';
@@ -32,37 +39,41 @@ import { formatNumber } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
 
-type Flash = {
-  key: number;
-  kind: 'ok' | 'warn' | 'error';
-  title: string;
-  detail?: string;
-};
+type InputSource = 'camera' | 'pda';
 
 export function CountScreen({ session }: { session: CountSession }) {
   const state = useApp();
+  const confirm = useConfirm();
   const { config, products } = state;
   const inputRef = useRef<HTMLInputElement>(null);
+  const isTouchDevice =
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+
+  const [inputSource, setInputSource] = useState<InputSource>(() =>
+    isTouchDevice ? 'camera' : 'pda',
+  );
+  const [manualOpen, setManualOpen] = useState(() => !isTouchDevice);
+  const [keyboardEnabled, setKeyboardEnabled] = useState(() => !isTouchDevice);
   const [codeInput, setCodeInput] = useState('');
-  const [keyboardEnabled, setKeyboardEnabled] = useState(
-    () => typeof window === 'undefined' || !window.matchMedia('(pointer: coarse)').matches,
-  );
-  const [mobileCamera, setMobileCamera] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
-  );
   const [scannerPaused, setScannerPaused] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
+  const [pendingLearnCode, setPendingLearnCode] = useState<string | null>(null);
   const [quantityOpen, setQuantityOpen] = useState(false);
   const [quantityTarget, setQuantityTarget] = useState<QuantityTarget | null>(null);
   const [quantityMode, setQuantityMode] = useState<'set' | 'delta'>('set');
   const [movementOpen, setMovementOpen] = useState(false);
-  const [flash, setFlash] = useState<Flash | null>(null);
+  const [activeSku, setActiveSku] = useState<string | null>(null);
+  const [openSwipeSku, setOpenSwipeSku] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const sessionOpen = session.status === 'open' && !session.deletedAt;
   const blind = session.mode === 'blind';
   const index = useMemo(() => buildCatalogIndex(products), [products]);
+
   const sessionEvents = useMemo(
     () =>
       state.events
@@ -75,11 +86,18 @@ export function CountScreen({ session }: { session: CountSession }) {
     () => sessionEvents.reduce((sum, event) => sum + event.delta, 0),
     [sessionEvents],
   );
-  const skuCount = totals.size;
   const sessionMovements = useMemo(
     () => state.movements.filter((movement) => movement.sessionId === session.id),
     [state.movements, session.id],
   );
+
+  const movementsBySku = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const movement of sessionMovements) {
+      map.set(movement.sku, (map.get(movement.sku) ?? 0) + movement.delta);
+    }
+    return map;
+  }, [sessionMovements]);
 
   const lastEvent = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
 
@@ -88,68 +106,120 @@ export function CountScreen({ session }: { session: CountSession }) {
       ? Math.min(1, units / session.expectedTotal)
       : null;
 
-  const firstSeen = useMemo(() => {
-    const map = new Map<string, number>();
-    sessionEvents.forEach((event, position) => {
-      if (!map.has(event.sku)) map.set(event.sku, position);
-    });
-    return map;
-  }, [sessionEvents]);
-
+  // Ordenar del más reciente al más antiguo y ocultar registros dejados en 0
   const countedRows = useMemo(
     () =>
       [...totals.entries()]
-        .sort((a, b) => (firstSeen.get(a[0]) ?? 0) - (firstSeen.get(b[0]) ?? 0))
+        .filter(([, total]) => total.qty > 0)
+        .sort((a, b) => b[1].lastAt - a[1].lastAt)
         .map(([sku, total]) => {
-          const item = index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
+          const item =
+            index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
+          const baseExpected = session.expected?.[sku] ?? item?.expectedQty ?? 0;
+          const expected = session.hasTheoretical
+            ? baseExpected + (movementsBySku.get(sku) ?? 0)
+            : undefined;
           return {
             sku,
             name: item?.name ?? total.name ?? sku,
             barcode: item?.barcodes[0] ?? total.barcode,
             unit: item?.unit,
             qty: total.qty,
+            expected,
             location: item?.location,
+            lastAt: total.lastAt,
           };
         }),
-    [index, products, sessionEvents, totals, firstSeen],
+    [index, products, totals, session.expected, session.hasTheoretical, movementsBySku],
+  );
+  const skuCount = countedRows.length;
+
+  const activeRow = useMemo(() => {
+    const targetSku = activeSku ?? lastEvent?.sku ?? null;
+    if (!targetSku) return countedRows[0] ?? null;
+    const existing = countedRows.find((row) => row.sku === targetSku);
+    if (existing) return existing;
+    return countedRows[0] ?? null;
+  }, [activeSku, lastEvent?.sku, countedRows]);
+
+  const otherRows = useMemo(
+    () => (activeRow ? countedRows.filter((row) => row.sku !== activeRow.sku) : countedRows),
+    [countedRows, activeRow],
   );
 
-  const anyModal = scannerOpen || pickerOpen || Boolean(unknownCode) || quantityOpen || movementOpen;
+  const anyModal =
+    scannerOpen || pickerOpen || Boolean(unknownCode) || quantityOpen || movementOpen;
 
-  const focusInput = useCallback(() => {
-    if (!sessionOpen || anyModal) return;
-    window.setTimeout(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    }, 60);
-  }, [sessionOpen, anyModal]);
+  const focusInput = useCallback(
+    (forceShow = false) => {
+      if (!sessionOpen || anyModal) return;
+      if (inputSource === 'camera' && !manualOpen && !forceShow) return;
+      window.setTimeout(() => {
+        inputRef.current?.focus({ preventScroll: true });
+      }, 60);
+    },
+    [sessionOpen, anyModal, inputSource, manualOpen],
+  );
 
   useEffect(() => {
-    if (!sessionOpen) return;
+    if (!sessionOpen || inputSource === 'camera') return;
     const timer = window.setTimeout(() => {
       inputRef.current?.focus({ preventScroll: true });
-    }, 250);
+    }, 220);
     return () => window.clearTimeout(timer);
-  }, [session.id, sessionOpen]);
-
-  useEffect(() => {
-    const media = window.matchMedia('(pointer: coarse)');
-    const update = () => setMobileCamera(media.matches);
-    media.addEventListener?.('change', update);
-    return () => media.removeEventListener?.('change', update);
-  }, []);
+  }, [session.id, sessionOpen, inputSource]);
 
   useEffect(() => {
     if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 2_800);
+    const timer = window.setTimeout(() => setFlash(null), 1800);
     return () => window.clearTimeout(timer);
   }, [flash]);
 
-  const notify = (kind: Flash['kind'], title: string, detail?: string) => {
-    setFlash({ key: Date.now(), kind, title, detail });
-    feedback(kind === 'ok' ? 'ok' : kind === 'warn' ? 'warn' : 'error', {
-      sound: config.sound,
-      vibrate: config.vibrate,
-    });
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreOpen]);
+
+  const notify = useCallback(
+    (kind: ScannerFlashSignal['kind'], title: string) => {
+      setFlash({ key: Date.now(), kind, title });
+      feedback(kind, {
+        sound: config.sound,
+        vibrate: config.vibrate,
+      });
+    },
+    [config.sound, config.vibrate],
+  );
+
+  const expectedForSku = useCallback(
+    (sku: string): number | undefined => {
+      if (blind || !session.hasTheoretical || sku.startsWith('NC-')) return undefined;
+      const item =
+        index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
+      const baseExpected = session.expected?.[sku] ?? item?.expectedQty ?? 0;
+      return baseExpected + (movementsBySku.get(sku) ?? 0);
+    },
+    [blind, session.hasTheoretical, session.expected, index, products, movementsBySku],
+  );
+
+  const openQuantity = (meta: QuantityTarget | null, mode: 'set' | 'delta') => {
+    if (!meta) return;
+    setQuantityTarget(meta);
+    setQuantityMode(mode);
+    setQuantityOpen(true);
   };
 
   const applyDelta = async (
@@ -160,7 +230,7 @@ export function CountScreen({ session }: { session: CountSession }) {
     note?: string,
   ) => {
     if (!sessionOpen) {
-      notify('warn', 'La sesión está cerrada', 'Reábrela desde la pestaña Sesión para seguir contando.');
+      notify('warn', 'Sesión cerrada');
       return;
     }
     try {
@@ -175,21 +245,122 @@ export function CountScreen({ session }: { session: CountSession }) {
       });
       if (!event) return;
       const total = (totals.get(meta.sku)?.qty ?? 0) + delta;
-      notify(
-        delta > 0 ? 'ok' : 'warn',
-        `${formatDelta(delta)} ${meta.name}`,
-        `Total contado: ${formatNumber(total)}${meta.unit ? ` ${meta.unit}` : ''}`,
-      );
+      const expected = expectedForSku(meta.sku);
+      if (total <= 0) {
+        if (activeSku === meta.sku) setActiveSku(null);
+        notify('warn', `Quitado · ${meta.name}`);
+      } else {
+        setActiveSku(meta.sku);
+        if (expected !== undefined && expected > 0 && total === expected) {
+          notify(
+            'match',
+            `¡Cuadra! ${meta.name} (${formatNumber(total)}/${formatNumber(expected)})`,
+          );
+        } else if (expected !== undefined && total > expected && delta > 0) {
+          notify(
+            'over',
+            `Sobre teórico (${formatNumber(total)}/${formatNumber(expected)}) · ${meta.name}`,
+          );
+        } else {
+          notify(
+            delta > 0 ? 'ok' : 'warn',
+            `${formatDelta(delta)} · ${meta.name} (${formatNumber(total)})`,
+          );
+        }
+      }
       focusInput();
     } catch (caught) {
-      notify('error', 'No se pudo registrar', caught instanceof Error ? caught.message : String(caught));
+      notify('error', caught instanceof Error ? caught.message : String(caught));
     }
   };
+
+  const removeProductCount = async (row: { sku: string; name: string; barcode: string; qty: number }) => {
+    if (!sessionOpen) return;
+    const ok = await confirm({
+      title: 'Quitar producto del conteo',
+      message: (
+        <span>
+          Se ajustará <strong>{row.name}</strong> de {formatNumber(row.qty)} a <strong>0</strong>{' '}
+          para quitarlo de la lista de conteo. El registro de auditoría se conserva en la pestaña
+          Lecturas.
+        </span>
+      ),
+      confirmLabel: 'Quitar del conteo',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await store.setCountedQuantity(
+        session.id,
+        { sku: row.sku, skuName: row.name, barcode: row.barcode },
+        0,
+      );
+      if (activeSku === row.sku) setActiveSku(null);
+      notify('warn', `Quitado: ${row.name}`);
+      toast.info('Registro quitado del conteo', 'El ajuste quedó guardado en Lecturas.');
+      focusInput();
+    } catch (caught) {
+      notify('error', caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const registerProductHit = useCallback(
+    (product: CatalogProduct, scannedBarcode: string, source: 'input' | 'camera' | 'picker') => {
+      const baseExpected = session.expected?.[product.sku] ?? product.expectedQty ?? 0;
+      const expected = session.hasTheoretical
+        ? baseExpected + (movementsBySku.get(product.sku) ?? 0)
+        : undefined;
+      const current = totals.get(product.sku)?.qty ?? 0;
+      const primaryBarcode = scannedBarcode || product.barcodes[0] || product.sku;
+
+      setActiveSku(product.sku);
+
+      if (config.askQuantityOnScan) {
+        notify('ok', `Leído: ${product.name}`);
+        if (source === 'camera') setScannerOpen(false);
+        openQuantity(
+          {
+            sku: product.sku,
+            name: product.name,
+            barcode: primaryBarcode,
+            unit: product.unit,
+            current,
+            expected,
+          },
+          'delta',
+        );
+        return;
+      }
+
+      void applyDelta(
+        {
+          sku: product.sku,
+          name: product.name,
+          barcode: primaryBarcode,
+          unit: product.unit,
+        },
+        1,
+        source === 'picker' ? 'manual' : 'scan',
+        scannedBarcode,
+      );
+      if (source === 'camera' && !config.continuousScan) setScannerOpen(false);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      config.askQuantityOnScan,
+      config.continuousScan,
+      movementsBySku,
+      notify,
+      session.expected,
+      session.hasTheoretical,
+      totals,
+    ],
+  );
 
   const handleScan = useCallback(
     (raw: string, source: 'input' | 'camera' = 'input') => {
       if (!sessionOpen) {
-        notify('warn', 'Sesión cerrada', 'Reábrela para registrar lecturas.');
+        notify('warn', 'Sesión cerrada');
         return;
       }
       const code = normalizeCode(raw);
@@ -197,20 +368,13 @@ export function CountScreen({ session }: { session: CountSession }) {
       const found = findProductByCode(index, code);
       if (!found) {
         setUnknownCode(code);
-        notify('warn', 'Código no catalogado', code);
+        notify('warn', `No catalogado: ${code}`);
         if (source === 'camera') setScannerOpen(false);
         return;
       }
-      void applyDelta(
-        { sku: found.sku, name: found.name, barcode: found.barcodes[0] ?? code, unit: found.unit },
-        1,
-        'scan',
-        code,
-      );
-      if (source === 'camera' && !config.continuousScan) setScannerOpen(false);
+      registerProductHit(found, code, source);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [index, sessionOpen, config.continuousScan, notify],
+    [index, sessionOpen, notify, registerProductHit],
   );
 
   const submitInput = () => {
@@ -220,11 +384,18 @@ export function CountScreen({ session }: { session: CountSession }) {
     focusInput();
   };
 
-  const openQuantity = (meta: QuantityTarget | null, mode: 'set' | 'delta') => {
-    if (!meta) return;
-    setQuantityTarget(meta);
-    setQuantityMode(mode);
-    setQuantityOpen(true);
+  const handleSelectFromPicker = async (product: CatalogProduct) => {
+    if (pendingLearnCode) {
+      const codeToLearn = pendingLearnCode;
+      setPendingLearnCode(null);
+      const updated = await store.associateBarcode(product.sku, codeToLearn);
+      if (updated) {
+        toast.success('Código aprendido', `${codeToLearn} asociado a ${product.name}`);
+      }
+      registerProductHit(updated ?? product, codeToLearn, 'picker');
+      return;
+    }
+    registerProductHit(product, product.barcodes[0] ?? '', 'picker');
   };
 
   const submitMovement = async (draft: MovementDraft) => {
@@ -238,15 +409,14 @@ export function CountScreen({ session }: { session: CountSession }) {
         note: draft.note || undefined,
       });
       if (!movement) return;
-      notify(
-        'warn',
-        `Movimiento registrado · ${formatDelta(draft.delta)} ${draft.product.name}`,
-        'El stock teórico de la sesión quedó ajustado.',
-      );
+      notify('warn', `Mov. ${formatDelta(draft.delta)} ${draft.product.name}`);
       toast.success('Movimiento registrado', `${formatDelta(draft.delta)} ${draft.product.name}`);
       focusInput();
     } catch (caught) {
-      toast.error('No se pudo registrar el movimiento', caught instanceof Error ? caught.message : String(caught));
+      toast.error(
+        'No se pudo registrar el movimiento',
+        caught instanceof Error ? caught.message : String(caught),
+      );
     }
   };
 
@@ -282,226 +452,566 @@ export function CountScreen({ session }: { session: CountSession }) {
     );
   }
 
-  return (
-    <div className={cn('space-y-3', config.simpleMode && 'pb-24 sm:pb-0')}>
-      {flash ? (
-        <div
-          key={flash.key}
-          className={cn(
-            'rise flex items-start gap-2.5 rounded-2xl border px-3.5 py-2.5',
-            flash.kind === 'ok' && 'border-success/25 bg-success-soft text-success',
-            flash.kind === 'warn' && 'border-warning/30 bg-warning-soft text-warning',
-            flash.kind === 'error' && 'border-danger/25 bg-danger-soft text-danger',
-          )}
-        >
-          {flash.kind === 'ok' ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          ) : (
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          )}
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold Leading-tight">{flash.title}</p>
-            {flash.detail ? <p className="mt-0.5 text-[11px] opacity-90">{flash.detail}</p> : null}
-          </div>
-        </div>
-      ) : null}
+  const toggleManualKeyboard = () => {
+    if (inputSource === 'camera') {
+      const next = !manualOpen;
+      setManualOpen(next);
+      setKeyboardEnabled(next);
+      if (next) {
+        window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
+      }
+    } else {
+      const nextKb = !keyboardEnabled;
+      setKeyboardEnabled(nextKb);
+      focusInput(true);
+    }
+  };
 
-      <div className="relative sm:hidden">
-        <InlineScanner
-          enabled={mobileCamera}
-          onScan={(code) => handleScan(code, 'camera')}
-          initialFacing={config.cameraFacing}
-          paused={scannerPaused}
-          onPausedChange={setScannerPaused}
-        />
+  return (
+    <div className="space-y-2.5">
+      {/* En escritorio se mantienen los controles rápidos arriba; en móvil pasan al menú ••• */}
+      <div className="hidden items-center justify-between gap-2 sm:flex">
+        <div className="inline-flex rounded-xl border border-line bg-surface p-0.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => {
+              setInputSource('camera');
+              setManualOpen(false);
+              setKeyboardEnabled(false);
+            }}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition',
+              inputSource === 'camera'
+                ? 'bg-brand text-on-brand shadow-xs'
+                : 'text-muted hover:text-ink',
+            )}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Cámara
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInputSource('pda');
+              setManualOpen(true);
+              setKeyboardEnabled(false);
+              window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
+            }}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition',
+              inputSource === 'pda'
+                ? 'bg-brand text-on-brand shadow-xs'
+                : 'text-muted hover:text-ink',
+            )}
+          >
+            <Barcode className="h-3.5 w-3.5" />
+            Pistola / Manual
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              store.updateConfig({ askQuantityOnScan: !config.askQuantityOnScan })
+            }
+            title={
+              config.askQuantityOnScan
+                ? 'Al escanear pide cantidad'
+                : 'Al escanear suma +1 directo'
+            }
+            className={cn(
+              'inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition',
+              config.askQuantityOnScan
+                ? 'border-brand/40 bg-brand-soft text-brand-strong dark:text-brand'
+                : 'border-line bg-surface text-muted hover:text-ink',
+            )}
+          >
+            {config.askQuantityOnScan ? (
+              <>
+                <Hash className="h-3.5 w-3.5" /> Pedir cant.
+              </>
+            ) : (
+              <>
+                <Zap className="h-3.5 w-3.5 text-brand" /> Ráfaga +1
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMovementOpen(true)}
+            title="Registrar venta o ingreso durante el conteo"
+            className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-muted transition hover:text-ink"
+          >
+            <Repeat2 className="h-3.5 w-3.5" />
+            <span>Mov.</span>
+          </button>
+        </div>
       </div>
 
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          submitInput();
-        }}
-        className="relative mt-2 flex gap-2 sm:max-w-md mx-auto"
-      >
-        <div className="relative flex-1">
-          <Barcode className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-brand" />
-          <input
-            ref={inputRef}
-            value={codeInput}
-            onChange={(event) => setCodeInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                submitInput();
-              }
-              if (event.key === 'Tab') {
-                event.preventDefault();
-                submitInput();
-              }
+      {/* Visor integrado de cámara (sin saltos visuales gracias al overlay interno) */}
+      {inputSource === 'camera' ? (
+        <InlineScanner
+          enabled
+          onScan={(code) => handleScan(code, 'camera')}
+          initialFacing={config.cameraFacing}
+          paused={scannerPaused || anyModal}
+          onPausedChange={setScannerPaused}
+          flashSignal={flash}
+        />
+      ) : null}
+
+      {/* Barra única de conteo: Buscar + Código + ••• (móvil) a la izquierda, Totales a la derecha */}
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-2.5 py-2 shadow-2xs">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPendingLearnCode(null);
+              setPickerOpen(true);
             }}
-            placeholder={keyboardEnabled ? 'Escanea o escribe el código…' : 'Escanea con la pistola láser…'}
-            autoFocus
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            enterKeyHint="done"
-            inputMode={keyboardEnabled ? 'text' : 'none'}
-            aria-label="Código de barras"
-            className="h-12 w-full rounded-2xl border-2 border-brand/30 bg-surface pl-11 pr-10 text-base font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 sm:h-14"
-          />
-          {codeInput ? (
+            aria-label="Buscar producto manualmente"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand-soft px-3 text-xs font-bold text-brand-strong transition active:scale-95 dark:text-brand"
+          >
+            <Search className="h-4 w-4" />
+            <span>Buscar</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleManualKeyboard}
+            aria-label={manualOpen ? 'Ocultar ingreso de código' : 'Ingresar código con teclado'}
+            className={cn(
+              'inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition active:scale-95',
+              (inputSource === 'camera' ? manualOpen : keyboardEnabled)
+                ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
+                : 'border-line bg-surface-2 text-muted hover:text-ink',
+            )}
+          >
+            <Keyboard className="h-4 w-4" />
+            <span className="hidden sm:inline">Código</span>
+          </button>
+          {inputSource === 'pda' ? (
             <button
               type="button"
               onClick={() => {
-                setCodeInput('');
-                focusInput();
+                if (isTouchDevice) {
+                  setInputSource('camera');
+                  setManualOpen(false);
+                  setKeyboardEnabled(false);
+                } else {
+                  setScannerOpen(true);
+                }
               }}
-              aria-label="Limpiar código"
-              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
+              aria-label={isTouchDevice ? 'Volver al visor de cámara' : 'Abrir cámara rápida'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:text-ink"
             >
-              ×
+              <Camera className="h-4 w-4" />
             </button>
-          ) : (
-            <span className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-brand/50" />
-          )}
-        </div>
-        <Button
-          type="button"
-          size="xl"
-          onClick={() => setScannerOpen(true)}
-          aria-label="Abrir cámara"
-           className="shrink-0 px-4 sm:hidden"
-          icon={<Camera className="h-5 w-5" />}
-        >
-          <span className="hidden sm:inline">Cámara</span>
-        </Button>
-        <Button
-          type="submit"
-          size="xl"
-          variant="secondary"
-           className="hidden shrink-0 px-4 sm:inline-flex"
-          icon={<ArrowUp className="h-4 w-4 rotate-45" />}
-        >
-          Sumar
-        </Button>
-      </form>
+          ) : null}
 
-      <div className={cn('space-y-3.5 sm:hidden', config.simpleMode && 'max-sm:hidden')}>
-        <div className="flex items-center justify-between px-2">
-          <p className="text-[10px] font-bold uppercase tracking-wide text-muted">Contados</p>
-          <p className="tabular text-sm font-bold text-ink">{formatNumber(skuCount)} SKU · {formatNumber(units)} unidades</p>
-        </div>
+          <div ref={moreMenuRef} className="relative sm:hidden">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((open) => !open)}
+              aria-label="Más opciones de conteo"
+              aria-expanded={moreOpen}
+              className={cn(
+                'relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-95',
+                moreOpen
+                  ? 'border-brand bg-brand-soft text-brand-strong dark:text-brand'
+                  : 'border-line bg-surface-2 text-muted hover:text-ink',
+              )}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              {config.askQuantityOnScan || inputSource === 'pda' ? (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-brand" />
+              ) : null}
+            </button>
 
-        {!blind && session.hasTheoretical ? (
-          <div className="px-2 py-2 rounded-xl border border-line bg-surface">
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="font-bold uppercase tracking-wide text-muted">Avance</span>
-              <Badge tone={progress !== null && progress >= 1 ? 'success' : 'brand'} className="text-xs">
-                {formatNumber(units)} / {formatNumber(session.expectedTotal)}
-              </Badge>
-            </div>
-            <Progress value={progress ?? 0} tone={progress !== null && progress >= 1 ? 'success' : 'brand'} className="mt-1.5" />
-          </div>
-        ) : null}
-
-        {countedRows.length > 0 ? (
-          <div className="no-scrollbar max-h-[400px] overflow-y-auto px-2 pb-1">
-            <ul className="space-y-1">
-              {countedRows.map((row) => (
-                <li
-                  key={row.sku}
-                  className={cn(
-                    'flex items-center gap-2 border-b border-line px-0.5 py-2',
-                    row.sku === lastEvent?.sku && 'bg-info-soft/40',
-                  )}
+            {moreOpen ? (
+              <div className="absolute left-0 top-11 z-40 w-56 rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-lift)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (inputSource === 'camera') {
+                      setInputSource('pda');
+                      setManualOpen(true);
+                      setKeyboardEnabled(false);
+                      window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
+                    } else {
+                      setInputSource('camera');
+                      setManualOpen(false);
+                      setKeyboardEnabled(false);
+                    }
+                    setMoreOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-mono text-xs font-bold text-ink">{row.barcode || row.sku}</p>
-                    <p className="truncate text-[10px] uppercase text-muted">{row.name}</p>
-                    {row.location ? (
-                      <p className="truncate text-[9px] text-muted">{row.location}</p>
-                    ) : null}
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    className="h-10 w-10 shrink-0 rounded-xl bg-info p-0 text-lg hover:bg-info/90"
-                    onClick={() => void applyDelta(row, -1, 'adjust', row.barcode, 'Resta manual')}
-                    aria-label={`Restar una unidad a ${row.name}`}
-                    disabled={row.qty <= 0}
-                  >
-                    −
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => openQuantity({ sku: row.sku, name: row.name, barcode: row.barcode, unit: row.unit, current: row.qty }, 'set')}
-                    className="flex h-10 w-14 shrink-0 items-center justify-center rounded-xl border border-info/50 bg-surface text-lg font-bold text-info"
-                    aria-label={`Editar cantidad de ${row.name}`}
-                  >
-                    {formatNumber(row.qty)}
-                  </button>
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    className="h-10 w-10 shrink-0 rounded-xl bg-info p-0 text-lg hover:bg-info/90"
-                    onClick={() => void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')}
-                    aria-label={`Sumar una unidad a ${row.name}`}
-                  >
-                    +
-                  </Button>
-                </li>
-              ))}
-            </ul>
+                  <span className="flex items-center gap-2">
+                    {inputSource === 'camera' ? (
+                      <Barcode className="h-4 w-4 text-brand" />
+                    ) : (
+                      <Camera className="h-4 w-4 text-brand" />
+                    )}
+                    {inputSource === 'camera' ? 'Usar pistola / manual' : 'Usar visor cámara'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    store.updateConfig({ askQuantityOnScan: !config.askQuantityOnScan });
+                    setMoreOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
+                >
+                  <span className="flex items-center gap-2">
+                    {config.askQuantityOnScan ? (
+                      <Zap className="h-4 w-4 text-brand" />
+                    ) : (
+                      <Hash className="h-4 w-4 text-brand" />
+                    )}
+                    {config.askQuantityOnScan ? 'Cambiar a ráfaga +1' : 'Pedir cantidad al escanear'}
+                  </span>
+                </button>
+                <div className="my-1 border-t border-line" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setMovementOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
+                >
+                  <Repeat2 className="h-4 w-4 text-muted" />
+                  <span>Registrar movimiento (Mov.)</span>
+                </button>
+              </div>
+            ) : null}
           </div>
-        ) : (
-          <div className="px-4 py-6 rounded-2xl border border-dashed border-line bg-surface-2/50 text-center">
-            <ScanLine className="mx-auto h-8 w-8 text-brand" />
-            <h3 className="mt-2 text-sm font-bold text-ink">Listo para el primer escaneo</h3>
-            <p className="mt-1 text-[11px] leading-relaxed text-muted">
-              Apunta la cámara al código o escríbelo abajo. Cada lectura se guarda al instante.
+        </div>
+
+        <div className="text-right">
+          <p className="tabular text-xs font-bold text-ink sm:text-sm">
+            Total: {formatNumber(skuCount)}{' '}
+            <span className="font-semibold text-muted">({formatNumber(units)})</span>
+          </p>
+          {!blind && session.hasTheoretical ? (
+            <p className="tabular text-[10px] text-muted">
+              Teórico: {formatNumber(session.expectedTotal)} un.
             </p>
-          </div>
-        )}
+          ) : null}
+        </div>
       </div>
 
-      {config.simpleMode ? (
-        <div className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface px-3 pb-4 pt-2 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md sm:hidden">
-          <div className="mx-auto flex max-w-md items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="lg"
-              className="h-12 min-w-0 flex-1 rounded-xl bg-info px-2 hover:bg-info/90"
-              onClick={() => {
-                setKeyboardEnabled(true);
-                focusInput();
+      {/* Campo de código para pistola láser o escritura manual */}
+      {inputSource === 'pda' || manualOpen ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitInput();
+          }}
+          className="flex gap-2"
+        >
+          <div className="relative flex-1">
+            <Barcode className="pointer-events-none absolute left-3 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-brand" />
+            <input
+              ref={inputRef}
+              value={codeInput}
+              onChange={(event) => setCodeInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                  event.preventDefault();
+                  submitInput();
+                }
               }}
-              icon={<Keyboard className="h-5 w-5" />}
-              aria-label="Escribir código"
-            >
-              <span className="text-xs">Escribir</span>
-            </Button>
-            <Button
-              variant={scannerPaused ? 'warning' : 'secondary'}
-              size="lg"
-              className="h-12 w-12 shrink-0 rounded-full p-0"
-              onClick={() => setScannerPaused((value) => !value)}
-              icon={scannerPaused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
-              aria-label={scannerPaused ? 'Reanudar cámara' : 'Pausar cámara'}
-            >
-              <span className="sr-only">{scannerPaused ? 'Reanudar' : 'Pausar'}</span>
-            </Button>
-            <Button
-              variant="success"
-              size="lg"
-              className="h-12 min-w-0 flex-1 rounded-xl bg-success px-2 hover:bg-success/90"
-              onClick={() => go({ name: 'session', sessionId: session.id, tab: 'reconcile' })}
-              icon={<CheckCircle2 className="h-4 w-4" />}
-              aria-label="Finalizar conteo"
-            >
-              <span className="text-xs">Finalizar</span>
-            </Button>
+              placeholder={
+                keyboardEnabled
+                  ? 'Escribe SKU o código de barras…'
+                  : 'Listo para pistola láser (sin teclado)…'
+              }
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              enterKeyHint="done"
+              inputMode={keyboardEnabled ? 'text' : 'none'}
+              aria-label="Código de barras"
+              className="h-11 w-full rounded-xl border-2 border-brand/30 bg-surface pl-10 pr-9 text-sm font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15"
+            />
+            {codeInput ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCodeInput('');
+                  focusInput(true);
+                }}
+                aria-label="Limpiar código"
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
+              >
+                ×
+              </button>
+            ) : null}
           </div>
+          <Button
+            type="submit"
+            size="lg"
+            variant="primary"
+            className="h-11 shrink-0 px-3.5"
+            icon={<ArrowUp className="h-4 w-4 rotate-45" />}
+          >
+            Sumar
+          </Button>
+        </form>
+      ) : null}
+
+      {/* Barra de progreso en modo guiado (compacta) */}
+      {!blind && session.hasTheoretical && !config.simpleMode ? (
+        <div className="rounded-xl border border-line bg-surface px-3 py-2">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="font-bold uppercase tracking-wide text-muted">Avance de sesión</span>
+            <Badge
+              tone={progress !== null && progress >= 1 ? 'success' : 'brand'}
+              className="text-[11px]"
+            >
+              {formatNumber(units)} / {formatNumber(session.expectedTotal)}
+            </Badge>
+          </div>
+          <Progress
+            value={progress ?? 0}
+            tone={progress !== null && progress >= 1 ? 'success' : 'brand'}
+            className="mt-1.5"
+          />
+        </div>
+      ) : null}
+
+      {/* TARJETA DE PRODUCTO ACTIVO: inspirada directamente en tu pantalla de referencia */}
+      {activeRow ? (
+        <SwipeToDelete
+          open={openSwipeSku === activeRow.sku}
+          onOpenChange={(isOpen) => setOpenSwipeSku(isOpen ? activeRow.sku : null)}
+          onDelete={() => void removeProductCount(activeRow)}
+          className={cn(
+            'rounded-2xl border-2 shadow-[var(--shadow-card)] transition-colors',
+            !blind && activeRow.expected !== undefined && activeRow.expected > 0 && activeRow.qty === activeRow.expected
+              ? 'border-success/70'
+              : !blind && activeRow.expected !== undefined && activeRow.qty > activeRow.expected
+                ? 'border-warning/70'
+                : 'border-brand/30',
+          )}
+        >
+          <div className="bg-surface p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-mono text-sm font-bold tracking-tight text-ink sm:text-base">
+                {activeRow.barcode || activeRow.sku}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!blind && activeRow.expected !== undefined ? (
+                  <span
+                    className={cn(
+                      'tabular rounded-lg px-2 py-0.5 text-xs font-bold',
+                      activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                        ? 'bg-success-soft text-success'
+                        : activeRow.qty > activeRow.expected
+                          ? 'bg-warning-soft text-warning'
+                          : 'bg-surface-2 text-muted',
+                    )}
+                  >
+                    Teórico: {formatNumber(activeRow.expected)}
+                    {activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                      ? ' · Cuadra'
+                      : activeRow.qty > activeRow.expected
+                        ? ` (+${formatNumber(activeRow.qty - activeRow.expected)})`
+                        : ''}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => void removeProductCount(activeRow)}
+                  aria-label={`Quitar ${activeRow.name} del conteo`}
+                  title="Quitar del conteo (dejar en 0)"
+                  className="hidden h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-2 text-[13px] font-bold uppercase leading-snug text-ink sm:text-sm">
+                  {activeRow.name}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-muted">
+                  SKU {activeRow.sku}
+                  {activeRow.location ? ` · ${activeRow.location}` : ''}
+                  {activeRow.unit ? ` · ${activeRow.unit}` : ''}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void applyDelta(activeRow, -1, 'adjust', activeRow.barcode, 'Resta manual')
+                  }
+                  disabled={activeRow.qty <= 0}
+                  aria-label={`Restar una unidad a ${activeRow.name}`}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-line bg-surface-2 text-ink transition active:scale-95 disabled:opacity-35 hover:border-danger/50 hover:text-danger"
+                >
+                  <Minus className="h-5 w-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    openQuantity(
+                      {
+                        sku: activeRow.sku,
+                        name: activeRow.name,
+                        barcode: activeRow.barcode,
+                        unit: activeRow.unit,
+                        current: activeRow.qty,
+                        expected: !blind ? activeRow.expected : undefined,
+                      },
+                      'set',
+                    )
+                  }
+                  aria-label={`Editar cantidad de ${activeRow.name}`}
+                  className="tabular flex h-11 min-w-[3.25rem] items-center justify-center rounded-xl border-b-2 border-brand bg-brand-soft/40 px-2.5 text-xl font-black text-ink transition active:scale-95"
+                >
+                  {formatNumber(activeRow.qty)}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void applyDelta(activeRow, 1, 'manual', activeRow.barcode, 'Suma manual')
+                  }
+                  aria-label={`Sumar una unidad a ${activeRow.name}`}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-brand bg-brand text-on-brand shadow-xs transition active:scale-95 hover:bg-brand-strong"
+                >
+                  <Plus className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </SwipeToDelete>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-line bg-surface px-4 py-5 text-center">
+          <ScanLine className="mx-auto h-7 w-7 text-brand" />
+          <h3 className="mt-1.5 text-sm font-bold text-ink">Listo para el primer escaneo</h3>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            Apunta con la cámara, dispara la pistola láser o toca{' '}
+            <strong className="text-ink">Buscar</strong> para elegir un producto.
+          </p>
+        </div>
+      )}
+
+      {/* Lista de productos recientes (del más reciente al más antiguo) */}
+      {otherRows.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-3.5 py-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-muted">
+              Contados anteriormente ({formatNumber(otherRows.length)}) · desliza →
+            </span>
+            <button
+              type="button"
+              onClick={() => go({ name: 'session', sessionId: session.id, tab: 'reconcile' })}
+              className="text-[11px] font-semibold text-brand hover:underline"
+            >
+              Ver cuadratura
+            </button>
+          </div>
+          <ul className="thin-scrollbar max-h-[260px] divide-y divide-line overflow-y-auto">
+            {otherRows.map((row) => (
+              <li key={row.sku}>
+                <SwipeToDelete
+                  open={openSwipeSku === row.sku}
+                  onOpenChange={(isOpen) => setOpenSwipeSku(isOpen ? row.sku : null)}
+                  onDelete={() => void removeProductCount(row)}
+                >
+                  <div className="flex items-center gap-2 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSku(row.sku)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate font-mono text-[11px] font-bold text-ink">
+                        {row.barcode || row.sku}
+                        {!blind && row.expected !== undefined ? (
+                          <span
+                            className={cn(
+                              'ml-2 font-sans text-[10px]',
+                              row.expected > 0 && row.qty === row.expected
+                                ? 'font-bold text-success'
+                                : row.qty > row.expected
+                                  ? 'font-bold text-warning'
+                                  : 'font-medium text-muted',
+                            )}
+                          >
+                            · Teórico {formatNumber(row.expected)}
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="truncate text-[11px] uppercase text-muted">{row.name}</p>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void applyDelta(row, -1, 'adjust', row.barcode, 'Resta manual')
+                        }
+                        disabled={row.qty <= 0}
+                        aria-label={`Restar una unidad a ${row.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-ink disabled:opacity-35"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openQuantity(
+                            {
+                              sku: row.sku,
+                              name: row.name,
+                              barcode: row.barcode,
+                              unit: row.unit,
+                              current: row.qty,
+                              expected: !blind ? row.expected : undefined,
+                            },
+                            'set',
+                          )
+                        }
+                        className="tabular flex h-8 min-w-[2.5rem] items-center justify-center rounded-lg border border-line bg-surface px-1.5 text-sm font-bold text-ink"
+                        aria-label={`Editar cantidad de ${row.name}`}
+                      >
+                        {formatNumber(row.qty)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')
+                        }
+                        aria-label={`Sumar una unidad a ${row.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand/30 bg-brand-soft text-brand-strong dark:text-brand"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void removeProductCount(row)}
+                        aria-label={`Quitar ${row.name} del conteo`}
+                        title="Quitar del conteo"
+                        className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </SwipeToDelete>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
 
@@ -519,24 +1029,50 @@ export function CountScreen({ session }: { session: CountSession }) {
           void store
             .setCountedQuantity(
               session.id,
-              { sku: quantityTarget.sku, skuName: quantityTarget.name, barcode: quantityTarget.barcode },
+              {
+                sku: quantityTarget.sku,
+                skuName: quantityTarget.name,
+                barcode: quantityTarget.barcode,
+              },
               target,
             )
             .then((event) => {
               if (!event) return;
-              notify(
-                'ok',
-                `Cantidad fijada: ${formatNumber(target)}`,
-                `${quantityTarget.name}${quantityTarget.unit ? ` · ${quantityTarget.unit}` : ''}`,
-              );
+              const expected = expectedForSku(quantityTarget.sku);
+              if (target <= 0) {
+                if (activeSku === quantityTarget.sku) setActiveSku(null);
+                notify('warn', `Quitado · ${quantityTarget.name}`);
+              } else {
+                setActiveSku(quantityTarget.sku);
+                if (expected !== undefined && expected > 0 && target === expected) {
+                  notify(
+                    'match',
+                    `¡Cuadra! ${quantityTarget.name} (${formatNumber(target)}/${formatNumber(expected)})`,
+                  );
+                } else if (expected !== undefined && target > expected) {
+                  notify(
+                    'over',
+                    `Sobre teórico (${formatNumber(target)}/${formatNumber(expected)}) · ${quantityTarget.name}`,
+                  );
+                } else {
+                  notify('ok', `Fijado ${formatNumber(target)} · ${quantityTarget.name}`);
+                }
+              }
               focusInput();
             })
-            .catch((caught) => notify('error', 'No se pudo fijar la cantidad', String(caught)));
+            .catch((caught) =>
+              notify('error', caught instanceof Error ? caught.message : String(caught)),
+            );
         }}
         onDelta={(delta) => {
           if (!quantityTarget) return;
           void applyDelta(
-            { sku: quantityTarget.sku, name: quantityTarget.name, barcode: quantityTarget.barcode, unit: quantityTarget.unit },
+            {
+              sku: quantityTarget.sku,
+              name: quantityTarget.name,
+              barcode: quantityTarget.barcode,
+              unit: quantityTarget.unit,
+            },
             delta,
             'adjust',
             quantityTarget.barcode,
@@ -560,16 +1096,38 @@ export function CountScreen({ session }: { session: CountSession }) {
 
       <ScannerModal
         open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
+        onClose={() => {
+          setScannerOpen(false);
+          focusInput();
+        }}
         onScan={(code) => handleScan(code, 'camera')}
+      />
+
+      <ProductPicker
+        open={pickerOpen}
+        onClose={() => {
+          setPickerOpen(false);
+          setPendingLearnCode(null);
+          focusInput();
+        }}
+        products={products}
+        scannedCode={pendingLearnCode ?? undefined}
+        showExpected={!blind}
+        actionLabel={pendingLearnCode ? 'Asociar y sumar' : 'Contar'}
+        onSelect={(product) => void handleSelectFromPicker(product)}
       />
 
       <UnknownBarcodeModal
         open={Boolean(unknownCode)}
         code={unknownCode ?? ''}
-        onClose={() => setUnknownCode(null)}
-        onSearchProduct={() => {
+        onClose={() => {
           setUnknownCode(null);
+          focusInput();
+        }}
+        onSearchProduct={() => {
+          const code = unknownCode ?? '';
+          setUnknownCode(null);
+          setPendingLearnCode(code);
           setPickerOpen(true);
         }}
         onCountUnknown={() => {

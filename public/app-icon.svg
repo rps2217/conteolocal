@@ -1,20 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <linearGradient id="cp" x1="42" y1="42" x2="470" y2="470" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#14b8a6"/>
-      <stop offset="0.55" stop-color="#0d9488"/>
-      <stop offset="1" stop-color="#0f766e"/>
+    <linearGradient id="cp-bg" x1="42" y1="24" x2="470" y2="488" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#129f8d" />
+      <stop offset="0.55" stop-color="#0a8171" />
+      <stop offset="1" stop-color="#066357" />
     </linearGradient>
+    <linearGradient id="cp-badge" x1="298" y1="288" x2="416" y2="426" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fbbf24" />
+      <stop offset="1" stop-color="#f59e0b" />
+    </linearGradient>
+    <mask id="cp-mask">
+      <rect width="512" height="512" fill="#ffffff" />
+      <circle cx="360.5" cy="360.5" r="98" fill="#000000" />
+    </mask>
   </defs>
-  <rect width="512" height="512" rx="150" fill="url(#cp)"/>
-  <g transform="translate(84 92) scale(7.2)">
-    <rect x="11" y="12" width="2.6" height="19" rx="1.3" fill="#fff" fill-opacity="0.92"/>
-    <rect x="16" y="12" width="1.7" height="19" rx="0.85" fill="#fff" fill-opacity="0.72"/>
-    <rect x="20.2" y="12" width="3.4" height="19" rx="1.7" fill="#fff" fill-opacity="0.92"/>
-    <rect x="26" y="12" width="1.7" height="19" rx="0.85" fill="#fff" fill-opacity="0.72"/>
-    <rect x="30.2" y="12" width="2.6" height="19" rx="1.3" fill="#fff" fill-opacity="0.92"/>
-    <rect x="35.2" y="12" width="1.7" height="19" rx="0.85" fill="#fff" fill-opacity="0.72"/>
-    <circle cx="34" cy="34" r="8.5" fill="#fff"/>
-    <path d="M30.2 34.1L32.8 36.7L38 31.4" stroke="#0f766e" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="148" fill="url(#cp-bg)" />
+  <g transform="scale(10.6667)" mask="url(#cp-mask)">
+    <path d="M10.5 16.5 V12.4 C10.5 11.1 11.5 10.2 12.8 10.2 H16.8" stroke="#ffffff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M31.2 10.2 H35.2 C36.5 10.2 37.5 11.1 37.5 12.4 V16.5" stroke="#ffffff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M10.5 31.5 V35.6 C10.5 36.9 11.5 37.8 12.8 37.8 H16.8" stroke="#ffffff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+    <rect x="15.4" y="16" width="1.6" height="15.8" rx="0.4" fill="#ffffff" />
+    <rect x="18.1" y="16" width="1.0" height="15.8" rx="0.3" fill="#ffffff" />
+    <rect x="20.3" y="16" width="2.5" height="15.8" rx="0.4" fill="#ffffff" />
+    <rect x="23.9" y="16" width="1.1" height="15.8" rx="0.3" fill="#ffffff" />
+    <rect x="26.1" y="16" width="1.6" height="15.8" rx="0.4" fill="#ffffff" />
+    <rect x="28.8" y="16" width="2.4" height="15.8" rx="0.4" fill="#ffffff" />
+    <rect x="32.2" y="16" width="1.0" height="15.8" rx="0.3" fill="#ffffff" />
+  </g>
+  <g transform="scale(10.6667)">
+    <circle cx="33.8" cy="33.8" r="7.4" fill="url(#cp-badge)" />
+    <path d="M30.4 33.9 L32.7 36.2 L37.3 31.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
   </g>
 </svg>
