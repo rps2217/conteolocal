@@ -9,9 +9,9 @@ const VARIANTS: Record<Variant, string> = {
   primary:
     'bg-brand text-on-brand hover:bg-brand-strong active:scale-[0.99] shadow-[0_8px_20px_-12px_color-mix(in_srgb,var(--color-brand)_80%,transparent)]',
   secondary:
-    'bg-surface-2 text-ink border border-line hover:bg-surface active:scale-[0.99]',
+    'bg-surface-2 text-ink border border-line hover:bg-surface active:scale-[0.99] dark:bg-[#2f2f38] dark:border-[#525260] dark:hover:bg-[#3c3c47]',
   outline:
-    'border border-line bg-transparent text-ink hover:bg-surface-2 active:scale-[0.99]',
+    'border border-line bg-transparent text-ink hover:bg-surface-2 active:scale-[0.99] dark:border-[#525260]',
   ghost: 'bg-transparent text-muted hover:bg-surface-2 hover:text-ink',
   danger: 'bg-danger text-white hover:opacity-90 active:scale-[0.99]',
   warning: 'bg-warning text-white hover:opacity-90 active:scale-[0.99]',
@@ -20,11 +20,11 @@ const VARIANTS: Record<Variant, string> = {
 };
 
 const SIZES: Record<Size, string> = {
-  sm: 'h-9 px-3 text-[13px] gap-1.5 rounded-lg',
-  md: 'h-11 px-4 text-sm gap-2 rounded-xl',
-  lg: 'h-12 px-5 text-[15px] gap-2 rounded-xl',
-  xl: 'h-14 px-6 text-base gap-2.5 rounded-2xl',
-  icon: 'h-11 w-11 justify-center rounded-xl',
+  sm: 'h-9 px-3 text-[13px] gap-1.5 rounded-lg lg:h-11 lg:px-4 lg:text-[15px] lg:gap-2 lg:rounded-xl',
+  md: 'h-11 px-4 text-sm gap-2 rounded-xl lg:h-12 lg:px-5 lg:text-base lg:gap-2.5',
+  lg: 'h-12 px-5 text-[15px] gap-2 rounded-xl lg:h-14 lg:px-6 lg:text-[17px] lg:gap-2.5',
+  xl: 'h-14 px-6 text-base gap-2.5 rounded-2xl lg:h-16 lg:px-7 lg:text-lg',
+  icon: 'h-11 w-11 justify-center rounded-xl lg:h-12 lg:w-12',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

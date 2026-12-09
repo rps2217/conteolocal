@@ -247,10 +247,10 @@ export function ScannerModal({
           </form>
         ) : null}
 
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-line bg-slate-950">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-line bg-black">
           <div id={regionId} className="h-full w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="relative h-[42%] w-[82%] overflow-hidden rounded-xl border-2 border-teal-300/80 shadow-[0_0_0_9999px_rgba(2,6,23,0.26)]">
+            <div className="relative h-[42%] w-[82%] overflow-hidden rounded-xl border-2 border-teal-300/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.34)]">
               <div className="scanline absolute inset-x-0 top-0 h-0.5 bg-teal-300/90 shadow-[0_0_12px_2px_rgba(45,212,191,0.8)]" />
               <span className="absolute -left-px -top-px h-4 w-4 rounded-tl-lg border-l-2 border-t-2 border-teal-200" />
               <span className="absolute -right-px -top-px h-4 w-4 rounded-tr-lg border-r-2 border-t-2 border-teal-200" />
@@ -260,12 +260,12 @@ export function ScannerModal({
           </div>
 
           {status !== 'running' ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/80 px-6 text-center text-white">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center text-white">
               {status === 'error' ? (
                 <>
                   <CameraOff className="h-8 w-8 text-amber-300" />
-                  <p className="text-xs leading-relaxed text-slate-300">{error}</p>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-xs leading-relaxed text-neutral-300">{error}</p>
+                  <p className="text-[11px] text-neutral-400">
                     Usa el lector de la PDA o ingresa el código manualmente.
                   </p>
                   <Button
@@ -284,7 +284,7 @@ export function ScannerModal({
               ) : (
                 <>
                   <RefreshCw className="h-7 w-7 animate-spin text-teal-300" />
-                  <p className="text-xs text-slate-300">Iniciando cámara…</p>
+                  <p className="text-xs text-neutral-300">Iniciando cámara…</p>
                 </>
               )}
             </div>
@@ -295,7 +295,7 @@ export function ScannerModal({
               <button
                 type="button"
                 onClick={() => setFacing((value) => (value === 'environment' ? 'user' : 'environment'))}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-950/60 text-white backdrop-blur-sm transition hover:bg-slate-950/80"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-sm transition hover:bg-black/90"
                 aria-label="Cambiar cámara"
                 title="Cambiar cámara"
               >
@@ -308,8 +308,8 @@ export function ScannerModal({
                   className={cn(
                     'flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-sm transition',
                     torchOn
-                      ? 'bg-amber-300 text-slate-950'
-                      : 'bg-slate-950/60 text-white hover:bg-slate-950/80',
+                      ? 'bg-amber-300 text-neutral-950'
+                      : 'bg-black/70 text-white hover:bg-black/90',
                   )}
                   aria-label="Linterna"
                   title="Linterna"
@@ -318,7 +318,7 @@ export function ScannerModal({
                 </button>
               ) : null}
             </div>
-            <span className="rounded-full bg-slate-950/60 px-2.5 py-1 text-[10px] font-semibold text-teal-200 backdrop-blur-sm">
+            <span className="rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-semibold text-teal-200 backdrop-blur-sm">
               Escaneo continuo
             </span>
           </div>

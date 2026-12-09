@@ -20,7 +20,7 @@ export function Progress({
           : 'bg-brand';
   return (
     <div
-      className={cn('h-1.5 w-full overflow-hidden rounded-full bg-surface-2 dark:bg-white/5', className)}
+      className={cn('h-1.5 w-full overflow-hidden rounded-full bg-surface-2 dark:bg-white/12', className)}
       role="progressbar"
       aria-valuenow={Math.round(value * 100)}
       aria-valuemin={0}

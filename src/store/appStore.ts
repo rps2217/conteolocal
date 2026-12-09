@@ -227,7 +227,7 @@ class AppStore {
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0b1220' : '#f5f7fb');
+    if (meta) meta.setAttribute('content', dark ? '#050506' : '#f5f7fb');
   };
 
   updateConfig(patch: Partial<AppConfig>): AppConfig {

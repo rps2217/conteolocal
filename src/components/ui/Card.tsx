@@ -9,7 +9,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)]',
+        'rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)] dark:ring-1 dark:ring-white/[0.05]',
         className,
       )}
       {...rest}
@@ -33,15 +33,15 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={cn('flex items-start gap-3 px-4 pt-4 sm:px-5', className)}>
+    <div className={cn('flex items-start gap-3 px-4 pt-4 sm:px-5 lg:gap-4 lg:px-6 lg:pt-6', className)}>
       {icon ? (
-        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand">
+        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand lg:h-11 lg:w-11 lg:[&>svg]:h-5 lg:[&>svg]:w-5">
           {icon}
         </div>
       ) : null}
       <div className="min-w-0 flex-1">
-        <h2 className="text-[15px] font-semibold tracking-tight text-ink">{title}</h2>
-        {subtitle ? <p className="mt-0.5 text-xs leading-relaxed text-muted">{subtitle}</p> : null}
+        <h2 className="text-[15px] font-bold tracking-tight text-ink sm:text-base lg:text-lg">{title}</h2>
+        {subtitle ? <p className="mt-0.5 text-xs leading-relaxed text-muted lg:text-sm">{subtitle}</p> : null}
       </div>
       {action}
     </div>

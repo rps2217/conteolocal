@@ -72,7 +72,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
   const virtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 78,
+    estimateSize: () => (typeof window !== 'undefined' && window.innerWidth >= 1024 ? 98 : 78),
     overscan: 10,
   });
 
@@ -114,13 +114,13 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    <div className="space-y-3.5 lg:space-y-5">
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-4">
         <StatCard
           label="Unidades contadas"
           value={formatNumber(units)}
           hint="Suma de todos los eventos"
-          icon={<ListChecks className="h-4 w-4" />}
+          icon={<ListChecks className="h-4 w-4 lg:h-5 lg:w-5" />}
           tone="brand"
           compact
         />
@@ -128,7 +128,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
           label="SKUs"
           value={formatNumber(totals.size)}
           hint="Productos con lecturas"
-          icon={<Barcode className="h-4 w-4" />}
+          icon={<Barcode className="h-4 w-4 lg:h-5 lg:w-5" />}
           tone="info"
           compact
         />
@@ -136,7 +136,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
           label="Eventos"
           value={formatNumber(events.length)}
           hint={`${adjustments} ajuste${adjustments === 1 ? '' : 's'}`}
-          icon={<History className="h-4 w-4" />}
+          icon={<History className="h-4 w-4 lg:h-5 lg:w-5" />}
           tone="neutral"
           compact
         />
@@ -144,14 +144,14 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
           label="Operarios"
           value={formatNumber(contributors)}
           hint="Con trazabilidad por equipo"
-          icon={<Users className="h-4 w-4" />}
+          icon={<Users className="h-4 w-4 lg:h-5 lg:w-5" />}
           tone="success"
           compact
         />
       </div>
 
       <Card className="overflow-hidden">
-        <div className="space-y-2 border-b border-line px-3.5 py-3">
+        <div className="space-y-2 border-b border-line px-3.5 py-3 lg:space-y-3 lg:px-6 lg:py-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <Segmented
               ariaLabel="Filtrar lecturas"
@@ -164,7 +164,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
               ]}
             />
             <div className="flex gap-2">
-              <SearchInput value={query} onChange={setQuery} placeholder="Buscar lectura…" className="flex-1 sm:w-60" />
+              <SearchInput value={query} onChange={setQuery} placeholder="Buscar lectura…" className="flex-1 sm:w-60 lg:w-80" />
               <Button
                 variant="secondary"
                 size="icon"
@@ -173,11 +173,11 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
                 title="Exportar CSV"
                 disabled={events.length === 0}
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 lg:h-5 lg:w-5" />
               </Button>
             </div>
           </div>
-          <p className="text-[10px] text-muted">
+          <p className="text-[11px] text-muted lg:text-sm">
             Los eventos son inmutables: anular una lectura agrega un ajuste opuesto y conserva el
             historial completo.
           </p>
@@ -185,7 +185,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
 
         {filtered.length === 0 ? (
           <EmptyState
-            icon={<Search className="h-6 w-6" />}
+            icon={<Search className="h-6 w-6 lg:h-8 lg:w-8" />}
             title={events.length === 0 ? 'Aún no hay lecturas' : 'Sin resultados'}
             message={
               events.length === 0
@@ -194,7 +194,7 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
             }
           />
         ) : (
-          <div ref={parentRef} className="thin-scrollbar h-[58dvh] overflow-y-auto">
+          <div ref={parentRef} className="thin-scrollbar h-[58dvh] overflow-y-auto lg:h-[64dvh]">
             <div
               style={{
                 height: `${virtualizer.getTotalSize()}px`,
@@ -207,40 +207,40 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
                 return (
                   <div
                     key={event.id}
-                    className="absolute left-0 top-0 w-full px-3"
+                    className="absolute left-0 top-0 w-full px-3 lg:px-5"
                     style={{
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
-                    <div className="flex h-[70px] items-center gap-2.5 rounded-xl border border-transparent px-2 transition hover:border-line hover:bg-surface-2">
+                    <div className="flex h-[70px] items-center gap-2.5 rounded-xl border border-transparent px-2 transition hover:border-line hover:bg-surface-2 lg:h-[90px] lg:gap-4 lg:px-4">
                       <span
                         className={cn(
-                          'tabular flex h-9 min-w-11 shrink-0 items-center justify-center rounded-xl px-1.5 text-xs font-bold',
+                          'tabular flex h-9 min-w-11 shrink-0 items-center justify-center rounded-xl px-1.5 text-xs font-bold lg:h-11 lg:min-w-14 lg:px-2.5 lg:text-base',
                           event.delta > 0 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger',
                         )}
                       >
                         {event.delta > 0 ? (
-                          <ArrowUp className="mr-0.5 h-3 w-3" />
+                          <ArrowUp className="mr-0.5 h-3 w-3 lg:h-4 lg:w-4" />
                         ) : (
-                          <ArrowDown className="mr-0.5 h-3 w-3" />
+                          <ArrowDown className="mr-0.5 h-3 w-3 lg:h-4 lg:w-4" />
                         )}
                         {formatDelta(event.delta)}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <p className="truncate text-[13px] font-semibold text-ink">{event.skuName}</p>
+                        <div className="flex items-center gap-1.5 lg:gap-2">
+                          <p className="truncate text-[13px] font-semibold text-ink lg:text-base">{event.skuName}</p>
                           {event.kind !== 'scan' ? (
                             <Badge tone={event.kind === 'adjust' ? 'info' : 'warning'} className="shrink-0">
                               {KIND_LABEL[event.kind]}
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 truncate font-mono text-[10px] text-muted">
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted lg:text-xs">
                           {event.sku}
                           {event.barcode ? ` · ${event.barcode}` : ''}
                         </p>
-                        <p className="truncate text-[10px] text-muted">
+                        <p className="truncate text-[11px] text-muted lg:text-sm">
                           {event.userName} · {formatDateTime(event.createdAt)}
                           {event.note ? ` · ${event.note}` : ''}
                         </p>
@@ -250,9 +250,9 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
                         onClick={() => void reverse(event)}
                         aria-label={`Anular lectura de ${event.skuName}`}
                         title="Anular lectura"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger lg:h-11 lg:w-11"
                       >
-                        <Undo2 className="h-4 w-4" />
+                        <Undo2 className="h-4 w-4 lg:h-5 lg:w-5" />
                       </button>
                     </div>
                   </div>
@@ -263,8 +263,8 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
         )}
       </Card>
 
-      <div className="flex items-start gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[11px] text-muted">
-        <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+      <div className="flex items-start gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[11px] text-muted lg:gap-3 lg:px-5 lg:py-3.5 lg:text-sm">
+        <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand lg:h-5 lg:w-5" />
         <span>
           Se muestran {formatNumber(filtered.length)} de {formatNumber(events.length)} lecturas.
           Exporta el CSV para conciliar en Excel o adjuntarlo a tu respaldo.

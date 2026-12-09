@@ -64,16 +64,16 @@ export function JoinSessionModal({
         </div>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-3 lg:space-y-4">
         {config.demo ? (
-          <div className="rounded-xl border border-info/25 bg-info-soft px-3 py-2 text-[11px] text-info">
+          <div className="rounded-xl border border-info/25 bg-info-soft px-3 py-2 text-[11px] text-info lg:px-4 lg:py-3 lg:text-sm">
             Estás en modo demo. Conecta Google Sheets desde Ajustes para unirte a sesiones de otros
             equipos.
           </div>
         ) : null}
         <div>
           <label
-            className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted"
+            className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs"
             htmlFor="join-code"
           >
             Código de sesión
@@ -90,15 +90,15 @@ export function JoinSessionModal({
             autoCapitalize="characters"
             autoComplete="off"
             spellCheck={false}
-            className="tabular h-16 w-full rounded-2xl border border-line bg-surface text-center font-mono text-2xl font-bold tracking-[0.3em] text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+            className="tabular h-16 w-full rounded-2xl border border-line bg-surface text-center font-mono text-2xl font-bold tracking-[0.3em] text-ink outline-none focus:border-brand/70 focus:ring-2 focus:ring-brand/25 dark:border-[#525260] dark:bg-[#101013] lg:h-18 lg:text-3xl"
           />
         </div>
         {error ? (
-          <p className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
+          <p className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger lg:px-4 lg:py-3 lg:text-sm">
             {error}
           </p>
         ) : null}
-        <p className="text-[11px] leading-relaxed text-muted">
+        <p className="text-[11px] leading-relaxed text-muted lg:text-sm">
           Pide el código al operario que inició el conteo (aparece en la cabecera de la sesión).
           Si el código no aparece, sincroniza tu equipo y vuelve a intentarlo.
         </p>

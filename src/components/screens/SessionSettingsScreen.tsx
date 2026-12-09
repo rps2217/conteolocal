@@ -126,8 +126,8 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    <div className="space-y-4 lg:space-y-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <StatCard
           label="Unidades"
           value={formatNumber(units)}
@@ -162,14 +162,14 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
         />
       </div>
 
-      <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-5">
         <Card>
           <CardHeader
             icon={<SlidersHorizontal className="h-4 w-4" />}
             title="Datos de la sesión"
             subtitle={`Creada ${formatDateLong(session.createdAt)} por ${session.createdBy}`}
           />
-          <div className="space-y-3 p-4">
+          <div className="space-y-3.5 p-4 lg:p-6">
             <Input
               label="Nombre"
               value={name}
@@ -183,37 +183,37 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
               icon={<MapPin className="h-4 w-4" />}
             />
             <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
                 Modalidad
               </p>
               <Segmented
                 value={mode}
                 onChange={(next) => setMode(next)}
                 options={[
-                  { value: 'guided', label: 'Guiado', icon: <Eye className="h-3 w-3" /> },
-                  { value: 'blind', label: 'A ciegas', icon: <EyeOff className="h-3 w-3" /> },
+                  { value: 'guided', label: 'Guiado', icon: <Eye className="h-3.5 w-3.5" /> },
+                  { value: 'blind', label: 'A ciegas', icon: <EyeOff className="h-3.5 w-3.5" /> },
                 ]}
                 className="w-full [&>button]:flex-1"
               />
-              <p className="mt-1 text-[10px] text-muted">
+              <p className="mt-1.5 text-xs text-muted lg:text-sm">
                 {mode === 'blind'
                   ? 'El stock teórico se ocultará en la pantalla de conteo.'
                   : 'Los operarios verán el stock teórico y las diferencias en vivo.'}
               </p>
             </div>
             <label className="block">
-              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
                 Notas
               </span>
               <textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 rows={3}
-                className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+                className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20 lg:px-3.5 lg:text-base"
               />
             </label>
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[10px] text-muted">
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <p className="text-xs text-muted lg:text-sm">
                 {dirty ? 'Tienes cambios sin guardar.' : `Actualizada ${relativeTime(session.updatedAt)}.`}
               </p>
               <Button size="sm" loading={saving} disabled={!dirty} onClick={() => void save()} icon={<Save className="h-4 w-4" />}>
@@ -223,24 +223,24 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
           </div>
         </Card>
 
-        <div className="space-y-3.5">
+        <div className="space-y-4">
           <Card>
             <CardHeader
               icon={<KeyRound className="h-4 w-4" />}
               title="Acceso multiusuario"
               subtitle="Comparte este código para que otros equipos cuenten en la misma sesión."
             />
-            <div className="p-4">
-              <div className="flex items-center justify-between rounded-2xl border border-dashed border-brand/40 bg-brand-soft/50 px-4 py-3">
-                <span className="font-mono text-2xl font-black tracking-[0.2em] text-brand-strong dark:text-brand">
+            <div className="p-4 lg:p-6">
+              <div className="flex items-center justify-between rounded-2xl border border-dashed border-brand/40 bg-brand-soft/50 px-4 py-3.5">
+                <span className="font-mono text-2xl font-black tracking-[0.2em] text-brand-strong dark:text-brand lg:text-3xl">
                   {session.code}
                 </span>
-                <Button size="sm" variant="secondary" onClick={() => void copyCode()} icon={<Copy className="h-3.5 w-3.5" />}>
+                <Button size="sm" variant="secondary" onClick={() => void copyCode()} icon={<Copy className="h-4 w-4" />}>
                   Copiar
                 </Button>
               </div>
-              <div className="mt-2 flex items-start gap-2 text-[10px] leading-relaxed text-muted">
-                <Users className="mt-0.5 h-3 w-3 shrink-0" />
+              <div className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-muted lg:text-sm">
+                <Users className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   En el otro equipo: Conteos → «Unirme por código» → pega el código. Debe tener la
                   misma conexión a Google Sheets.
@@ -255,7 +255,7 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
               title="Detalle de la sesión"
               subtitle="Trazabilidad y respaldo"
             />
-            <dl className="grid grid-cols-2 gap-2 p-4 text-[11px]">
+            <dl className="grid grid-cols-2 gap-3 p-4 text-xs lg:p-6 lg:text-[15px]">
               <div>
                 <dt className="text-muted">Estado</dt>
                 <dd className="font-semibold text-ink">{session.status === 'open' ? 'Abierta' : 'Cerrada'}</dd>
@@ -294,17 +294,17 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
                 title="Stock en movimiento"
                 subtitle={`${movements.length} movimiento${movements.length === 1 ? '' : 's'} durante el conteo`}
               />
-              <ul className="space-y-1 p-3">
+              <ul className="space-y-1.5 p-3.5 lg:p-4">
                 {[...movements]
                   .sort((a, b) => b.createdAt - a.createdAt)
                   .slice(0, 6)
                   .map((movement) => (
-                    <li key={movement.id} className="flex items-start gap-2 rounded-lg px-1.5 py-1.5 text-[11px]">
+                    <li key={movement.id} className="flex items-start gap-2.5 rounded-lg px-2 py-2 text-xs lg:text-sm">
                       <span
                         className={
                           movement.delta < 0
-                            ? 'tabular min-w-9 rounded-md bg-danger-soft px-1 py-0.5 text-center font-bold text-danger'
-                            : 'tabular min-w-9 rounded-md bg-success-soft px-1 py-0.5 text-center font-bold text-success'
+                            ? 'tabular min-w-10 rounded-md bg-danger-soft px-1.5 py-0.5 text-center font-bold text-danger'
+                            : 'tabular min-w-10 rounded-md bg-success-soft px-1.5 py-0.5 text-center font-bold text-success'
                         }
                       >
                         {movement.delta > 0 ? '+' : ''}
@@ -312,7 +312,7 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-semibold text-ink">{movement.skuName}</span>
-                        <span className="block truncate text-[10px] text-muted">
+                        <span className="block truncate text-xs text-muted">
                           {movementLabel(movement.kind)} · {movement.userName} · {relativeTime(movement.createdAt)}
                         </span>
                       </span>
@@ -330,15 +330,15 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
           title="Cierre y respaldo"
           subtitle="Archiva los resultados en Google Sheets o controla el estado de la sesión."
         />
-        <div className="grid gap-2 p-4 sm:grid-cols-3">
-            {session.status === 'open' ? (
-              <Button variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-4 w-4" />}>
-                Cerrar conteo
-              </Button>
-            ) : (
-              <Button variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<Undo2 className="h-4 w-4" />}>
-                Reabrir conteo
-              </Button>
+        <div className="grid gap-2.5 p-4 sm:grid-cols-3 lg:p-6">
+          {session.status === 'open' ? (
+            <Button variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-4 w-4" />}>
+              Cerrar conteo
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<Undo2 className="h-4 w-4" />}>
+              Reabrir conteo
+            </Button>
           )}
           <Button
             onClick={() => void archive()}
@@ -357,8 +357,8 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
           </Button>
         </div>
         {state.config.demo || !state.config.apiUrl ? (
-          <p className="flex items-center gap-1.5 px-4 pb-4 text-[10px] text-warning">
-            <TriangleAlert className="h-3 w-3" /> Conecta Google Sheets en Ajustes para archivar los
+          <p className="flex items-center gap-1.5 px-4 pb-4 text-xs text-warning lg:px-6 lg:pb-6 lg:text-sm">
+            <TriangleAlert className="h-4 w-4 shrink-0" /> Conecta Google Sheets en Ajustes para archivar los
             resultados en la nube.
           </p>
         ) : null}
@@ -371,8 +371,8 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
           subtitle="Eliminar la sesión la oculta para todos los equipos."
           className="[&>div:first-child]:bg-danger-soft [&>div:first-child]:text-danger"
         />
-        <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-          <p className="max-w-md text-[11px] leading-relaxed text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 lg:p-6">
+          <p className="max-w-xl text-xs leading-relaxed text-muted lg:text-[15px]">
             Si sólo necesitas bloquear nuevas lecturas, usa «Cerrar conteo». Eliminar no borra el
             historial local de auditoría, pero sí oculta la sesión en la lista y en la nube.
           </p>

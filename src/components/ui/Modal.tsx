@@ -71,7 +71,7 @@ export function Modal({
       role="presentation"
     >
       <div
-        className="absolute inset-0 bg-slate-950/55 backdrop-blur-[3px]"
+        className="absolute inset-0 bg-black/70 backdrop-blur-[3px]"
         onClick={() => dismissible && onClose()}
         aria-hidden
       />
@@ -81,23 +81,23 @@ export function Modal({
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : 'Diálogo'}
         className={cn(
-          'slide-up relative flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line bg-surface shadow-[var(--shadow-lift)]',
+          'slide-up relative flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line bg-surface shadow-[var(--shadow-lift)] dark:border-[#4b4b58] dark:ring-1 dark:ring-white/[0.06]',
           'rounded-t-3xl sm:rounded-3xl',
           SIZES[size],
           className,
         )}
       >
         {title ? (
-          <div className="flex items-start gap-3 border-b border-line px-5 py-4">
+          <div className="flex items-start gap-3 border-b border-line px-5 py-4 lg:px-6 lg:py-5">
             {icon ? (
-              <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand">
+              <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand lg:h-11 lg:w-11">
                 {icon}
               </div>
             ) : null}
             <div className="min-w-0 flex-1">
-              <h2 className="text-base font-semibold tracking-tight text-ink">{title}</h2>
+              <h2 className="text-base font-bold tracking-tight text-ink lg:text-lg">{title}</h2>
               {subtitle ? (
-                <p className="mt-0.5 text-xs leading-relaxed text-muted">{subtitle}</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted lg:text-sm">{subtitle}</p>
               ) : null}
             </div>
             {dismissible ? (
@@ -106,16 +106,16 @@ export function Modal({
                 data-modal-close
                 onClick={onClose}
                 aria-label="Cerrar"
-                className="-mr-1 flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
+                className="-mr-1 flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink lg:h-10 lg:w-10"
               >
-                <X className="h-4.5 w-4.5" />
+                <X className="h-4.5 w-4.5 lg:h-5 lg:w-5" />
               </button>
             ) : null}
           </div>
         ) : null}
         <div
           className={cn(
-            'thin-scrollbar flex-1 overflow-y-auto px-5 py-4',
+            'thin-scrollbar flex-1 overflow-y-auto px-5 py-4 lg:px-6 lg:py-5',
             !title && 'pt-5',
             bodyClassName,
           )}
@@ -123,7 +123,7 @@ export function Modal({
           {children}
         </div>
         {footer ? (
-          <div className="safe-bottom border-t border-line bg-surface-2/60 px-5 py-3.5">
+          <div className="safe-bottom border-t border-line bg-surface-2/60 px-5 py-3.5 lg:px-6 lg:py-4">
             {footer}
           </div>
         ) : null}

@@ -541,10 +541,10 @@ export function SettingsScreen() {
       title="Ajustes"
       subtitle="Dispositivo, conexión a Google Sheets, escaneo y respaldos"
     >
-      <div className="space-y-3.5">
+      <div className="space-y-4 lg:space-y-5">
         {state.config.demo ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-3.5 py-2.5 text-[11px] text-info">
-            <FlaskConical className="h-4 w-4 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-4 py-3 text-xs text-info lg:text-[15px]">
+            <FlaskConical className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
             <span className="flex-1">
               Modo demo activo. Los cambios no se sincronizan con Google Sheets.
             </span>
@@ -554,14 +554,14 @@ export function SettingsScreen() {
           </div>
         ) : null}
 
-        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
           <Card>
             <CardHeader
               icon={<UserRound className="h-4 w-4" />}
               title="Operario y dispositivo"
               subtitle="Así se identifica cada lectura en la auditoría."
             />
-            <div className="space-y-3 p-4">
+            <div className="space-y-3.5 p-4 lg:p-6">
               <Input
                 label="Tu nombre"
                 value={draft.userName}
@@ -586,8 +586,8 @@ export function SettingsScreen() {
                 }))}
                 hint="Se guarda en este dispositivo y controla las acciones administrativas."
               />
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[10px] text-muted">
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <p className="text-xs text-muted lg:text-sm">
                   Se guarda sólo en este dispositivo y viaja con cada evento.
                 </p>
                 <Button size="sm" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
@@ -603,8 +603,8 @@ export function SettingsScreen() {
               title="Apariencia y feedback"
               subtitle="Optimizado para uso prolongado en bodega."
             />
-            <div className="p-4">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+            <div className="p-4 lg:p-6">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
                 Tema
               </p>
               <Segmented
@@ -648,8 +648,8 @@ export function SettingsScreen() {
               </Badge>
             }
           />
-          <div className="grid gap-3 p-4 lg:grid-cols-2">
-            <div className="space-y-3">
+          <div className="grid gap-4 p-4 lg:grid-cols-2 lg:gap-5 lg:p-6">
+            <div className="space-y-3.5">
               <Input
                 label="URL del Web App"
                 value={draft.apiUrl}
@@ -682,21 +682,21 @@ export function SettingsScreen() {
                 </Button>
               </div>
               {error ? (
-                <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{error}</span>
                 </div>
               ) : null}
               {connectionInfo ? (
                 <div
                   className={cn(
-                    'flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px]',
+                    'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs lg:text-sm',
                     connectionInfo.supportsCatalogUpload
                       ? 'border-success/25 bg-success-soft text-success'
                       : 'border-warning/25 bg-warning-soft text-warning',
                   )}
                 >
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
                   <span className="truncate">
                     {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
                     {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
@@ -708,7 +708,7 @@ export function SettingsScreen() {
               ) : null}
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {sheets.length > 0 ? (
                 <Select
                   label="Pestaña del catálogo"
@@ -724,18 +724,18 @@ export function SettingsScreen() {
                   hint="Se detectan SKU, código de barras, nombre y stock por encabezados."
                 />
               ) : (
-                <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-4 text-center">
-                  <Database className="mx-auto h-5 w-5 text-muted" />
-                  <p className="mt-1.5 text-[11px] text-muted">
+                <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-4 py-5 text-center">
+                  <Database className="mx-auto h-6 w-6 text-muted" />
+                  <p className="mt-2 text-xs text-muted lg:text-sm">
                     Prueba la conexión para listar las pestañas de tu planilla.
                   </p>
                 </div>
               )}
-              <div className="rounded-xl border border-line bg-surface-2 p-3 text-[11px] text-muted">
+              <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs text-muted lg:p-4 lg:text-sm">
                 <p className="font-semibold text-ink">¿Primera vez?</p>
                 <p className="mt-1 leading-relaxed">
                   Instala el backend descargando el código y ejecuta{' '}
-                  <code className="rounded bg-surface px-1">configurar()</code> en Apps Script. Te
+                  <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> en Apps Script. Te
                   mostrará el token y las instrucciones de implementación.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -752,7 +752,7 @@ export function SettingsScreen() {
                     href={scriptUrl}
                     download="Code.gs"
                     aria-label="Descargar Code.gs para instalar el backend"
-                    className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-muted transition hover:text-ink active:scale-[0.98]"
+                    className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
                   >
                     <Download className="h-4 w-4" />
                     Descargar
@@ -777,14 +777,14 @@ export function SettingsScreen() {
           </div>
         </Card>
 
-        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
           <Card>
             <CardHeader
               icon={<SlidersHorizontal className="h-4 w-4" />}
               title="Escaneo y sincronización"
               subtitle="Ajusta el comportamiento según tu equipo y tu red."
             />
-            <div className="divide-y divide-line px-4 pb-3">
+            <div className="divide-y divide-line px-4 pb-4 lg:px-6 lg:pb-5">
               <Toggle
                 label="Escaneo continuo"
                 description="Mantiene la cámara abierta para leer varios códigos seguidos."
@@ -813,7 +813,7 @@ export function SettingsScreen() {
                 onChange={(autoSync) => store.updateConfig({ autoSync })}
                 icon={<RefreshCw className="h-4 w-4" />}
               />
-              <div className="py-3">
+              <div className="py-3.5">
                 <Select
                   label="Cámara preferida"
                   value={config.cameraFacing}
@@ -843,25 +843,25 @@ export function SettingsScreen() {
                 </Badge>
               }
             />
-            <div className="space-y-2 p-4">
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wide text-muted">En cola</p>
-                  <p className="tabular text-lg font-bold text-ink">{state.outboxCount}</p>
+            <div className="space-y-3 p-4 lg:p-6">
+              <div className="grid grid-cols-2 gap-3 text-xs lg:text-sm">
+                <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 lg:px-4 lg:py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">En cola</p>
+                  <p className="tabular mt-1 text-xl font-bold text-ink lg:text-2xl">{state.outboxCount}</p>
                 </div>
-                <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wide text-muted">Última sync</p>
-                  <p className="text-xs font-semibold text-ink">
+                <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 lg:px-4 lg:py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">Última sync</p>
+                  <p className="mt-1 text-sm font-semibold text-ink lg:text-base">
                     {state.lastSyncAt ? formatDateTime(state.lastSyncAt) : 'Nunca'}
                   </p>
                 </div>
               </div>
               {state.syncError ? (
-                <p className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
+                <p className="rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
                   {state.syncError}
                 </p>
               ) : (
-                <p className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
+                <p className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs text-muted lg:text-sm">
                   {state.outboxCount === 0
                     ? 'No hay cambios pendientes. Todo está respaldado.'
                     : `${state.outboxCount} cambio${state.outboxCount === 1 ? '' : 's'} esperando conexión.`}
@@ -887,9 +887,9 @@ export function SettingsScreen() {
             title="Cargar catálogo desde Excel"
             subtitle="Importa tu archivo de stock directamente en este dispositivo."
           />
-          <div className="space-y-3 p-4">
-            <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3 text-[11px] text-muted">
-              <p className="font-semibold text-ink">Formato compatible</p>
+          <div className="space-y-4 p-4 lg:p-6">
+            <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3.5 text-xs text-muted lg:p-4 lg:text-[15px]">
+              <p className="font-bold text-ink">Formato compatible</p>
               <p className="mt-1 leading-relaxed">
                 Se leen las columnas <strong className="text-ink">Código SKU</strong>,{' '}
                 <strong className="text-ink">Descripción</strong>,{' '}
@@ -898,27 +898,29 @@ export function SettingsScreen() {
                 la conexión a Google Sheets configurada, el archivo se publica automáticamente para los móviles.
               </p>
             </div>
-            <Button
-              variant="secondary"
-              loading={syncing}
-              onClick={() => excelRef.current?.click()}
-              icon={<FileSpreadsheet className="h-4 w-4" />}
-            >
-              Seleccionar archivo Excel
-            </Button>
-            <input
-              ref={excelRef}
-              type="file"
-              accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void importExcelCatalog(file);
-              }}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant="secondary"
+                loading={syncing}
+                onClick={() => excelRef.current?.click()}
+                icon={<FileSpreadsheet className="h-4 w-4 lg:h-5 lg:w-5" />}
+              >
+                Seleccionar archivo Excel
+              </Button>
+              <input
+                ref={excelRef}
+                type="file"
+                accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void importExcelCatalog(file);
+                }}
+              />
+            </div>
             {state.catalogInfo ? (
-              <div className="space-y-1 text-[10px] text-muted">
+              <div className="space-y-1 text-xs text-muted lg:text-[15px]">
                 <p>
                   Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
                   · {state.catalogInfo.sheet}
@@ -941,34 +943,36 @@ export function SettingsScreen() {
                 ) : null}
               </div>
             ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void exportLearnedBarcodes()}
-              icon={<Download className="h-3.5 w-3.5" />}
-            >
-              Exportar códigos aprendidos
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
-              onClick={() => void publishLearnedBarcodes()}
-              icon={<Cloud className="h-3.5 w-3.5" />}
-            >
-              Publicar códigos aprendidos
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void exportLearnedBarcodes()}
+                icon={<Download className="h-4 w-4" />}
+              >
+                Exportar códigos aprendidos
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
+                onClick={() => void publishLearnedBarcodes()}
+                icon={<Cloud className="h-4 w-4" />}
+              >
+                Publicar códigos aprendidos
+              </Button>
+            </div>
             {catalogHistory.length > 0 ? (
-              <div className="rounded-xl border border-line bg-surface-2 p-3">
+              <div className="rounded-xl border border-line bg-surface-2 p-3.5 lg:p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                  <p className="text-xs font-bold uppercase tracking-wide text-muted lg:text-sm">
                     Historial en Sheets
                   </p>
-                  <span className="text-[10px] text-muted">{catalogHistory.length} versiones</span>
+                  <span className="text-xs text-muted lg:text-sm">{catalogHistory.length} versiones</span>
                 </div>
-                <div className="mt-2 space-y-1.5">
+                <div className="mt-2.5 space-y-2">
                   {catalogHistory.slice(0, 5).map((entry) => (
-                    <div key={entry.historySheet} className="flex items-center gap-2 text-[10px]">
+                    <div key={entry.historySheet} className="flex items-center gap-2 text-xs lg:text-sm">
                       <span className="min-w-0 flex-1 truncate text-muted">
                         {formatDateTime(entry.publishedAt)} · {entry.total} productos
                       </span>
@@ -977,7 +981,6 @@ export function SettingsScreen() {
                         variant="ghost"
                         disabled={!canManageConnection(config.role) || syncing}
                         onClick={() => void restoreCatalogVersion(entry)}
-                        className="h-7 px-2 text-[10px]"
                       >
                         Restaurar
                       </Button>
@@ -995,7 +998,7 @@ export function SettingsScreen() {
             title="Respaldo y datos"
             subtitle="Descarga un respaldo completo o restaura en otro dispositivo."
           />
-          <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-4 lg:p-6">
             <Button variant="secondary" onClick={() => void exportBackup()} icon={<ArrowDownToLine className="h-4 w-4" />}>
               Exportar respaldo JSON
             </Button>
@@ -1024,24 +1027,24 @@ export function SettingsScreen() {
               }}
             />
           </div>
-          <p className="px-4 pb-4 text-[10px] leading-relaxed text-muted">
+          <p className="px-4 pb-4 text-xs leading-relaxed text-muted lg:px-6 lg:pb-6 lg:text-sm">
             El respaldo JSON incluye catálogo, sesiones, lecturas y movimientos. No incluye el token
             de conexión por seguridad. Para respaldar en Google Sheets usa «Archivar» dentro de cada
             sesión.
           </p>
         </Card>
 
-        <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
           <Card>
             <CardHeader
               icon={<Smartphone className="h-4 w-4" />}
               title="Instalar en el móvil o PDA"
               subtitle="Funciona como app, incluso sin señal."
             />
-            <div className="space-y-2 p-4 text-[11px] text-muted">
+            <div className="space-y-3 p-4 text-xs text-muted lg:p-6 lg:text-[15px]">
               {installed ? (
-                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2.5 text-success">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3.5 py-2.5 text-success">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
                   <span className="font-semibold">ConteoPro ya está instalado como aplicación.</span>
                 </div>
               ) : installPrompt ? (
@@ -1049,26 +1052,26 @@ export function SettingsScreen() {
                   Instalar ConteoPro
                 </Button>
               ) : null}
-              <p className="flex items-start gap-2">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+              <p className="flex items-start gap-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
                 <span>{installHint}</span>
               </p>
-              <p className="flex items-start gap-2">
-                <WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+              <p className="flex items-start gap-2.5">
+                <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
                 <span>
                   La app guarda todo en IndexedDB. Si se corta la red, sigue contando y sincroniza al
                   volver.
                 </span>
               </p>
-              <p className="flex items-start gap-2">
-                <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+              <p className="flex items-start gap-2.5">
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
                 <span>
                   En PDA con lector láser, el campo de escaneo queda enfocado. Si usas teclado en
                   pantalla, activa «Teclado» en la pantalla de conteo.
                 </span>
               </p>
-              <p className="flex items-start gap-2">
-                <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+              <p className="flex items-start gap-2.5">
+                <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
                 <span>
                   La cámara requiere HTTPS. Si abres la app en una IP local sin certificado, usa la
                   pistola lectora o ingresa el código manualmente.
@@ -1083,25 +1086,25 @@ export function SettingsScreen() {
               title="Mantenimiento"
               subtitle="Herramientas de diagnóstico y reinicio."
             />
-            <div className="space-y-2 p-4">
-              <div className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px]">
-                <div className="flex items-center justify-between">
+            <div className="space-y-3 p-4 lg:p-6">
+              <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-3 text-xs lg:px-4 lg:py-3.5 lg:text-[15px]">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-muted">Productos en catálogo</span>
-                  <span className="tabular font-semibold text-ink">{state.products.length}</span>
+                  <span className="tabular text-sm font-bold text-ink lg:text-base">{state.products.length}</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="text-muted">Sesiones locales</span>
-                  <span className="tabular font-semibold text-ink">
+                  <span className="tabular text-sm font-bold text-ink lg:text-base">
                     {state.sessions.filter((session) => !session.deletedAt).length}
                   </span>
                 </div>
-                <div className="mt-1 flex items-center justify-between">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="text-muted">Eventos de conteo</span>
-                  <span className="tabular font-semibold text-ink">{state.events.length}</span>
+                  <span className="tabular text-sm font-bold text-ink lg:text-base">{state.events.length}</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="text-muted">Versión</span>
-                  <span className="font-mono text-[10px] text-muted">ConteoPro 1.0</span>
+                  <span className="font-mono text-xs text-muted lg:text-sm">ConteoPro 1.0</span>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1118,8 +1121,8 @@ export function SettingsScreen() {
                   Volver a conteos
                 </Button>
               </div>
-              <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-muted">
-                <CloudOff className="mt-0.5 h-3 w-3 shrink-0" />
+              <p className="flex items-start gap-2 text-xs leading-relaxed text-muted lg:text-sm">
+                <CloudOff className="mt-0.5 h-4 w-4 shrink-0" />
                 Si el catálogo no se actualiza, revisa que la implementación siga publicada como
                 «Cualquier persona» y que el token no haya cambiado.
               </p>
@@ -1127,13 +1130,13 @@ export function SettingsScreen() {
           </Card>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[10px] text-muted">
-          <span className="inline-flex items-center gap-1">
-            <ShieldCheck className="h-3 w-3" /> Los datos viajan por HTTPS y el token se guarda en
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/60 px-4 py-3 text-xs text-muted lg:text-sm">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4" /> Los datos viajan por HTTPS y el token se guarda en
             este dispositivo.
           </span>
-          <span className={cn('inline-flex items-center gap-1', state.online ? 'text-success' : 'text-warning')}>
-            {state.online ? <Cloud className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+          <span className={cn('inline-flex items-center gap-1.5', state.online ? 'text-success' : 'text-warning')}>
+            {state.online ? <Cloud className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
             {state.online ? 'Conectado' : 'Sin conexión'}
           </span>
         </div>

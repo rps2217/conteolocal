@@ -140,20 +140,20 @@ export function MovementModal({
         </div>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-3 lg:space-y-4">
         {selected ? (
-          <div className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted">
-              <Barcode className="h-4 w-4" />
+          <div className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5 lg:px-4 lg:py-3.5">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted lg:h-11 lg:w-11">
+              <Barcode className="h-4 w-4 lg:h-5 lg:w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-ink">{selected.name}</p>
-              <p className="truncate font-mono text-[10px] text-muted">
+              <p className="truncate text-sm font-semibold text-ink lg:text-base">{selected.name}</p>
+              <p className="truncate font-mono text-[10px] text-muted lg:text-xs">
                 {selected.sku}
                 {selected.barcodes[0] ? ` · ${selected.barcodes[0]}` : ''}
               </p>
               {showExpected ? (
-                <p className="mt-1 text-[11px] text-muted">
+                <p className="mt-1 text-[11px] text-muted lg:text-sm">
                   Teórico actual: <span className="tabular font-semibold text-ink">{formatNumber(effective)}</span>
                   {selected.unit ? ` ${selected.unit}` : ''}
                   {movementSum !== 0 ? (
@@ -168,7 +168,7 @@ export function MovementModal({
                 setSelected(null);
                 setQuery('');
               }}
-              className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted hover:text-ink"
+              className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-semibold text-muted hover:text-ink lg:px-3 lg:py-1.5 lg:text-xs"
             >
               Cambiar
             </button>
@@ -179,7 +179,7 @@ export function MovementModal({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Busca el producto del movimiento…"
-              icon={<Search className="h-4 w-4" />}
+              icon={<Search className="h-4 w-4 lg:h-5 lg:w-5" />}
               autoFocus
             />
             <div className="thin-scrollbar max-h-44 space-y-1 overflow-y-auto">
@@ -188,21 +188,21 @@ export function MovementModal({
                   key={product.sku}
                   type="button"
                   onClick={() => setSelected(product)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:bg-surface-2"
+                  className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:bg-surface-2 lg:px-3.5 lg:py-2.5"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold text-ink">
+                    <span className="block truncate text-xs font-semibold text-ink lg:text-sm">
                       {product.name}
                     </span>
-                    <span className="block truncate font-mono text-[10px] text-muted">
+                    <span className="block truncate font-mono text-[10px] text-muted lg:text-xs">
                       {product.sku}
                     </span>
                   </span>
-                  <Check className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-muted lg:h-4 lg:w-4" />
                 </button>
               ))}
               {query && results.length === 0 ? (
-                <p className="py-3 text-center text-[11px] text-muted">Sin coincidencias.</p>
+                <p className="py-3 text-center text-[11px] text-muted lg:text-sm">Sin coincidencias.</p>
               ) : null}
             </div>
           </div>
@@ -223,8 +223,8 @@ export function MovementModal({
           className="w-full [&>button]:flex-1"
         />
 
-        <div className="flex items-start gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
-          <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', info.tone)} />
+        <div className="flex items-start gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted lg:px-4 lg:py-3 lg:text-sm">
+          <Icon className={cn('mt-0.5 h-4 w-4 shrink-0 lg:h-5 lg:w-5', info.tone)} />
           <span>{info.description}</span>
         </div>
 
@@ -234,7 +234,7 @@ export function MovementModal({
               type="button"
               onClick={() => setSign(1)}
               className={cn(
-                'flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-bold',
+                'flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-bold lg:h-11 lg:text-sm',
                 sign === 1
                   ? 'border-success/40 bg-success-soft text-success'
                   : 'border-line bg-surface text-muted',
@@ -246,7 +246,7 @@ export function MovementModal({
               type="button"
               onClick={() => setSign(-1)}
               className={cn(
-                'flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-bold',
+                'flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-bold lg:h-11 lg:text-sm',
                 sign === -1
                   ? 'border-danger/40 bg-danger-soft text-danger'
                   : 'border-line bg-surface text-muted',
@@ -267,9 +267,9 @@ export function MovementModal({
               }}
               inputMode="numeric"
               aria-label="Cantidad del movimiento"
-              className="tabular h-14 w-full rounded-xl border border-line bg-surface text-center text-2xl font-bold text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+              className="tabular h-14 w-full rounded-xl border border-line bg-surface text-center text-2xl font-bold text-ink outline-none focus:border-brand/70 focus:ring-2 focus:ring-brand/25 dark:border-[#525260] dark:bg-[#101013] lg:h-16 lg:text-3xl"
             />
-            <p className="mt-1 text-center text-[11px] text-muted">
+            <p className="mt-1 text-center text-[11px] text-muted lg:text-sm">
               {selected && showExpected
                 ? `Stock teórico después: ${formatNumber(effective + delta)} ${selected.unit ?? 'un'}`
                 : `Movimiento: ${formatSigned(delta)}`}
@@ -277,7 +277,7 @@ export function MovementModal({
           </div>
           <Badge
             tone={delta < 0 ? 'danger' : 'success'}
-            className="h-8 self-start justify-center px-3 text-xs"
+            className="h-8 self-start justify-center px-3 text-xs lg:h-10 lg:px-4 lg:text-sm"
           >
             {formatSigned(delta)}
           </Badge>
@@ -286,7 +286,7 @@ export function MovementModal({
         <Keypad onDigit={append} onBackspace={() => setValue((v) => (v.length <= 1 ? '0' : v.slice(0, -1)))} />
 
         <label className="block">
-          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
             Nota (opcional)
           </span>
           <textarea
@@ -294,7 +294,7 @@ export function MovementModal({
             onChange={(event) => setNote(event.target.value)}
             rows={2}
             placeholder="Ej. venta en caja, recepción de proveedor, merma…"
-            className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+            className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand/70 focus:ring-2 focus:ring-brand/25 dark:border-[#525260] dark:bg-[#101013] lg:px-4 lg:py-2.5 lg:text-base"
           />
         </label>
       </div>

@@ -159,8 +159,8 @@ export function SessionsScreen() {
     >
       <div className="space-y-4">
         {state.config.demo ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-3.5 py-2.5 text-[11px] text-info">
-            <FlaskConical className="h-4 w-4 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-3.5 py-2.5 text-xs text-info lg:px-4 lg:py-3 lg:text-[15px]">
+            <FlaskConical className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
             <span className="flex-1">
               Estás explorando el <strong>modo demo</strong>. Los cambios viven solo en este equipo.
             </span>
@@ -175,8 +175,8 @@ export function SessionsScreen() {
         ) : null}
 
         {!state.online && !state.config.demo ? (
-          <div className="flex items-center gap-2 rounded-2xl border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-[11px] text-warning">
-            <WifiOff className="h-4 w-4 shrink-0" />
+          <div className="flex items-center gap-2 rounded-2xl border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning lg:px-4 lg:py-3 lg:text-[15px]">
+            <WifiOff className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
             <span>
               Sin conexión. Puedes seguir contando: las lecturas se guardan y se enviarán solas al
               recuperar la señal.
@@ -185,15 +185,15 @@ export function SessionsScreen() {
         ) : null}
 
         {state.syncError ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-[11px] text-danger">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:px-4 lg:py-3 lg:text-[15px]">
+            <AlertTriangle className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
             <span className="flex-1">No se pudo sincronizar: {state.syncError}</span>
             <button
               type="button"
               onClick={() => void store.syncNow('manual')}
               className="inline-flex items-center gap-1 font-bold underline underline-offset-2"
             >
-              <RefreshCw className="h-3 w-3" /> Reintentar
+              <RefreshCw className="h-3.5 w-3.5 lg:h-4 lg:w-4" /> Reintentar
             </button>
           </div>
         ) : null}
@@ -340,7 +340,7 @@ export function SessionsScreen() {
             />
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {sessions.map((session) => {
               const summary = sessionSummary(session, state.events);
               const closed = session.status === 'closed';
@@ -351,59 +351,59 @@ export function SessionsScreen() {
                   type="button"
                   onClick={() => go({ name: 'session', sessionId: session.id, tab: 'count' })}
                   className={cn(
-                    'group flex flex-col rounded-2xl border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)] transition',
-                    'hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-[var(--shadow-lift)]',
+                    'group flex flex-col rounded-2xl border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)] transition dark:ring-1 dark:ring-white/[0.05] lg:p-5',
+                    'hover:-translate-y-0.5 hover:border-brand/45 hover:shadow-[var(--shadow-lift)]',
                     closed && 'opacity-90',
                   )}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={closed ? 'neutral' : 'success'} dot>
                         {closed ? 'Cerrada' : 'Abierta'}
                       </Badge>
                       <Badge
                         tone={blind ? 'warning' : 'info'}
-                        icon={blind ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                        icon={blind ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       >
                         {blind ? 'A ciegas' : 'Guiado'}
                       </Badge>
                     </div>
-                    <span className="font-mono text-[10px] font-semibold text-muted">{session.code}</span>
+                    <span className="font-mono text-xs font-semibold text-muted lg:text-sm">{session.code}</span>
                   </div>
 
-                  <h3 className="mt-2 line-clamp-2 text-[15px] font-bold leading-snug tracking-tight text-ink">
+                  <h3 className="mt-2.5 line-clamp-2 text-base font-bold leading-snug tracking-tight text-ink lg:text-lg">
                     {session.name}
                   </h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted lg:text-sm">
                     {session.location ? (
                       <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3 w-3" /> {session.location}
+                        <MapPin className="h-3.5 w-3.5" /> {session.location}
                       </span>
                     ) : null}
                     <span className="inline-flex items-center gap-1">
-                      <Users className="h-3 w-3" /> {summary.contributors || 1}
+                      <Users className="h-3.5 w-3.5" /> {summary.contributors || 1}
                     </span>
                     <span>{relativeTime(summary.lastAt || session.updatedAt)}</span>
                   </div>
 
-                  <div className="mt-3 flex items-end justify-between gap-2">
+                  <div className="mt-4 flex items-end justify-between gap-2">
                     <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
                         Contado
                       </p>
-                      <p className="tabular text-2xl font-bold leading-none text-ink">
+                      <p className="tabular mt-0.5 text-2xl font-bold leading-none text-ink lg:text-3xl">
                         {formatNumber(summary.counted)}
-                        <span className="ml-1 text-[11px] font-semibold text-muted">
+                        <span className="ml-1.5 text-xs font-semibold text-muted lg:text-sm">
                           un · {summary.skus} SKU
                         </span>
                       </p>
                     </div>
                     {!blind && session.hasTheoretical && summary.coverage !== null ? (
                       <div className="text-right">
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
                           Cobertura SKU
                         </p>
-                        <p className="tabular text-lg font-bold leading-none text-brand-strong dark:text-brand">
+                        <p className="tabular mt-0.5 text-lg font-bold leading-none text-brand-strong dark:text-brand lg:text-2xl">
                           {percent(summary.coverage)}
                         </p>
                       </div>
@@ -411,8 +411,8 @@ export function SessionsScreen() {
                   </div>
 
                   {!blind && summary.progress !== null ? (
-                    <div className="mt-2.5">
-                      <div className="mb-1 flex items-center justify-between text-[10px] text-muted">
+                    <div className="mt-3">
+                      <div className="mb-1.5 flex items-center justify-between text-xs text-muted lg:text-sm">
                         <span>Avance sobre teórico</span>
                         <span className="tabular font-semibold text-ink">
                           {formatNumber(summary.counted)} / {formatNumber(session.expectedTotal)}
@@ -421,16 +421,16 @@ export function SessionsScreen() {
                       <Progress value={summary.progress} tone={summary.progress >= 1 ? 'success' : 'brand'} />
                     </div>
                   ) : (
-                    <div className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-warning-soft/70 px-2 py-1.5 text-[10px] font-medium text-warning">
-                      <EyeOff className="h-3 w-3 shrink-0" /> El stock teórico se revela en la
+                    <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-warning-soft/70 px-2.5 py-2 text-xs font-medium text-warning lg:text-sm">
+                      <EyeOff className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" /> El stock teórico se revela en la
                       cuadratura.
                     </div>
                   )}
 
-                  <div className="mt-auto pt-3">
-                    <span className="flex items-center justify-between rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] font-semibold text-muted transition group-hover:border-brand/30 group-hover:text-brand-strong dark:group-hover:text-brand">
+                  <div className="mt-auto pt-3.5">
+                    <span className="flex items-center justify-between rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs font-semibold text-ink/85 transition group-hover:border-brand/40 group-hover:text-brand-strong dark:border-[#4e4e5c] dark:group-hover:text-brand lg:text-sm">
                       {closed ? 'Ver resultados' : 'Continuar conteo'}
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <ArrowRight className="h-4 w-4" />
                     </span>
                   </div>
                 </button>
@@ -440,8 +440,8 @@ export function SessionsScreen() {
         )}
 
         {!state.config.onboarded ? null : (
-          <div className="hidden items-start gap-2 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[11px] text-muted sm:flex">
-            <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+          <div className="hidden items-start gap-2.5 rounded-2xl border border-line bg-surface-2/60 px-4 py-3 text-xs text-muted sm:flex lg:text-sm">
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
             <span>
               Varios equipos pueden trabajar en la misma sesión compartiendo su código. Cada lectura
               guarda operario, equipo y hora para auditoría.

@@ -58,8 +58,8 @@ export function SyncPill({
       aria-live="polite"
       title={syncError ?? (syncing ? 'Sincronización en curso' : 'Toca para sincronizar ahora')}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90 disabled:cursor-wait disabled:opacity-80',
-        compact && 'px-2 py-0.5 text-[10px]',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90 disabled:cursor-wait disabled:opacity-80 lg:px-3.5 lg:py-1.5 lg:text-sm',
+        compact && 'px-2.5 py-1 text-xs lg:px-2.5 lg:py-1',
         tone,
         className,
       )}

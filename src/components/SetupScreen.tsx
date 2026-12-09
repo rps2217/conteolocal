@@ -180,7 +180,7 @@ export function SetupScreen() {
   const detectedEntries = Object.entries(detected).filter(([, value]) => Boolean(value));
 
   return (
-    <main className="min-h-full bg-[#061019] text-white">
+    <main className="min-h-full bg-[#09090b] text-white">
       <div className="mx-auto grid min-h-[100dvh] max-w-[1500px] lg:grid-cols-[1.02fr_0.98fr]">
         <section className="relative overflow-hidden px-6 py-8 sm:px-10 lg:flex lg:flex-col lg:justify-between lg:py-10">
           <div className="pointer-events-none absolute -left-24 -top-32 h-80 w-80 rounded-full bg-teal-500/20 blur-3xl" />
@@ -208,7 +208,7 @@ export function SetupScreen() {
                   en movimiento.
                 </span>
               </h1>
-              <p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-300/90 sm:text-[15px]">
+              <p className="mt-4 max-w-lg text-sm leading-relaxed text-neutral-300 sm:text-[15px]">
                 Escanea, suma y resta con precisión quirúrgica. Varios operarios, una sola
                 verdad. Sin señal no se detiene: se sincroniza cuando vuelve la conexión.
               </p>
@@ -220,13 +220,13 @@ export function SetupScreen() {
                 return (
                   <div
                     key={feature.title}
-                    className="rounded-2xl border border-white/10 bg-white/[0.035] p-3.5 backdrop-blur-sm"
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 backdrop-blur-sm"
                   >
                     <div className="flex items-center gap-2 text-teal-200">
                       <Icon className="h-4 w-4" />
                       <p className="text-xs font-bold">{feature.title}</p>
                     </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{feature.text}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-neutral-400">{feature.text}</p>
                   </div>
                 );
               })}
@@ -236,7 +236,7 @@ export function SetupScreen() {
           <div className="relative mt-10 hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] to-white/[0.02] p-4 backdrop-blur-md lg:block">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-400">
                   Sesión en vivo
                 </p>
                 <p className="mt-1 text-sm font-bold">Conteo Mueble A</p>
@@ -246,16 +246,16 @@ export function SetupScreen() {
               </Badge>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2">
-              <div className="rounded-xl bg-black/20 px-3 py-2">
-                <p className="text-[10px] text-slate-400">Unidades</p>
+              <div className="rounded-xl bg-black/35 px-3 py-2">
+                <p className="text-[10px] text-neutral-400">Unidades</p>
                 <p className="tabular text-lg font-bold text-teal-200">1.248</p>
               </div>
-              <div className="rounded-xl bg-black/20 px-3 py-2">
-                <p className="text-[10px] text-slate-400">SKUs</p>
+              <div className="rounded-xl bg-black/35 px-3 py-2">
+                <p className="text-[10px] text-neutral-400">SKUs</p>
                 <p className="tabular text-lg font-bold">312</p>
               </div>
-              <div className="rounded-xl bg-black/20 px-3 py-2">
-                <p className="text-[10px] text-slate-400">Cobertura</p>
+              <div className="rounded-xl bg-black/35 px-3 py-2">
+                <p className="text-[10px] text-neutral-400">Cobertura</p>
                 <p className="tabular text-lg font-bold text-emerald-300">86%</p>
               </div>
             </div>

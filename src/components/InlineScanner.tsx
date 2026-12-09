@@ -255,7 +255,7 @@ export function InlineScanner({
   return (
     <div
       className={cn(
-        'relative overflow-hidden rounded-2xl border-2 bg-slate-950 transition-colors duration-200',
+        'relative overflow-hidden rounded-2xl border-2 bg-black transition-colors duration-200',
         flashSignal?.kind === 'match'
           ? 'border-emerald-400 shadow-[0_0_0_4px_rgba(16,185,129,0.45)]'
           : flashSignal?.kind === 'ok'
@@ -274,7 +274,7 @@ export function InlineScanner({
 
       {/* Retícula con línea láser central al estilo lector de bodega */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="relative h-[62%] w-[84%] overflow-hidden rounded-xl border border-white/25 shadow-[0_0_0_9999px_rgba(2,6,23,0.36)]">
+        <div className="relative h-[62%] w-[84%] overflow-hidden rounded-xl border border-white/25 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)]">
           <div className="absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-rose-500/95 shadow-[0_0_10px_2px_rgba(244,63,94,0.75)]" />
           <span className="absolute -left-px -top-px h-4 w-4 rounded-tl-lg border-l-2 border-t-2 border-white/85" />
           <span className="absolute -right-px -top-px h-4 w-4 rounded-tr-lg border-r-2 border-t-2 border-white/85" />
@@ -289,7 +289,7 @@ export function InlineScanner({
           <button
             type="button"
             onClick={() => updatePaused(!paused)}
-            className="flex h-8 items-center gap-1 rounded-full bg-slate-950/65 px-2.5 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-slate-950/85"
+            className="flex h-8 items-center gap-1 rounded-full bg-black/70 px-2.5 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-black/90"
             aria-label={paused ? 'Reanudar cámara' : 'Pausar cámara'}
           >
             {paused ? <Play className="h-3.5 w-3.5 text-emerald-300" /> : <Pause className="h-3.5 w-3.5" />}
@@ -298,7 +298,7 @@ export function InlineScanner({
           <button
             type="button"
             onClick={() => setFacing((value) => (value === 'environment' ? 'user' : 'environment'))}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-950/65 text-white backdrop-blur transition hover:bg-slate-950/85"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur transition hover:bg-black/90"
             aria-label="Cambiar cámara"
             title="Cambiar cámara"
           >
@@ -313,8 +313,8 @@ export function InlineScanner({
             className={cn(
               'flex h-8 w-8 items-center justify-center rounded-full backdrop-blur transition',
               torchOn
-                ? 'bg-amber-300 text-slate-950 shadow-sm'
-                : 'bg-slate-950/65 text-white hover:bg-slate-950/85',
+                ? 'bg-amber-300 text-neutral-950 shadow-sm'
+                : 'bg-black/70 text-white hover:bg-black/90',
             )}
             aria-label={torchOn ? 'Apagar linterna' : 'Encender linterna'}
             title={torchOn ? 'Apagar linterna' : 'Encender linterna'}
@@ -322,7 +322,7 @@ export function InlineScanner({
             {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
           </button>
         ) : wakeLockActive ? (
-          <span className="rounded-full bg-slate-950/55 px-2 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
+          <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur">
             Activa
           </span>
         ) : null}
@@ -335,7 +335,7 @@ export function InlineScanner({
           className={cn(
             'pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold shadow-lg backdrop-blur-md',
             (flashSignal.kind === 'ok' || flashSignal.kind === 'match') && 'bg-emerald-600/95 text-white',
-            (flashSignal.kind === 'warn' || flashSignal.kind === 'over') && 'bg-amber-500/95 text-slate-950',
+            (flashSignal.kind === 'warn' || flashSignal.kind === 'over') && 'bg-amber-500/95 text-neutral-950',
             flashSignal.kind === 'error' && 'bg-rose-600/95 text-white',
           )}
         >
@@ -349,11 +349,11 @@ export function InlineScanner({
       ) : null}
 
       {status !== 'running' ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/80 px-5 text-center text-white">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-5 text-center text-white">
           {status === 'starting' ? <RefreshCw className="h-6 w-6 animate-spin text-teal-300" /> : null}
           {status === 'paused' ? <Pause className="h-6 w-6 text-amber-300" /> : null}
           {status === 'error' ? <CameraOff className="h-6 w-6 text-amber-300" /> : null}
-          <p className="max-w-xs text-[11px] leading-relaxed text-slate-200">
+          <p className="max-w-xs text-[11px] leading-relaxed text-neutral-200">
             {status === 'starting' ? 'Activando cámara…' : status === 'paused' ? 'Cámara en pausa' : error}
           </p>
           {status === 'paused' ? (

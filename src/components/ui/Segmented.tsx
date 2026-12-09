@@ -27,7 +27,7 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-xl border border-line bg-surface-2 p-0.5',
+        'inline-flex items-center gap-0.5 rounded-xl border border-line bg-surface-2 p-0.5 dark:border-[#4b4b58] dark:bg-[#111114]',
         className,
       )}
     >
@@ -42,9 +42,11 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               'inline-flex items-center justify-center gap-1.5 rounded-[10px] font-semibold transition',
-              size === 'sm' ? 'h-8 px-2.5 text-[11px]' : 'h-9 px-3 text-xs',
+              size === 'sm'
+                ? 'h-8 px-2.5 text-[11px] lg:h-10 lg:px-3.5 lg:text-sm'
+                : 'h-9 px-3 text-xs lg:h-11 lg:px-4 lg:text-[15px]',
               active
-                ? 'bg-surface text-ink shadow-sm'
+                ? 'bg-surface text-ink shadow-sm dark:bg-[#33333d] dark:ring-1 dark:ring-white/10'
                 : 'text-muted hover:text-ink',
             )}
           >

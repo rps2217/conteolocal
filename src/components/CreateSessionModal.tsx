@@ -130,7 +130,7 @@ export function CreateSessionModal({
     >
       <div className="space-y-4">
         {error ? (
-          <div className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger">
+          <div className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] text-danger lg:px-4 lg:py-3 lg:text-sm">
             {error}
           </div>
         ) : null}
@@ -141,32 +141,32 @@ export function CreateSessionModal({
           onChange={(event) => setName(event.target.value)}
           placeholder="Ej. Conteo bodega central · diciembre"
           autoFocus
-          icon={<CalendarClock className="h-4 w-4" />}
+          icon={<CalendarClock className="h-4 w-4 lg:h-5 lg:w-5" />}
         />
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 lg:gap-4">
           <Input
             label="Ubicación / bodega"
             value={location}
             onChange={(event) => setLocation(event.target.value)}
             placeholder="Ej. Bodega central"
-            icon={<MapPin className="h-4 w-4" />}
+            icon={<MapPin className="h-4 w-4 lg:h-5 lg:w-5" />}
           />
           <Input
             label="Alcance (opcional)"
             value={scope}
             onChange={(event) => setScope(event.target.value)}
             placeholder="Ej. Mueble A, categoría, texto…"
-            icon={<Layers className="h-4 w-4" />}
+            icon={<Layers className="h-4 w-4 lg:h-5 lg:w-5" />}
             hint="Filtra el catálogo por ubicación, categoría o nombre. Vacío = todo."
           />
         </div>
 
         {locations.length > 0 || categories.length > 0 ? (
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 lg:space-y-2">
             {locations.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+              <div className="flex flex-wrap items-center gap-1 lg:gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
                   Ubicaciones
                 </span>
                 {locations.map((value) => (
@@ -178,7 +178,7 @@ export function CreateSessionModal({
                       if (!location) setLocation(value);
                     }}
                     className={cn(
-                      'rounded-md border px-1.5 py-0.5 text-[10px] transition',
+                      'rounded-md border px-1.5 py-0.5 text-[10px] transition lg:px-2.5 lg:py-1 lg:text-xs',
                       scope === value
                         ? 'border-brand/40 bg-brand-soft text-brand-strong dark:text-brand'
                         : 'border-line bg-surface-2 text-muted hover:text-ink',
@@ -190,8 +190,8 @@ export function CreateSessionModal({
               </div>
             ) : null}
             {categories.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+              <div className="flex flex-wrap items-center gap-1 lg:gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted lg:text-xs">
                   Categorías
                 </span>
                 {categories.map((value) => (
@@ -200,7 +200,7 @@ export function CreateSessionModal({
                     type="button"
                     onClick={() => setScope(value)}
                     className={cn(
-                      'rounded-md border px-1.5 py-0.5 text-[10px] transition',
+                      'rounded-md border px-1.5 py-0.5 text-[10px] transition lg:px-2.5 lg:py-1 lg:text-xs',
                       scope === value
                         ? 'border-brand/40 bg-brand-soft text-brand-strong dark:text-brand'
                         : 'border-line bg-surface-2 text-muted hover:text-ink',
@@ -214,31 +214,31 @@ export function CreateSessionModal({
           </div>
         ) : null}
 
-         <div className="rounded-2xl border border-line bg-surface-2 p-3">
+         <div className="rounded-2xl border border-line bg-surface-2 p-3 lg:p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <PackageSearch className="h-4 w-4 text-brand" />
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink lg:text-sm">
+              <PackageSearch className="h-4 w-4 text-brand lg:h-5 lg:w-5" />
               Productos en alcance
             </div>
             <Badge tone="brand">{formatNumber(scoped.length)} SKU</Badge>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-2 text-center">
-            <div className="rounded-xl border border-line bg-surface px-2 py-1.5">
-              <p className="text-[10px] uppercase tracking-wide text-muted">Con stock teórico</p>
-              <p className="tabular text-sm font-bold text-ink">{formatNumber(withStock.length)}</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-center lg:mt-3 lg:gap-3">
+            <div className="rounded-xl border border-line bg-surface px-2 py-1.5 lg:py-2.5">
+              <p className="text-[10px] uppercase tracking-wide text-muted lg:text-xs">Con stock teórico</p>
+              <p className="tabular text-sm font-bold text-ink lg:text-lg">{formatNumber(withStock.length)}</p>
             </div>
-            <div className="rounded-xl border border-line bg-surface px-2 py-1.5">
-              <p className="text-[10px] uppercase tracking-wide text-muted">Unidades teóricas</p>
-              <p className="tabular text-sm font-bold text-ink">{formatNumber(expectedTotal)}</p>
+            <div className="rounded-xl border border-line bg-surface px-2 py-1.5 lg:py-2.5">
+              <p className="text-[10px] uppercase tracking-wide text-muted lg:text-xs">Unidades teóricas</p>
+              <p className="tabular text-sm font-bold text-ink lg:text-lg">{formatNumber(expectedTotal)}</p>
             </div>
           </div>
         </div>
 
         <div>
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
             Modalidad
           </p>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-2 sm:grid-cols-2 lg:gap-3">
             {(
               [
                 {
@@ -263,17 +263,17 @@ export function CreateSessionModal({
                   type="button"
                   onClick={() => setMode(option.value)}
                   className={cn(
-                    'rounded-xl border p-3 text-left transition',
+                    'rounded-xl border p-3 text-left transition lg:p-4',
                     active
                       ? 'border-brand/50 bg-brand-soft/60 ring-1 ring-brand/20'
                       : 'border-line bg-surface hover:bg-surface-2',
                   )}
                 >
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                    <Icon className={cn('h-3.5 w-3.5', active ? 'text-brand' : 'text-muted')} />
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-ink lg:text-base">
+                    <Icon className={cn('h-3.5 w-3.5 lg:h-4.5 lg:w-4.5', active ? 'text-brand' : 'text-muted')} />
                     {option.title}
                   </span>
-                  <span className="mt-1 block text-[11px] leading-relaxed text-muted">
+                  <span className="mt-1 block text-[11px] leading-relaxed text-muted lg:text-sm">
                     {option.description}
                   </span>
                 </button>
@@ -283,7 +283,7 @@ export function CreateSessionModal({
         </div>
 
         <label className="block">
-          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
             Notas (opcional)
           </span>
           <textarea
@@ -291,7 +291,7 @@ export function CreateSessionModal({
             onChange={(event) => setNotes(event.target.value)}
             rows={2}
             placeholder="Instrucciones para el equipo, turno, responsable…"
-            className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+            className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand/70 focus:ring-2 focus:ring-brand/25 dark:border-[#525260] dark:bg-[#101013] lg:px-4 lg:py-2.5 lg:text-base"
           />
         </label>
       </div>
