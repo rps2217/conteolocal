@@ -365,11 +365,42 @@ class AppStore {
     const { config } = this.state;
     if (config.demo) throw new Error('Estás en modo demo. Conecta Google Sheets para sincronizar.');
     if (!config.apiUrl) throw new Error('Configura la URL de Apps Script en Ajustes.');
-    const targetSheet = sheetOverride ?? config.catalogSheet;
-    const { products: fetchedProducts, info } = await fetchCatalog(
+    const rawTarget = sheetOverride ?? config.catalogSheet;
+    const isInternalSheetName = (name: string) =>
+      name.startsWith('CONTEO_') || name.startsWith('_');
+    const targetSheet = isInternalSheetName(rawTarget) ? '' : rawTarget;
+
+    let response = await fetchCatalog(
       { url: config.apiUrl, token: config.token },
       targetSheet,
     );
+
+    if (
+      (isInternalSheetName(response.info.sheet) || response.products.length === 0) &&
+      targetSheet !== 'CONTEOPRO_CATALOGO'
+    ) {
+      const cloudFallback = await fetchCatalog(
+        { url: config.apiUrl, token: config.token },
+        'CONTEOPRO_CATALOGO',
+      );
+      if (
+        !isInternalSheetName(cloudFallback.info.sheet) &&
+        cloudFallback.products.length > 0
+      ) {
+        response = cloudFallback;
+      }
+    }
+
+    const { products: fetchedProducts, info } = response;
+    if (isInternalSheetName(info.sheet)) {
+      if (isInternalSheetName(config.catalogSheet)) {
+        this.updateConfig({ catalogSheet: '' });
+      }
+      throw new Error(
+        'Aún no hay un catálogo publicado en Google Sheets (CONTEOPRO_CATALOGO). Súbelo primero desde el escritorio.',
+      );
+    }
+
     const aliases = await metaGet<Record<string, string[]>>('catalogAliases', {});
     const products = fetchedProducts.map((product) => ({
       ...product,

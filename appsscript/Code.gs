@@ -273,17 +273,31 @@ function listSheets_(spreadsheet) {
 
 function getCatalog_(spreadsheet, requestedSheet) {
   var sheet = null;
-  if (requestedSheet) sheet = spreadsheet.getSheetByName(requestedSheet);
-  if (!sheet && !requestedSheet) {
+  if (requestedSheet && !isInternalSheet_(requestedSheet)) {
+    sheet = spreadsheet.getSheetByName(requestedSheet);
+  }
+  if (!sheet) {
     sheet = spreadsheet.getSheetByName('CONTEOPRO_CATALOGO');
   }
   if (!sheet) {
     var candidates = spreadsheet.getSheets().filter(function (item) {
       return !isInternalSheet_(item.getName()) && item.getLastRow() >= 1;
     });
-    sheet = candidates.length ? candidates[0] : spreadsheet.getSheets()[0];
+    sheet = candidates.length ? candidates[0] : null;
   }
-  if (!sheet) throw new Error('La planilla no tiene hojas disponibles.');
+  if (!sheet) {
+    return {
+      ok: true,
+      sheet: 'CONTEOPRO_CATALOGO',
+      headers: [],
+      mapping: emptyMapping_(),
+      total: 0,
+      products: [],
+      fetchedAt: Date.now(),
+      version: 0,
+      publishedAt: 0,
+    };
+  }
 
   var values = sheet.getDataRange().getDisplayValues();
   var catalogMeta = getCatalogMetaValues_(spreadsheet, sheet.getName());

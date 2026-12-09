@@ -212,8 +212,13 @@ export function SettingsScreen() {
     setError(null);
     setSyncing(true);
     try {
-      persist();
-      const info = await store.syncCatalog();
+      const sanitizedSheet =
+        draft.catalogSheet.startsWith('CONTEO_') || draft.catalogSheet.startsWith('_')
+          ? ''
+          : draft.catalogSheet;
+      persist({ catalogSheet: sanitizedSheet });
+      const info = await store.syncCatalog(sanitizedSheet || undefined);
+      setDraft((current) => ({ ...current, catalogSheet: info.sheet }));
       toast.success('Catálogo actualizado', `${info.total} productos desde ${info.sheet}.`);
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);
@@ -385,7 +390,7 @@ export function SettingsScreen() {
         url: draft.apiUrl.trim(),
         token: draft.token.trim(),
       };
-      if (!config.demo && connection.url && connection.token) {
+      if (!config.demo && connection.url) {
         try {
           const current = await fetchCatalogMeta(connection, 'CONTEOPRO_CATALOGO');
           if (current.total > 0) {
@@ -416,7 +421,7 @@ export function SettingsScreen() {
         duplicateSkus: result.duplicateSkus,
       };
       await store.importLocalCatalog(result.products, info);
-      if (!config.demo && connection.url && connection.token) {
+      if (!config.demo && connection.url) {
         // Usa el formulario actual, aunque el usuario todavía no haya
         // pulsado «Guardar conexión».
         store.updateConfig({
@@ -441,14 +446,15 @@ export function SettingsScreen() {
           source: 'excel-cloud',
         });
         store.updateConfig({ catalogSheet: cloudInfo.sheet });
+        setDraft((current) => ({ ...current, catalogSheet: cloudInfo.sheet }));
       }
       toast.success(
         'Catálogo Excel cargado',
-        connection.url && connection.token
+        !config.demo && connection.url
           ? `${result.products.length} productos publicados y verificados. Ya están disponibles en tus otros equipos.`
           : config.demo
             ? `${result.products.length} productos locales. Sal del modo demo para publicarlos en la nube.`
-            : `${result.products.length} productos locales. Guarda la URL y el token para publicarlos en la nube.`,
+            : `${result.products.length} productos locales. Configura la URL de Apps Script para publicarlos en la nube.`,
       );
       if (result.emptyStockRows) {
         toast.warning(
@@ -889,7 +895,7 @@ export function SettingsScreen() {
                 <strong className="text-ink">Descripción</strong>,{' '}
                 <strong className="text-ink">Proveedor</strong> y{' '}
                 <strong className="text-ink">Stock</strong>. La columna A puede estar vacía. Con
-                URL y token guardados, el archivo se publica automáticamente para los móviles.
+                la conexión a Google Sheets configurada, el archivo se publica automáticamente para los móviles.
               </p>
             </div>
             <Button
