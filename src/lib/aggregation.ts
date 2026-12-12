@@ -130,6 +130,9 @@ export function buildReconciliation(input: {
       sku,
       name: product?.name ?? totals?.name ?? sku,
       barcode: product?.barcodes[0] ?? totals?.barcode ?? '',
+      provider: product?.provider,
+      category: product?.category,
+      location: product?.location,
       expected,
       movements: movementQty,
       effectiveExpected,
@@ -181,8 +184,11 @@ export function filterReconciliation(
   rows: ReconciliationRow[],
   filter: 'todos' | ReconStatus | 'diferencias' | 'sin_contar',
   query = '',
+  facets?: { provider?: string; location?: string },
 ): ReconciliationRow[] {
   const term = query.trim().toLowerCase();
+  const providerFilter = facets?.provider?.trim() || '';
+  const locationFilter = facets?.location?.trim() || '';
   return rows.filter((row) => {
     if (filter === 'diferencias' && (row.status === 'ok' || row.status === 'pendiente')) {
       return false;
@@ -191,8 +197,12 @@ export function filterReconciliation(
     if (filter !== 'todos' && filter !== 'diferencias' && filter !== 'sin_contar') {
       if (row.status !== filter) return false;
     }
+    if (providerFilter && (row.provider ?? '') !== providerFilter) return false;
+    if (locationFilter && (row.location ?? '') !== locationFilter) return false;
     if (!term) return true;
-    return `${row.sku} ${row.name} ${row.barcode}`.toLowerCase().includes(term);
+    return `${row.sku} ${row.name} ${row.barcode} ${row.provider ?? ''} ${row.location ?? ''}`
+      .toLowerCase()
+      .includes(term);
   });
 }
 

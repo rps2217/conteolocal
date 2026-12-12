@@ -298,6 +298,28 @@ test('filterReconciliation filtra por estado, diferencias y texto', () => {
   assert.equal(filterReconciliation(result.rows, 'todos', 'paracetamol')[0]?.sku, 'P-1');
 });
 
+test('filterReconciliation filtra por proveedor y ubicación', () => {
+  const withProviders: CatalogProduct[] = [
+    { ...PRODUCTS[0], provider: 'Lab Alfa' },
+    { ...PRODUCTS[1], provider: 'Lab Beta' },
+  ];
+  const result = buildReconciliation({
+    session: session(),
+    products: withProviders,
+    events: [event('1', 'P-1', 8, 1), event('2', 'P-2', 4, 2)],
+    movements: [],
+  });
+  assert.equal(
+    filterReconciliation(result.rows, 'todos', '', { provider: 'Lab Alfa' }).map((r) => r.sku).join(','),
+    'P-1',
+  );
+  assert.equal(
+    filterReconciliation(result.rows, 'todos', '', { location: 'Mueble B' }).map((r) => r.sku).join(','),
+    'P-2',
+  );
+  assert.equal(result.rows.find((r) => r.sku === 'P-1')?.provider, 'Lab Alfa');
+});
+
 test('formatDelta y movementLabel son estables para la UI', () => {
   assert.equal(formatDelta(3), '+3');
   assert.equal(formatDelta(-2), '-2');

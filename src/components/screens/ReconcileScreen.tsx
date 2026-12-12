@@ -7,10 +7,13 @@ import {
   Equal,
   FileSpreadsheet,
   Info,
+  Link2,
   ListFilter,
   Lock,
+  MessageSquareText,
   PackageSearch,
   Printer,
+  RefreshCw,
   Repeat2,
   RotateCcw,
   Scale,
@@ -23,15 +26,18 @@ import { Badge } from '../ui/Badge';
 import { StatCard } from '../ui/StatCard';
 import { Progress } from '../ui/Progress';
 import { SearchInput } from '../ui/SearchInput';
-import { Segmented } from '../ui/Segmented';
 import { EmptyState } from '../ui/EmptyState';
 import { QuantityModal, type QuantityTarget } from '../QuantityModal';
 import { MovementModal, type MovementDraft } from '../MovementModal';
+import { SkuReviewModal } from '../SkuReviewModal';
+import { ProductPicker } from '../ProductPicker';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
 import type { CatalogProduct, CountSession, ReconciliationRow, ReconStatus } from '../../types';
 import { buildReconciliation, filterReconciliation, formatDelta } from '../../lib/aggregation';
 import { downloadFile, formatDateTime, formatNumber, formatSigned, percent, safeFilename, toCsv } from '../../lib/format';
+import { exportReconciliationXlsx } from '../../lib/reports';
+import { go } from '../../lib/router';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
 import { canCloseSession, canManageConnection } from '../../lib/permissions';
@@ -50,13 +56,20 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
   const state = useApp();
   const confirm = useConfirm();
   const [filter, setFilter] = useState<Filter>('todos');
+  const [providerFilter, setProviderFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [onlyUnverified, setOnlyUnverified] = useState(false);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(60);
   const [quantityOpen, setQuantityOpen] = useState(false);
   const [quantityTarget, setQuantityTarget] = useState<QuantityTarget | null>(null);
   const [movementOpen, setMovementOpen] = useState(false);
   const [movementProduct, setMovementProduct] = useState<CatalogProduct | null>(null);
+  const [reviewRow, setReviewRow] = useState<ReconciliationRow | null>(null);
+  const [linkHallazgoRow, setLinkHallazgoRow] = useState<ReconciliationRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const [recounting, setRecounting] = useState(false);
 
   const sessionEvents = useMemo(
     () => state.events.filter((event) => event.sessionId === session.id),
@@ -96,12 +109,38 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
     return base;
   }, [rows]);
 
-  const filtered = useMemo(
-    () => filterReconciliation(rows, filter, query),
-    [rows, filter, query],
+  const sessionReviews = useMemo(
+    () => state.skuReviews[session.id] ?? {},
+    [state.skuReviews, session.id],
   );
+  const providers = useMemo(
+    () =>
+      [...new Set(rows.map((row) => row.provider).filter((value): value is string => Boolean(value)))]
+        .sort((a, b) => a.localeCompare(b, 'es')),
+    [rows],
+  );
+  const locations = useMemo(
+    () =>
+      [...new Set(rows.map((row) => row.location).filter((value): value is string => Boolean(value)))]
+        .sort((a, b) => a.localeCompare(b, 'es')),
+    [rows],
+  );
+  const verifiedCount = useMemo(
+    () => Object.values(sessionReviews).filter((rev) => rev?.verified).length,
+    [sessionReviews],
+  );
+
+  const filtered = useMemo(() => {
+    const base = filterReconciliation(rows, filter, query, {
+      provider: providerFilter,
+      location: locationFilter,
+    });
+    if (!onlyUnverified) return base;
+    return base.filter((row) => !sessionReviews[row.sku]?.verified);
+  }, [rows, filter, query, providerFilter, locationFilter, onlyUnverified, sessionReviews]);
   const visible = filtered.slice(0, limit);
   const differences = counts.faltante + counts.sobrante + counts.hallazgo;
+  const recountableCount = counts.faltante + counts.sobrante + counts.pendiente;
 
   const openQuantity = (row: ReconciliationRow) => {
     const product = productBySku.get(row.sku);
@@ -181,30 +220,41 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
         'SKU',
         'Producto',
         'Código',
+        'Proveedor',
+        'Ubicación',
         'Stock teórico',
         'Movimientos',
         'Teórico ajustado',
         'Contado',
         'Diferencia',
         'Estado',
+        'Verificado',
+        'Observación',
         'Operarios',
         'Eventos',
         'Última lectura',
       ],
-      rows.map((row) => [
-        row.sku,
-        row.name,
-        row.barcode,
-        row.expected,
-        row.movements,
-        row.effectiveExpected,
-        row.counted,
-        row.diff,
-        STATUS[row.status].label,
-        row.contributors.join(' | '),
-        row.events,
-        row.lastAt ? new Date(row.lastAt).toLocaleString('es-CL') : '',
-      ]),
+      rows.map((row) => {
+        const rev = sessionReviews[row.sku];
+        return [
+          row.sku,
+          row.name,
+          row.barcode,
+          row.provider ?? '',
+          row.location ?? '',
+          row.expected,
+          row.movements,
+          row.effectiveExpected,
+          row.counted,
+          row.diff,
+          STATUS[row.status].label,
+          rev?.verified ? 'Sí' : 'No',
+          rev?.note ?? '',
+          row.contributors.join(' | '),
+          row.events,
+          row.lastAt ? new Date(row.lastAt).toLocaleString('es-CL') : '',
+        ];
+      }),
     );
     downloadFile(
       `cuadratura-${safeFilename(session.code || session.name)}.csv`,
@@ -212,6 +262,39 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
       'text/csv;charset=utf-8',
     );
     toast.success('Cuadratura exportada', `${rows.length} SKU en CSV.`);
+  };
+
+  const exportExcel = async () => {
+    setExportingXlsx(true);
+    try {
+      await exportReconciliationXlsx(session, reconciliation, sessionReviews);
+      toast.success('Excel descargado', `${rows.length} SKU en hojas Resumen, Cuadratura y Diferencias.`);
+    } catch (caught) {
+      toast.error('No se pudo exportar Excel', caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
+  const createRecount = async () => {
+    if (recountableCount === 0) return;
+    const ok = await confirm({
+      title: 'Recontar diferencias',
+      message: `Se abrirá una nueva sesión enfocada en los ${recountableCount} SKU con diferencia o pendientes (faltantes, sobrantes y sin contar).`,
+      confirmLabel: 'Crear reconteo',
+      variant: 'default',
+    });
+    if (!ok) return;
+    setRecounting(true);
+    try {
+      const recount = await store.createRecountSession(session.id);
+      toast.success('Reconteo creado', `${recountableCount} SKU cargados en «${recount.name}».`);
+      go({ name: 'session', sessionId: recount.id, tab: 'count' });
+    } catch (caught) {
+      toast.error('No se pudo crear el reconteo', caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setRecounting(false);
+    }
   };
 
   const submitMovement = async (draft: MovementDraft) => {
@@ -346,6 +429,15 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5 lg:gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={exportingXlsx}
+              onClick={() => void exportExcel()}
+              icon={<FileSpreadsheet className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+            >
+              Excel
+            </Button>
             <Button size="sm" variant="secondary" onClick={exportCsv} icon={<Download className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
               CSV
             </Button>
@@ -358,6 +450,18 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             >
               Imprimir
             </Button>
+            {session.hasTheoretical && recountableCount > 0 ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={recounting}
+                onClick={() => void createRecount()}
+                icon={<RefreshCw className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+                title="Crear una sesión solo con los SKU que tienen diferencia o pendientes"
+              >
+                Recontar dif.
+              </Button>
+            ) : null}
             {session.status === 'open' ? (
               <Button size="sm" variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
                 Cerrar conteo
@@ -473,24 +577,67 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
           ))}
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <Segmented
-            ariaLabel="Vista"
-            value="tabla"
-            onChange={() => undefined}
-            options={[
-              { value: 'tabla', label: 'Vista de cuadratura' },
-            ]}
-            size="sm"
-            className="hidden sm:inline-flex"
-          />
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            {providers.length > 1 ? (
+              <select
+                value={providerFilter}
+                onChange={(event) => {
+                  setProviderFilter(event.target.value);
+                  setLimit(60);
+                }}
+                aria-label="Filtrar por proveedor"
+                className="h-9 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-brand dark:border-[#525260] lg:h-10 lg:text-sm"
+              >
+                <option value="">Todos los proveedores</option>
+                {providers.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {provider}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {locations.length > 1 ? (
+              <select
+                value={locationFilter}
+                onChange={(event) => {
+                  setLocationFilter(event.target.value);
+                  setLimit(60);
+                }}
+                aria-label="Filtrar por ubicación"
+                className="h-9 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-brand dark:border-[#525260] lg:h-10 lg:text-sm"
+              >
+                <option value="">Todas las ubicaciones</option>
+                {locations.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {verifiedCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setOnlyUnverified((current) => !current)}
+                className={cn(
+                  'inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition lg:h-10 lg:text-sm',
+                  onlyUnverified
+                    ? 'border-brand bg-brand-soft text-brand-strong dark:text-brand'
+                    : 'border-line bg-surface text-muted hover:text-ink',
+                )}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Solo sin verificar
+              </button>
+            ) : null}
+          </div>
           <SearchInput
             value={query}
             onChange={(value) => {
               setQuery(value);
               setLimit(60);
             }}
-            placeholder="Buscar SKU, producto o código…"
+            placeholder="Buscar SKU, producto, proveedor…"
             className="sm:max-w-xs lg:max-w-sm"
           />
         </div>
@@ -522,14 +669,31 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                 <tbody>
                   {visible.map((row) => {
                     const status = STATUS[row.status];
+                    const review = sessionReviews[row.sku];
                     return (
                       <tr key={row.sku} className="border-b border-line/70 text-[15px] hover:bg-surface-2/60">
-                        <td className="max-w-[300px] px-4 py-3.5">
-                          <p className="truncate font-semibold text-ink">{row.name}</p>
+                        <td className="max-w-[320px] px-4 py-3.5">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate font-semibold text-ink">{row.name}</p>
+                            {review?.verified ? (
+                              <span
+                                title="Verificado"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-success-soft px-1.5 py-0.5 text-[10px] font-bold text-success"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> OK
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-0.5 truncate font-mono text-xs text-muted">
                             {row.sku}
                             {row.barcode ? ` · ${row.barcode}` : ''}
+                            {row.provider ? ` · ${row.provider}` : ''}
                           </p>
+                          {review?.note ? (
+                            <p className="mt-1 truncate text-xs italic text-brand-strong dark:text-brand">
+                              Nota: {review.note}
+                            </p>
+                          ) : null}
                         </td>
                         <td className="tabular px-3 py-3.5 text-right text-muted">
                           {session.hasTheoretical ? formatNumber(row.expected) : '—'}
@@ -565,7 +729,19 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                           <Badge tone={status.tone}>{status.label}</Badge>
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="flex justify-end gap-1.5">
+                          <div className="flex justify-end gap-1">
+                            {row.status === 'hallazgo' ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={session.status === 'closed' || state.products.length === 0}
+                                onClick={() => setLinkHallazgoRow(row)}
+                                icon={<Link2 className="h-4 w-4" />}
+                                title="Asociar este hallazgo a un producto del catálogo"
+                              >
+                                Vincular
+                              </Button>
+                            ) : null}
                             <Button
                               size="sm"
                               variant="ghost"
@@ -584,6 +760,20 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                             >
                               Mov.
                             </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setReviewRow(row)}
+                              icon={
+                                <MessageSquareText
+                                  className={cn(
+                                    'h-4 w-4',
+                                    (review?.verified || review?.note) && 'text-brand',
+                                  )}
+                                />
+                              }
+                              title="Marcar como verificado o agregar nota"
+                            />
                           </div>
                         </td>
                       </tr>
@@ -596,15 +786,27 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             <div className="divide-y divide-line lg:hidden">
               {visible.map((row) => {
                 const status = STATUS[row.status];
+                const review = sessionReviews[row.sku];
                 return (
                   <div key={row.sku} className="p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-[13px] font-semibold text-ink">{row.name}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-[13px] font-semibold text-ink">{row.name}</p>
+                          {review?.verified ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+                          ) : null}
+                        </div>
                         <p className="truncate font-mono text-[10px] text-muted">
                           {row.sku}
                           {row.barcode ? ` · ${row.barcode}` : ''}
+                          {row.provider ? ` · ${row.provider}` : ''}
                         </p>
+                        {review?.note ? (
+                          <p className="mt-0.5 truncate text-[11px] italic text-brand-strong dark:text-brand">
+                            Nota: {review.note}
+                          </p>
+                        ) : null}
                       </div>
                       <Badge tone={status.tone} className="shrink-0">
                         {status.label}
@@ -663,6 +865,17 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                           : 'Sin lecturas'}
                       </p>
                       <div className="flex shrink-0 gap-1">
+                        {row.status === 'hallazgo' ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={session.status === 'closed' || state.products.length === 0}
+                            onClick={() => setLinkHallazgoRow(row)}
+                            icon={<Link2 className="h-3.5 w-3.5" />}
+                          >
+                            Vincular
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="secondary"
@@ -680,6 +893,20 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                         >
                           Mov.
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setReviewRow(row)}
+                          aria-label="Revisar o agregar nota"
+                          icon={
+                            <MessageSquareText
+                              className={cn(
+                                'h-3.5 w-3.5',
+                                (review?.verified || review?.note) && 'text-brand',
+                              )}
+                            />
+                          }
+                        />
                       </div>
                     </div>
                   </div>
@@ -779,6 +1006,45 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
         initialProduct={movementProduct}
         showExpected={!session.mode.includes('blind')}
         onSubmit={(draft) => void submitMovement(draft)}
+      />
+
+      <SkuReviewModal
+        open={Boolean(reviewRow)}
+        row={reviewRow}
+        review={reviewRow ? sessionReviews[reviewRow.sku] : undefined}
+        onClose={() => setReviewRow(null)}
+        onSave={(patch) => {
+          if (!reviewRow) return;
+          return store.setSkuReview(session.id, reviewRow.sku, patch);
+        }}
+      />
+
+      <ProductPicker
+        open={Boolean(linkHallazgoRow)}
+        onClose={() => setLinkHallazgoRow(null)}
+        products={state.products}
+        title="Vincular hallazgo a catálogo"
+        subtitle={
+          linkHallazgoRow
+            ? `Transfiere las ${formatNumber(linkHallazgoRow.counted)} u. de ${linkHallazgoRow.barcode || linkHallazgoRow.sku} y aprende el código.`
+            : undefined
+        }
+        scannedCode={linkHallazgoRow?.barcode || linkHallazgoRow?.sku.replace(/^NC-/i, '')}
+        showExpected={!session.mode.includes('blind')}
+        onSelect={(product) => {
+          if (!linkHallazgoRow) return;
+          void store
+            .resolveHallazgoToSku(session.id, linkHallazgoRow.sku, product)
+            .then(({ movedUnits, learnedCode }) => {
+              toast.success(
+                'Hallazgo vinculado',
+                `${formatNumber(movedUnits)} u. sumadas a ${product.name}${learnedCode ? ` · código ${learnedCode} aprendido` : ''}.`,
+              );
+            })
+            .catch((caught) =>
+              toast.error('No se pudo vincular', caught instanceof Error ? caught.message : String(caught)),
+            );
+        }}
       />
     </div>
   );

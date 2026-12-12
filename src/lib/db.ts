@@ -4,6 +4,7 @@ import type {
   CountEvent,
   CountSession,
   OutboxItem,
+  SkuReview,
   StockMovement,
 } from '../types';
 
@@ -184,6 +185,7 @@ export interface LocalSnapshot {
   catalogAt: number | null;
   lastSyncAt: number | null;
   catalogInfo: CatalogSyncInfo | null;
+  skuReviews: Record<string, Record<string, SkuReview>>;
 }
 
 export async function readSnapshot(): Promise<LocalSnapshot> {
@@ -197,6 +199,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     catalogAt,
     lastSyncAt,
     catalogInfo,
+    skuReviews,
   ] = await Promise.all([
     dbGetAll<CatalogProduct>('products'),
     dbGetAll<CountSession>('sessions'),
@@ -207,6 +210,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     metaGet<number | null>('catalogAt', null),
     metaGet<number | null>('lastSyncAt', null),
     metaGet<CatalogSyncInfo | null>('catalogInfo', null),
+    metaGet<Record<string, Record<string, SkuReview>>>('skuReviews', {}),
   ]);
   return {
     products,
@@ -218,6 +222,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     catalogAt,
     lastSyncAt,
     catalogInfo,
+    skuReviews,
   };
 }
 

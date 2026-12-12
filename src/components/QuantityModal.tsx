@@ -6,6 +6,7 @@ import { Keypad } from './ui/Keypad';
 import { Segmented } from './ui/Segmented';
 import { formatNumber } from '../lib/format';
 import { cn } from '../lib/cn';
+import { store, useApp } from '../store/appStore';
 
 export interface QuantityTarget {
   sku: string;
@@ -37,6 +38,7 @@ export function QuantityModal({
   onSet: (target: number) => void;
   onDelta: (delta: number) => void;
 }) {
+  const { config } = useApp();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [value, setValue] = useState('0');
   const [sign, setSign] = useState<1 | -1>(1);
@@ -46,13 +48,14 @@ export function QuantityModal({
 
   useEffect(() => {
     if (!open || !product) return;
+    const savedPerBox = config.boxSizeBySku?.[product.sku];
     setMode(initialMode);
     setSign(1);
     setPackMode(false);
     setBoxes('1');
-    setPerBox('12');
+    setPerBox(savedPerBox && savedPerBox > 0 ? String(savedPerBox) : '12');
     setValue(initialMode === 'set' ? String(Math.max(0, product.current)) : '1');
-  }, [open, product, initialMode]);
+  }, [open, product, initialMode, config.boxSizeBySku]);
 
   const quantity = useMemo(() => {
     if (packMode) {
@@ -101,6 +104,10 @@ export function QuantityModal({
 
   const apply = () => {
     if (!canApply) return;
+    if (packMode) {
+      const parsedPerBox = Math.floor(Number(perBox || '0'));
+      if (parsedPerBox > 0) store.saveBoxSize(product.sku, parsedPerBox);
+    }
     if (mode === 'set') onSet(quantity);
     else onDelta(sign * quantity);
     onClose();

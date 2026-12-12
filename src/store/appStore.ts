@@ -67,6 +67,7 @@ function emptyState(config: AppConfig): AppState {
     remoteRev: 0,
     catalogAt: null,
     catalogInfo: null,
+    skuReviews: {},
   };
 }
 
@@ -157,6 +158,7 @@ class AppStore {
         lastSyncAt: snapshot.lastSyncAt,
         catalogAt: snapshot.catalogAt,
         catalogInfo: snapshot.catalogInfo,
+        skuReviews: snapshot.skuReviews ?? {},
         online: navigator.onLine,
         phase: config.demo ? 'demo' : 'idle',
       };
@@ -506,6 +508,129 @@ class AppStore {
     };
     await this.persistSession(session);
     return session;
+  }
+
+  async createRecountSession(sourceSessionId: string): Promise<CountSession> {
+    const { config, products, sessions, events, movements } = this.state;
+    const source = sessions.find((item) => item.id === sourceSessionId && !item.deletedAt);
+    if (!source) throw new Error('La sesión origen no existe.');
+    const reconciliation = buildReconciliation({
+      session: source,
+      products,
+      events: events.filter((event) => event.sessionId === source.id),
+      movements: movements.filter((movement) => movement.sessionId === source.id),
+    });
+    const discrepancyRows = reconciliation.rows.filter(
+      (row) => row.status === 'faltante' || row.status === 'sobrante' || row.status === 'pendiente',
+    );
+    if (discrepancyRows.length === 0) {
+      throw new Error('No hay diferencias ni pendientes para recontar.');
+    }
+    const expected: Record<string, number> = {};
+    let expectedTotal = 0;
+    for (const row of discrepancyRows) {
+      const targetQty = Math.max(0, row.effectiveExpected);
+      expected[row.sku] = targetQty;
+      expectedTotal += targetQty;
+    }
+    const now = Date.now();
+    const recount: CountSession = {
+      id: uid('ses_'),
+      code: sessionCode(sessions.map((item) => item.code)),
+      name: `Reconteo · ${source.name}`.slice(0, 80),
+      mode: source.mode,
+      status: 'open',
+      location: source.location,
+      notes: `Reconteo de ${discrepancyRows.length} SKU con diferencia de «${source.name}» (#${source.code}).`,
+      createdAt: now,
+      createdBy: config.userName.trim() || 'Operador',
+      updatedAt: now,
+      expected,
+      expectedTotal,
+      hasTheoretical: source.hasTheoretical,
+      scopeLabel: `Diferencias (${discrepancyRows.length} SKU)`,
+    };
+    await this.persistSession(recount);
+    return recount;
+  }
+
+  async setSkuReview(
+    sessionId: string,
+    sku: string,
+    patch: { verified?: boolean; note?: string },
+  ): Promise<void> {
+    const currentAll = { ...this.state.skuReviews };
+    const sessionMap = { ...(currentAll[sessionId] ?? {}) };
+    const existing = sessionMap[sku] ?? { updatedAt: Date.now() };
+    const nextNote = patch.note !== undefined ? patch.note.trim() : existing.note;
+    const nextVerified = patch.verified !== undefined ? patch.verified : existing.verified;
+    if (!nextVerified && !nextNote) {
+      delete sessionMap[sku];
+    } else {
+      sessionMap[sku] = {
+        verified: nextVerified || undefined,
+        note: nextNote || undefined,
+        updatedAt: Date.now(),
+      };
+    }
+    if (Object.keys(sessionMap).length === 0) {
+      delete currentAll[sessionId];
+    } else {
+      currentAll[sessionId] = sessionMap;
+    }
+    await metaSet('skuReviews', currentAll);
+    this.set({ skuReviews: currentAll });
+  }
+
+  async resolveHallazgoToSku(
+    sessionId: string,
+    hallazgoSku: string,
+    targetProduct: CatalogProduct,
+  ): Promise<{ movedUnits: number; learnedCode: string | null }> {
+    const session = this.state.sessions.find((item) => item.id === sessionId);
+    if (!session || session.deletedAt) throw new Error('La sesión no existe.');
+    if (session.status === 'closed') throw new Error('Reabre la sesión para vincular hallazgos.');
+    const sessionEvents = this.state.events.filter(
+      (event) => event.sessionId === sessionId && event.sku === hallazgoSku,
+    );
+    const counted = sessionEvents.reduce((sum, event) => sum + event.delta, 0);
+    const rawBarcode =
+      sessionEvents.find((event) => event.barcode)?.barcode ||
+      hallazgoSku.replace(/^NC-/i, '').trim();
+    if (rawBarcode) {
+      await this.associateBarcode(targetProduct.sku, rawBarcode);
+    }
+    if (counted !== 0) {
+      await this.addCount({
+        sessionId,
+        sku: hallazgoSku,
+        skuName: `Hallazgo ${rawBarcode || hallazgoSku}`,
+        barcode: rawBarcode,
+        delta: -counted,
+        kind: 'adjust',
+        note: `Vinculado al SKU ${targetProduct.sku}`,
+      });
+      await this.addCount({
+        sessionId,
+        sku: targetProduct.sku,
+        skuName: targetProduct.name,
+        barcode: rawBarcode || targetProduct.barcodes[0] || targetProduct.sku,
+        delta: counted,
+        kind: 'adjust',
+        note: `Transferido desde hallazgo ${rawBarcode || hallazgoSku}`,
+      });
+    }
+    return { movedUnits: counted, learnedCode: rawBarcode || null };
+  }
+
+  saveBoxSize(sku: string, perBox: number): void {
+    const clean = Math.max(1, Math.min(10_000, Math.floor(perBox)));
+    if (!sku || !Number.isFinite(clean)) return;
+    const prev = this.state.config.boxSizeBySku ?? {};
+    if (prev[sku] === clean) return;
+    const entries = Object.entries({ ...prev, [sku]: clean });
+    const trimmed = Object.fromEntries(entries.slice(-500));
+    this.updateConfig({ boxSizeBySku: trimmed });
   }
 
   private async persistSession(session: CountSession, enqueue = true): Promise<void> {
@@ -998,11 +1123,12 @@ class AppStore {
       app: 'ConteoPro',
       version: 1,
       exportedAt: Date.now(),
-      config: { ...this.state.config, token: '' },
+      config: { ...this.state.config, token: '', adminPin: '' },
       products: snapshot.products,
       sessions: snapshot.sessions,
       events: snapshot.events,
       movements: snapshot.movements,
+      skuReviews: snapshot.skuReviews,
       meta: { remoteRev: snapshot.remoteRev, catalogAt: snapshot.catalogAt },
     };
   }
@@ -1030,10 +1156,13 @@ class AppStore {
     await metaSet('remoteRev', 0);
     await metaSet('lastSyncAt', null);
     await metaSet('catalogAt', parsed.meta?.catalogAt ?? null);
+    const reviews = parsed.skuReviews ?? {};
+    await metaSet('skuReviews', reviews);
     const mergedConfig: AppConfig = {
       ...this.state.config,
       ...(parsed.config ?? {}),
       token: this.state.config.token || parsed.config?.token || '',
+      adminPin: this.state.config.adminPin || '',
       onboarded: parsed.config?.onboarded ?? true,
     };
     saveConfig(mergedConfig);
@@ -1043,6 +1172,7 @@ class AppStore {
       sessions: parsed.sessions,
       events: parsed.events,
       movements: parsed.movements,
+      skuReviews: reviews,
       outboxCount: 0,
       remoteRev: 0,
       lastSyncAt: null,
@@ -1065,6 +1195,7 @@ class AppStore {
       sessions: [],
       events: [],
       movements: [],
+      skuReviews: {},
       outboxCount: 0,
       remoteRev: 0,
       lastSyncAt: null,

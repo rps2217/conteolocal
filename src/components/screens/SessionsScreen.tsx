@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   CheckCircle2,
   ClipboardList,
   CloudOff,
   Download,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FlaskConical,
   KeyRound,
   Layers,
@@ -36,9 +38,29 @@ import type { CountSession } from '../../types';
 import { downloadFile, formatNumber, percent, relativeTime } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { buildReconciliation } from '../../lib/aggregation';
-import { dimensionReportCsv, operatorReportCsv, reportFilename, sessionReportCsv } from '../../lib/reports';
+import {
+  dimensionReportCsv,
+  exportSessionsXlsx,
+  operatorReportCsv,
+  reportFilename,
+  sessionReportCsv,
+} from '../../lib/reports';
+import { toast } from '../../lib/toast';
 
 type Filter = 'abiertas' | 'cerradas' | 'todas';
+
+function monthKeyOf(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthLabelOf(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  if (!y || !m) return key;
+  return new Intl.DateTimeFormat('es-CL', { month: 'long', year: 'numeric' }).format(
+    new Date(y, m - 1, 1),
+  );
+}
 
 function sessionSummary(session: CountSession, events: ReturnType<typeof useApp>['events']) {
   const own = events.filter((event) => event.sessionId === session.id);
@@ -68,9 +90,24 @@ function sessionSummary(session: CountSession, events: ReturnType<typeof useApp>
 export function SessionsScreen() {
   const state = useApp();
   const [filter, setFilter] = useState<Filter>('abiertas');
+  const [monthFilter, setMonthFilter] = useState('');
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [reportsOpen, setReportsOpen] = useState(false);
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const reportsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!reportsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (reportsRef.current && !reportsRef.current.contains(event.target as Node)) {
+        setReportsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [reportsOpen]);
 
   const liveSessions = state.sessions.filter((session) => !session.deletedAt);
   const openSessions = liveSessions.filter((session) => session.status === 'open');
@@ -122,12 +159,44 @@ export function SessionsScreen() {
     );
   };
 
+  const exportAllExcel = async () => {
+    setExportingXlsx(true);
+    try {
+      await exportSessionsXlsx({
+        sessions: liveSessions,
+        products: state.products,
+        events: state.events,
+        movements: state.movements,
+      });
+      toast.success('Excel de reportes descargado', 'Incluye Sesiones, Operadores, Ubicaciones y Proveedores.');
+      setReportsOpen(false);
+    } catch (caught) {
+      toast.error('No se pudo exportar Excel', caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
+  const closedMonths = useMemo(() => {
+    const keys = new Set<string>();
+    for (const s of liveSessions) {
+      if (s.status === 'closed') {
+        keys.add(monthKeyOf(s.closedAt || s.updatedAt || s.createdAt));
+      }
+    }
+    return [...keys].sort((a, b) => b.localeCompare(a));
+  }, [liveSessions]);
+
   const sessions = useMemo(() => {
     const term = query.trim().toLowerCase();
     return [...liveSessions]
       .filter((session) => {
         if (filter === 'abiertas' && session.status !== 'open') return false;
         if (filter === 'cerradas' && session.status !== 'closed') return false;
+        if (monthFilter && (filter === 'cerradas' || filter === 'todas')) {
+          const refTs = session.closedAt || session.updatedAt || session.createdAt;
+          if (session.status === 'closed' && monthKeyOf(refTs) !== monthFilter) return false;
+        }
         if (!term) return true;
         const summary = sessionSummary(session, state.events);
         return `${session.name} ${session.code} ${session.location} ${session.notes} ${session.createdBy} ${
@@ -142,7 +211,7 @@ export function SessionsScreen() {
         const bAt = sessionSummary(b, state.events).lastAt || b.updatedAt;
         return bAt - aAt;
       });
-  }, [liveSessions, filter, query, state.events]);
+  }, [liveSessions, filter, monthFilter, query, state.events]);
 
   return (
     <AppShell
@@ -271,12 +340,15 @@ export function SessionsScreen() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
               ariaLabel="Filtrar sesiones"
               value={filter}
-              onChange={(next) => setFilter(next)}
+              onChange={(next) => {
+                setFilter(next);
+                if (next === 'abiertas') setMonthFilter('');
+              }}
               options={[
                 { value: 'abiertas', label: `Abiertas ${openSessions.length || ''}`.trim() },
                 {
@@ -294,28 +366,100 @@ export function SessionsScreen() {
             >
               Unirme por código
             </Button>
+            {(filter === 'cerradas' || filter === 'todas') && closedMonths.length > 1 ? (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5 dark:border-[#525260]">
+                <Calendar className="h-3.5 w-3.5 text-muted" />
+                <select
+                  value={monthFilter}
+                  onChange={(event) => setMonthFilter(event.target.value)}
+                  aria-label="Filtrar cerradas por mes"
+                  className="bg-transparent text-xs font-semibold text-ink outline-none lg:text-sm"
+                >
+                  <option value="">Todos los meses</option>
+                  {closedMonths.map((key) => (
+                    <option key={key} value={key}>
+                      {monthLabelOf(key)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
           </div>
+
+          <div className="flex items-center gap-2">
             <SearchInput
               value={query}
               onChange={setQuery}
               placeholder="Buscar por nombre, código, ubicación…"
-              className="sm:max-w-xs"
+              className="flex-1 sm:w-64"
             />
-            <div className="hidden flex-wrap gap-1.5 sm:flex">
-              <Button size="sm" variant="ghost" onClick={exportSessionReport} icon={<Download className="h-4 w-4" />}>
-                Sesiones CSV
+            <div ref={reportsRef} className="relative hidden sm:block">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setReportsOpen((prev) => !prev)}
+                icon={<Download className="h-4 w-4" />}
+                aria-expanded={reportsOpen}
+              >
+                Reportes
               </Button>
-              <Button size="sm" variant="ghost" onClick={exportOperatorReport} icon={<Users className="h-4 w-4" />}>
-                Operadores CSV
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => exportDimensionReport('location')} icon={<MapPin className="h-4 w-4" />}>
-                Ubicaciones CSV
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => exportDimensionReport('provider')} icon={<Layers className="h-4 w-4" />}>
-                Proveedores CSV
-              </Button>
+              {reportsOpen ? (
+                <div className="absolute right-0 top-11 z-30 w-60 rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-lift)] dark:border-[#525260]">
+                  <button
+                    type="button"
+                    disabled={exportingXlsx}
+                    onClick={() => void exportAllExcel()}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-brand-strong transition hover:bg-brand-soft dark:text-brand lg:text-sm"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                    <span>{exportingXlsx ? 'Generando Excel…' : 'Todo en Excel (.xlsx)'}</span>
+                  </button>
+                  <div className="my-1 border-t border-line" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportSessionReport();
+                      setReportsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-ink transition hover:bg-surface-2 lg:text-sm"
+                  >
+                    <ClipboardList className="h-4 w-4 text-muted" /> Sesiones (.csv)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportOperatorReport();
+                      setReportsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-ink transition hover:bg-surface-2 lg:text-sm"
+                  >
+                    <Users className="h-4 w-4 text-muted" /> Operadores (.csv)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportDimensionReport('location');
+                      setReportsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-ink transition hover:bg-surface-2 lg:text-sm"
+                  >
+                    <MapPin className="h-4 w-4 text-muted" /> Ubicaciones (.csv)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportDimensionReport('provider');
+                      setReportsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-ink transition hover:bg-surface-2 lg:text-sm"
+                  >
+                    <Layers className="h-4 w-4 text-muted" /> Proveedores (.csv)
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
+        </div>
 
         {sessions.length === 0 ? (
           <div className="rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)]">

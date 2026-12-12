@@ -71,6 +71,12 @@ export interface StockMovement {
   rev?: number;
 }
 
+export interface SkuReview {
+  verified?: boolean;
+  note?: string;
+  updatedAt: number;
+}
+
 export interface AppConfig {
   apiUrl: string;
   token: string;
@@ -88,6 +94,8 @@ export interface AppConfig {
   catalogSheet: string;
   demo: boolean;
   onboarded: boolean;
+  adminPin?: string;
+  boxSizeBySku?: Record<string, number>;
 }
 
 export interface CatalogSyncInfo {
@@ -130,6 +138,7 @@ export interface AppState {
   remoteRev: number;
   catalogAt: number | null;
   catalogInfo: CatalogSyncInfo | null;
+  skuReviews: Record<string, Record<string, SkuReview>>;
 }
 
 export type ReconStatus =
@@ -143,6 +152,9 @@ export interface ReconciliationRow {
   sku: string;
   name: string;
   barcode: string;
+  provider?: string;
+  category?: string;
+  location?: string;
   expected: number;
   movements: number;
   effectiveExpected: number;
@@ -184,5 +196,6 @@ export interface BackupFile {
   sessions: CountSession[];
   events: CountEvent[];
   movements: StockMovement[];
+  skuReviews?: Record<string, Record<string, SkuReview>>;
   meta?: { remoteRev?: number; catalogAt?: number | null };
 }

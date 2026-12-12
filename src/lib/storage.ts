@@ -22,6 +22,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   catalogSheet: '',
   demo: false,
   onboarded: false,
+  adminPin: '',
+  boxSizeBySku: {},
 };
 
 export function loadConfig(): AppConfig {

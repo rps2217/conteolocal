@@ -244,13 +244,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         note,
       });
       if (!event) return;
-      const total = (totals.get(meta.sku)?.qty ?? 0) + delta;
+      const prevQty = totals.get(meta.sku)?.qty ?? 0;
+      const total = prevQty + delta;
       const expected = expectedForSku(meta.sku);
       if (total <= 0) {
         if (activeSku === meta.sku) setActiveSku(null);
         notify('warn', `Quitado · ${meta.name}`);
       } else {
         setActiveSku(meta.sku);
+        const alreadyTag = prevQty > 0 && delta > 0 ? `antes ${formatNumber(prevQty)} → ${formatNumber(total)}` : formatNumber(total);
         if (expected !== undefined && expected > 0 && total === expected) {
           notify(
             'match',
@@ -264,7 +266,7 @@ export function CountScreen({ session }: { session: CountSession }) {
         } else {
           notify(
             delta > 0 ? 'ok' : 'warn',
-            `${formatDelta(delta)} · ${meta.name} (${formatNumber(total)})`,
+            `${formatDelta(delta)} · ${meta.name} (${alreadyTag})`,
           );
         }
       }
@@ -608,6 +610,31 @@ export function CountScreen({ session }: { session: CountSession }) {
               <Camera className="h-4 w-4 lg:h-5 lg:w-5" />
             </button>
           ) : null}
+
+          <button
+            type="button"
+            onClick={() => store.updateConfig({ askQuantityOnScan: !config.askQuantityOnScan })}
+            aria-label={config.askQuantityOnScan ? 'Cambiar a ráfaga +1' : 'Pedir cantidad al escanear'}
+            title={config.askQuantityOnScan ? 'Modo: pedir cantidad' : 'Modo: ráfaga +1'}
+            className={cn(
+              'inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition active:scale-95 sm:hidden',
+              config.askQuantityOnScan
+                ? 'border-brand/45 bg-brand-soft text-brand-strong dark:text-brand'
+                : 'border-line bg-surface-2 text-muted',
+            )}
+          >
+            {config.askQuantityOnScan ? (
+              <>
+                <Hash className="h-3.5 w-3.5" />
+                <span>Cant.</span>
+              </>
+            ) : (
+              <>
+                <Zap className="h-3.5 w-3.5 text-brand" />
+                <span>+1</span>
+              </>
+            )}
+          </button>
 
           <div ref={moreMenuRef} className="relative sm:hidden">
             <button

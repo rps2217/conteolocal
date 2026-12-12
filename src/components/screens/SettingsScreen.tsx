@@ -4,8 +4,9 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
-  CloudOff,
   Copy,
   Database,
   Download,
@@ -15,6 +16,7 @@ import {
   FlaskConical,
   KeyRound,
   Link2,
+  LockKeyhole,
   Moon,
   MonitorSmartphone,
   RefreshCw,
@@ -25,10 +27,10 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  Unlock,
   UserRound,
   Volume2,
   WifiOff,
-  Wrench,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
 import { Card, CardHeader } from '../ui/Card';
@@ -38,6 +40,7 @@ import { Toggle } from '../ui/Toggle';
 import { Segmented } from '../ui/Segmented';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
+import { AdminPinModal } from '../AdminPinModal';
 import { useApp, store } from '../../store/appStore';
 import {
   type CatalogMeta,
@@ -51,7 +54,7 @@ import {
   uploadCatalog,
   verifyCatalogPublication,
 } from '../../lib/api';
-import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
+import { copyText, downloadFile, formatDateTime, formatNumber, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
@@ -73,6 +76,8 @@ export function SettingsScreen() {
   const state = useApp();
   const confirm = useConfirm();
   const { config } = state;
+  const hasAdminPin = Boolean(config.adminPin && config.adminPin.trim().length >= 4);
+
   const [draft, setDraft] = useState({
     apiUrl: config.apiUrl,
     token: config.token,
@@ -95,8 +100,22 @@ export function SettingsScreen() {
   const [copyingScript, setCopyingScript] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+
+  const [advancedOpen, setAdvancedOpen] = useState(() => !config.apiUrl || !config.onboarded);
+  const [adminUnlocked, setAdminUnlocked] = useState(() => !hasAdminPin);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pendingAdminAction, setPendingAdminAction] = useState<'expand' | 'role' | null>(null);
+  const [newPinDraft, setNewPinDraft] = useState(config.adminPin ?? '');
+  const [dangerOpen, setDangerOpen] = useState(false);
+
   const fileRef = useRef<HTMLInputElement>(null);
   const excelRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setAdminUnlocked(!hasAdminPin);
+    setNewPinDraft(config.adminPin ?? '');
+  }, [hasAdminPin, config.adminPin]);
 
   useEffect(() => {
     const standalone =
@@ -151,6 +170,42 @@ export function SettingsScreen() {
     toast.success('Preferencias guardadas');
   };
 
+  const toggleAdvanced = () => {
+    if (advancedOpen) {
+      setAdvancedOpen(false);
+      return;
+    }
+    if (hasAdminPin && !adminUnlocked) {
+      setPendingAdminAction('expand');
+      setPinModalOpen(true);
+      return;
+    }
+    setAdvancedOpen(true);
+  };
+
+  const requestRoleUnlock = () => {
+    if (!hasAdminPin || adminUnlocked) return;
+    setPendingAdminAction('role');
+    setPinModalOpen(true);
+  };
+
+  const saveAdminPin = () => {
+    const clean = newPinDraft.replace(/\D/g, '').slice(0, 6);
+    if (clean && clean.length < 4) {
+      toast.warning('PIN muy corto', 'Usa entre 4 y 6 dígitos, o déjalo vacío para desactivar.');
+      return;
+    }
+    store.updateConfig({ adminPin: clean });
+    setNewPinDraft(clean);
+    if (clean) {
+      setAdminUnlocked(true);
+      toast.success('PIN de administrador guardado', 'Las opciones sensibles quedan protegidas.');
+    } else {
+      setAdminUnlocked(true);
+      toast.info('PIN de administrador desactivado');
+    }
+  };
+
   const testConnection = async () => {
     if (!canManageConnection(config.role)) {
       toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede gestionar la conexión.');
@@ -167,8 +222,7 @@ export function SettingsScreen() {
       try {
         catalog = await fetchCatalogMeta(connection, 'CONTEOPRO_CATALOGO');
       } catch {
-        // Un backend anterior puede no tener catalog_meta o la pestaña aún
-        // puede no existir. La conexión principal sigue siendo válida.
+        // Un backend anterior puede no tener catalog_meta.
       }
       try {
         setCatalogHistory(await fetchCatalogHistory(connection, 'CONTEOPRO_CATALOGO'));
@@ -403,8 +457,7 @@ export function SettingsScreen() {
             if (!proceed) return;
           }
         } catch {
-          // La publicación posterior mostrará el error si el backend aún no
-          // tiene catalog_meta o no está disponible.
+          // La publicación posterior mostrará el error si el backend no tiene catalog_meta.
         }
       }
       const info = {
@@ -422,8 +475,6 @@ export function SettingsScreen() {
       };
       await store.importLocalCatalog(result.products, info);
       if (!config.demo && connection.url) {
-        // Usa el formulario actual, aunque el usuario todavía no haya
-        // pulsado «Guardar conexión».
         store.updateConfig({
           apiUrl: connection.url,
           token: connection.token,
@@ -539,7 +590,7 @@ export function SettingsScreen() {
     <AppShell
       route={{ name: 'settings' }}
       title="Ajustes"
-      subtitle="Dispositivo, conexión a Google Sheets, escaneo y respaldos"
+      subtitle="Uso diario del equipo y configuración avanzada"
     >
       <div className="space-y-4 lg:space-y-5">
         {state.config.demo ? (
@@ -554,286 +605,114 @@ export function SettingsScreen() {
           </div>
         ) : null}
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
-          <Card>
-            <CardHeader
-              icon={<UserRound className="h-4 w-4" />}
-              title="Operario y dispositivo"
-              subtitle="Así se identifica cada lectura en la auditoría."
-            />
-            <div className="space-y-3.5 p-4 lg:p-6">
-              <Input
-                label="Tu nombre"
-                value={draft.userName}
-                onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
-                placeholder="Ej. María González"
-                icon={<UserRound className="h-4 w-4" />}
-              />
-              <Input
-                label="Nombre del equipo"
-                value={draft.deviceName}
-                onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
-                placeholder="Ej. PDA bodega 02"
-                icon={<Smartphone className="h-4 w-4" />}
-              />
-              <Select
-                label="Rol en ConteoPro"
-                value={draft.role}
-                onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
-                options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
-                  value,
-                  label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
-                }))}
-                hint="Se guarda en este dispositivo y controla las acciones administrativas."
-              />
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <p className="text-xs text-muted lg:text-sm">
-                  Se guarda sólo en este dispositivo y viaja con cada evento.
-                </p>
-                <Button size="sm" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
-                  Guardar
-                </Button>
-              </div>
-            </div>
-          </Card>
+        {/* USO DIARIO */}
+        <div className="space-y-4 lg:space-y-5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-muted lg:text-sm">
+              Uso diario
+            </h2>
+            <span className="text-xs text-muted lg:text-sm">
+              {formatNumber(state.products.length)} productos en catálogo
+            </span>
+          </div>
 
-          <Card>
-            <CardHeader
-              icon={<Sun className="h-4 w-4" />}
-              title="Apariencia y feedback"
-              subtitle="Optimizado para uso prolongado en bodega."
-            />
-            <div className="p-4 lg:p-6">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
-                Tema
-              </p>
-              <Segmented
-                value={config.theme}
-                onChange={(theme) => store.updateConfig({ theme })}
-                options={[
-                  { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
-                  { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
-                  { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
-                ]}
-                className="w-full [&>button]:flex-1"
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
+            <Card>
+              <CardHeader
+                icon={<UserRound className="h-4 w-4" />}
+                title="Operario y equipo"
+                subtitle="Así se identifica cada lectura en la auditoría."
+                action={<Badge tone="neutral">{ROLE_LABEL[config.role]}</Badge>}
               />
-              <div className="mt-2 divide-y divide-line">
-                <Toggle
-                  label="Sonido de confirmación"
-                  description="Un tono distinto por lectura correcta, advertencia o error."
-                  checked={config.sound}
-                  onChange={(sound) => store.updateConfig({ sound })}
-                  icon={<Volume2 className="h-4 w-4" />}
+              <div className="space-y-3.5 p-4 lg:p-6">
+                <Input
+                  label="Tu nombre"
+                  value={draft.userName}
+                  onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
+                  placeholder="Ej. María González"
+                  icon={<UserRound className="h-4 w-4" />}
                 />
-                <Toggle
-                  label="Vibración"
-                  description="Confirma cada escaneo con una vibración corta."
-                  checked={config.vibrate}
-                  onChange={(vibrate) => store.updateConfig({ vibrate })}
+                <Input
+                  label="Nombre del equipo"
+                  value={draft.deviceName}
+                  onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
+                  placeholder="Ej. PDA bodega 02"
                   icon={<Smartphone className="h-4 w-4" />}
                 />
-              </div>
-            </div>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader
-            icon={<Cloud className="h-4 w-4" />}
-            title="Conexión con Google Sheets"
-            subtitle="La URL /exec de Apps Script y el token protegen el acceso a tu planilla."
-            action={
-              <Badge tone={config.demo ? 'info' : config.apiUrl ? 'success' : 'warning'} dot>
-                {config.demo ? 'Demo' : config.apiUrl ? 'Configurada' : 'Sin configurar'}
-              </Badge>
-            }
-          />
-          <div className="grid gap-4 p-4 lg:grid-cols-2 lg:gap-5 lg:p-6">
-            <div className="space-y-3.5">
-              <Input
-                label="URL del Web App"
-                value={draft.apiUrl}
-                onChange={(event) => setDraft((current) => ({ ...current, apiUrl: event.target.value }))}
-                disabled={!canManageConnection(config.role)}
-                placeholder="https://script.google.com/macros/s/…/exec"
-                icon={<Link2 className="h-4 w-4" />}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                inputMode="url"
-              />
-              <Input
-                label="Token"
-                value={draft.token}
-                onChange={(event) => setDraft((current) => ({ ...current, token: event.target.value }))}
-                disabled={!canManageConnection(config.role)}
-                placeholder="Token generado por configurar()"
-                icon={<KeyRound className="h-4 w-4" />}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} disabled={!canManageConnection(config.role)} icon={<Cloud className="h-4 w-4" />}>
-                  Probar conexión
-                </Button>
-                <Button size="sm" loading={syncing} onClick={() => void syncCatalog()} icon={<RefreshCw className="h-4 w-4" />}>
-                  Sincronizar catálogo
-                </Button>
-              </div>
-              {error ? (
-                <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{error}</span>
-                </div>
-              ) : null}
-              {connectionInfo ? (
-                <div
-                  className={cn(
-                    'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs lg:text-sm',
-                    connectionInfo.supportsCatalogUpload
-                      ? 'border-success/25 bg-success-soft text-success'
-                      : 'border-warning/25 bg-warning-soft text-warning',
-                  )}
-                >
-                  <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
-                  <span className="truncate">
-                    {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
-                    {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
-                    {connectionInfo.catalog
-                      ? ` · catálogo: ${connectionInfo.catalog.total} productos`
-                      : ''}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="space-y-3.5">
-              {sheets.length > 0 ? (
-                <Select
-                  label="Pestaña del catálogo"
-                  value={draft.catalogSheet}
-                  onChange={(catalogSheet) => setDraft((current) => ({ ...current, catalogSheet }))}
-                  options={[
-                    { value: '', label: 'Detección automática' },
-                    ...sheets.map((sheet) => ({
-                      value: sheet.name,
-                      label: `${sheet.name} · ${sheet.rows} filas`,
-                    })),
-                  ]}
-                  hint="Se detectan SKU, código de barras, nombre y stock por encabezados."
-                />
-              ) : (
-                <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-4 py-5 text-center">
-                  <Database className="mx-auto h-6 w-6 text-muted" />
-                  <p className="mt-2 text-xs text-muted lg:text-sm">
-                    Prueba la conexión para listar las pestañas de tu planilla.
-                  </p>
-                </div>
-              )}
-              <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs text-muted lg:p-4 lg:text-sm">
-                <p className="font-semibold text-ink">¿Primera vez?</p>
-                <p className="mt-1 leading-relaxed">
-                  Instala el backend descargando el código y ejecuta{' '}
-                  <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> en Apps Script. Te
-                  mostrará el token y las instrucciones de implementación.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() => void copyScript()}
-                    loading={copyingScript}
-                    disabled={!canManageConnection(config.role)}
-                    icon={<Copy className="h-4 w-4" />}
-                  >
-                    Copiar Code.gs
+                {hasAdminPin && !adminUnlocked ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs lg:text-sm">
+                    <span className="text-muted">
+                      Rol protegido: <strong className="text-ink">{ROLE_LABEL[config.role]}</strong>
+                    </span>
+                    <Button size="sm" variant="ghost" onClick={requestRoleUnlock} icon={<LockKeyhole className="h-3.5 w-3.5" />}>
+                      Cambiar con PIN
+                    </Button>
+                  </div>
+                ) : (
+                  <Select
+                    label="Rol en ConteoPro"
+                    value={draft.role}
+                    onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
+                    options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
+                      value,
+                      label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
+                    }))}
+                  />
+                )}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-muted lg:text-sm">Se guarda localmente y viaja con cada lectura.</p>
+                  <Button size="sm" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
+                    Guardar
                   </Button>
-                  <a
-                    href={scriptUrl}
-                    download="Code.gs"
-                    aria-label="Descargar Code.gs para instalar el backend"
-                    className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
-                  >
-                    <Download className="h-4 w-4" />
-                    Descargar
-                  </a>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty || !canManageConnection(config.role)} icon={<Save className="h-4 w-4" />}>
-                  Guardar conexión
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void store.syncNow('manual')}
-                  disabled={!config.apiUrl || config.demo}
-                  icon={<RefreshCw className="h-4 w-4" />}
-                >
-                  Sincronizar ahora
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Card>
+            </Card>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
+            <Card>
+              <CardHeader
+                icon={<Sun className="h-4 w-4" />}
+                title="Apariencia y feedback"
+                subtitle="Optimizado para uso prolongado en bodega."
+              />
+              <div className="p-4 lg:p-6">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
+                  Tema
+                </p>
+                <Segmented
+                  value={config.theme}
+                  onChange={(theme) => store.updateConfig({ theme })}
+                  options={[
+                    { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
+                    { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
+                    { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
+                  ]}
+                  className="w-full [&>button]:flex-1"
+                />
+                <div className="mt-2 divide-y divide-line">
+                  <Toggle
+                    label="Sonido de confirmación"
+                    description="Un tono distinto por lectura correcta, advertencia o error."
+                    checked={config.sound}
+                    onChange={(sound) => store.updateConfig({ sound })}
+                    icon={<Volume2 className="h-4 w-4" />}
+                  />
+                  <Toggle
+                    label="Vibración"
+                    description="Confirma cada escaneo con una vibración corta."
+                    checked={config.vibrate}
+                    onChange={(vibrate) => store.updateConfig({ vibrate })}
+                    icon={<Smartphone className="h-4 w-4" />}
+                  />
+                </div>
+              </div>
+            </Card>
+          </div>
+
           <Card>
             <CardHeader
               icon={<SlidersHorizontal className="h-4 w-4" />}
               title="Escaneo y sincronización"
-              subtitle="Ajusta el comportamiento según tu equipo y tu red."
-            />
-            <div className="divide-y divide-line px-4 pb-4 lg:px-6 lg:pb-5">
-              <Toggle
-                label="Escaneo continuo"
-                description="Mantiene la cámara abierta para leer varios códigos seguidos."
-                checked={config.continuousScan}
-                onChange={(continuousScan) => store.updateConfig({ continuousScan })}
-                icon={<Eye className="h-4 w-4" />}
-              />
-              <Toggle
-                label="Modo conteo compacto"
-                description="En móvil prioriza visor, producto activo y ajuste rápido de unidades."
-                checked={config.simpleMode}
-                onChange={(simpleMode) => store.updateConfig({ simpleMode })}
-                icon={<ScanLine className="h-4 w-4" />}
-              />
-              <Toggle
-                label="Pedir cantidad al escanear"
-                description="Abre el teclado numérico tras cada código nuevo para ingresar bultos o cajas de una vez."
-                checked={config.askQuantityOnScan}
-                onChange={(askQuantityOnScan) => store.updateConfig({ askQuantityOnScan })}
-                icon={<SlidersHorizontal className="h-4 w-4" />}
-              />
-              <Toggle
-                label="Sincronización automática"
-                description="Envía cambios y trae novedades cada 25 segundos cuando hay conexión."
-                checked={config.autoSync}
-                onChange={(autoSync) => store.updateConfig({ autoSync })}
-                icon={<RefreshCw className="h-4 w-4" />}
-              />
-              <div className="py-3.5">
-                <Select
-                  label="Cámara preferida"
-                  value={config.cameraFacing}
-                  onChange={(value) =>
-                    store.updateConfig({ cameraFacing: value === 'user' ? 'user' : 'environment' })
-                  }
-                  options={[
-                    { value: 'environment', label: 'Trasera (recomendada para bodega)' },
-                    { value: 'user', label: 'Frontal' },
-                  ]}
-                />
-              </div>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader
-              icon={<WifiOff className="h-4 w-4" />}
-              title="Estado de la sincronización"
-              subtitle="Tus datos viven en el equipo hasta que se respaldan en la nube."
+              subtitle="Comportamiento del lector y respaldo en la nube."
               action={
                 <Badge
                   tone={state.syncError ? 'danger' : state.online ? 'success' : 'warning'}
@@ -843,297 +722,475 @@ export function SettingsScreen() {
                 </Badge>
               }
             />
-            <div className="space-y-3 p-4 lg:p-6">
-              <div className="grid grid-cols-2 gap-3 text-xs lg:text-sm">
-                <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 lg:px-4 lg:py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">En cola</p>
-                  <p className="tabular mt-1 text-xl font-bold text-ink lg:text-2xl">{state.outboxCount}</p>
-                </div>
-                <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 lg:px-4 lg:py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted lg:text-xs">Última sync</p>
-                  <p className="mt-1 text-sm font-semibold text-ink lg:text-base">
-                    {state.lastSyncAt ? formatDateTime(state.lastSyncAt) : 'Nunca'}
-                  </p>
+            <div className="grid gap-4 p-4 lg:grid-cols-2 lg:gap-6 lg:p-6">
+              <div className="divide-y divide-line">
+                <Toggle
+                  label="Escaneo continuo"
+                  description="Mantiene la cámara abierta para leer varios códigos seguidos."
+                  checked={config.continuousScan}
+                  onChange={(continuousScan) => store.updateConfig({ continuousScan })}
+                  icon={<Eye className="h-4 w-4" />}
+                />
+                <Toggle
+                  label="Modo conteo compacto"
+                  description="En móvil prioriza visor, producto activo y ajuste rápido."
+                  checked={config.simpleMode}
+                  onChange={(simpleMode) => store.updateConfig({ simpleMode })}
+                  icon={<ScanLine className="h-4 w-4" />}
+                />
+                <Toggle
+                  label="Pedir cantidad al escanear"
+                  description="Abre el teclado tras cada lectura para ingresar bultos o cajas."
+                  checked={config.askQuantityOnScan}
+                  onChange={(askQuantityOnScan) => store.updateConfig({ askQuantityOnScan })}
+                  icon={<SlidersHorizontal className="h-4 w-4" />}
+                />
+                <Toggle
+                  label="Sincronización automática"
+                  description="Envía y recibe cambios cada 25 segundos con conexión."
+                  checked={config.autoSync}
+                  onChange={(autoSync) => store.updateConfig({ autoSync })}
+                  icon={<RefreshCw className="h-4 w-4" />}
+                />
+                <div className="pt-3.5">
+                  <Select
+                    label="Cámara preferida"
+                    value={config.cameraFacing}
+                    onChange={(value) =>
+                      store.updateConfig({ cameraFacing: value === 'user' ? 'user' : 'environment' })
+                    }
+                    options={[
+                      { value: 'environment', label: 'Trasera (recomendada para bodega)' },
+                      { value: 'user', label: 'Frontal' },
+                    ]}
+                  />
                 </div>
               </div>
-              {state.syncError ? (
-                <p className="rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
-                  {state.syncError}
-                </p>
-              ) : (
-                <p className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs text-muted lg:text-sm">
-                  {state.outboxCount === 0
-                    ? 'No hay cambios pendientes. Todo está respaldado.'
-                    : `${state.outboxCount} cambio${state.outboxCount === 1 ? '' : 's'} esperando conexión.`}
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => void store.syncNow('manual')} disabled={config.demo} icon={<RefreshCw className="h-4 w-4" />}>
-                  Reintentar
-                </Button>
-                {state.syncError ? (
-                  <Button size="sm" variant="ghost" onClick={() => store.dismissSyncError()}>
-                    Descartar aviso
+
+              <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface-2 p-4">
+                <div className="space-y-3">
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Catálogo</p>
+                      <p className="tabular mt-0.5 text-lg font-bold text-ink">{formatNumber(state.products.length)}</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">En cola</p>
+                      <p className={cn('tabular mt-0.5 text-lg font-bold', state.outboxCount > 0 ? 'text-warning' : 'text-ink')}>
+                        {formatNumber(state.outboxCount)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Sesiones</p>
+                      <p className="tabular mt-0.5 text-lg font-bold text-ink">
+                        {formatNumber(state.sessions.filter((s) => !s.deletedAt).length)}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted lg:text-sm">
+                    Última sincronización:{' '}
+                    <strong className="text-ink">
+                      {state.lastSyncAt ? formatDateTime(state.lastSyncAt) : 'Nunca'}
+                    </strong>
+                    {state.catalogInfo?.sheet ? ` · ${state.catalogInfo.sheet}` : ''}
+                  </p>
+                  {state.syncError ? (
+                    <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span className="flex-1">{state.syncError}</span>
+                      <button type="button" onClick={() => store.dismissSyncError()} className="font-bold underline">
+                        Ocultar
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    onClick={() => void store.syncNow('manual')}
+                    disabled={!config.apiUrl || config.demo}
+                    icon={<RefreshCw className="h-4 w-4" />}
+                  >
+                    Sincronizar ahora
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={syncing}
+                    onClick={() => void syncCatalog()}
+                    disabled={!config.apiUrl || config.demo}
+                    icon={<Database className="h-4 w-4" />}
+                  >
+                    Actualizar catálogo
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {/* Instalación compacta */}
+          {installed ? (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-success/25 bg-success-soft px-4 py-2.5 text-xs text-success lg:text-sm">
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                ConteoPro ya está instalado como aplicación en este equipo.
+              </span>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-line bg-surface px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInstallOpen((prev) => !prev)}
+                  className="flex items-center gap-2 text-xs font-semibold text-ink lg:text-sm"
+                >
+                  <Smartphone className="h-4 w-4 text-brand" />
+                  <span>Instalar en móvil o PDA para uso sin señal</span>
+                  {installOpen ? <ChevronUp className="h-4 w-4 text-muted" /> : <ChevronDown className="h-4 w-4 text-muted" />}
+                </button>
+                {installPrompt ? (
+                  <Button size="sm" onClick={() => void installApp()} icon={<Download className="h-4 w-4" />}>
+                    Instalar app
                   </Button>
                 ) : null}
               </div>
+              {installOpen ? (
+                <div className="mt-2.5 space-y-1.5 border-t border-line pt-2.5 text-xs text-muted lg:text-sm">
+                  <p>{installHint}</p>
+                  <p>La cámara requiere HTTPS; en red local sin certificado usa pistola láser o ingreso manual.</p>
+                </div>
+              ) : null}
             </div>
-          </Card>
+          )}
         </div>
 
-        <Card>
-          <CardHeader
-            icon={<FileSpreadsheet className="h-4 w-4" />}
-            title="Cargar catálogo desde Excel"
-            subtitle="Importa tu archivo de stock directamente en este dispositivo."
-          />
-          <div className="space-y-4 p-4 lg:p-6">
-            <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3.5 text-xs text-muted lg:p-4 lg:text-[15px]">
-              <p className="font-bold text-ink">Formato compatible</p>
-              <p className="mt-1 leading-relaxed">
-                Se leen las columnas <strong className="text-ink">Código SKU</strong>,{' '}
-                <strong className="text-ink">Descripción</strong>,{' '}
-                <strong className="text-ink">Proveedor</strong> y{' '}
-                <strong className="text-ink">Stock</strong>. La columna A puede estar vacía. Con
-                la conexión a Google Sheets configurada, el archivo se publica automáticamente para los móviles.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                variant="secondary"
-                loading={syncing}
-                onClick={() => excelRef.current?.click()}
-                icon={<FileSpreadsheet className="h-4 w-4 lg:h-5 lg:w-5" />}
-              >
-                Seleccionar archivo Excel
-              </Button>
-              <input
-                ref={excelRef}
-                type="file"
-                accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (file) void importExcelCatalog(file);
-                }}
-              />
-            </div>
-            {state.catalogInfo ? (
-              <div className="space-y-1 text-xs text-muted lg:text-[15px]">
-                <p>
-                  Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong>{' '}
-                  · {state.catalogInfo.sheet}
-                </p>
-                <p>
-                  {state.catalogInfo.source === 'excel-cloud'
-                    ? 'Publicado en Sheets'
-                    : state.catalogInfo.source === 'sheets'
-                      ? 'Sincronizado desde Sheets'
-                    : state.catalogInfo.sheet === 'Demo'
-                      ? 'Solo local · modo demo'
-                      : 'Disponible localmente'}
-                  {state.catalogInfo.version ? ` · versión ${state.catalogInfo.version}` : ''}
-                  {state.catalogInfo.publishedAt ? ` · ${formatDateTime(state.catalogInfo.publishedAt)}` : ''}
-                </p>
-                {state.catalogInfo.duplicateSkus?.length ? (
-                  <p className="text-warning">
-                    {state.catalogInfo.duplicateSkus.length} SKU duplicados detectados en el origen.
-                  </p>
-                ) : null}
+        {/* CONFIGURACIÓN AVANZADA / ADMINISTRADOR */}
+        <Card className="overflow-hidden">
+          <button
+            type="button"
+            onClick={toggleAdvanced}
+            aria-expanded={advancedOpen}
+            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left transition hover:bg-surface-2/60 lg:px-6 lg:py-5"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink">
+                {hasAdminPin && !adminUnlocked ? (
+                  <LockKeyhole className="h-5 w-5 text-brand" />
+                ) : (
+                  <SlidersHorizontal className="h-5 w-5 text-brand" />
+                )}
               </div>
-            ) : null}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void exportLearnedBarcodes()}
-                icon={<Download className="h-4 w-4" />}
-              >
-                Exportar códigos aprendidos
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
-                onClick={() => void publishLearnedBarcodes()}
-                icon={<Cloud className="h-4 w-4" />}
-              >
-                Publicar códigos aprendidos
-              </Button>
+              <div>
+                <h2 className="text-sm font-bold tracking-tight text-ink lg:text-base">
+                  Configuración avanzada y administrador
+                </h2>
+                <p className="text-xs text-muted lg:text-sm">
+                  Conexión con Google Sheets, carga de Excel, PIN de seguridad y respaldos.
+                </p>
+              </div>
             </div>
-            {catalogHistory.length > 0 ? (
-              <div className="rounded-xl border border-line bg-surface-2 p-3.5 lg:p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold uppercase tracking-wide text-muted lg:text-sm">
-                    Historial en Sheets
-                  </p>
-                  <span className="text-xs text-muted lg:text-sm">{catalogHistory.length} versiones</span>
+            <div className="flex items-center gap-2">
+              {hasAdminPin ? (
+                <Badge tone={adminUnlocked ? 'success' : 'warning'} icon={adminUnlocked ? <Unlock className="h-3 w-3" /> : <LockKeyhole className="h-3 w-3" />}>
+                  {adminUnlocked ? 'Desbloqueado' : 'Con PIN'}
+                </Badge>
+              ) : null}
+              {advancedOpen ? (
+                <ChevronUp className="h-5 w-5 text-muted" />
+              ) : (
+                <ChevronDown className="h-5 w-5 text-muted" />
+              )}
+            </div>
+          </button>
+
+          {advancedOpen && (!hasAdminPin || adminUnlocked) ? (
+            <div className="space-y-5 border-t border-line p-4 lg:p-6">
+              {/* Seguridad con PIN */}
+              <div className="rounded-2xl border border-line bg-surface-2/70 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div className="space-y-1">
+                    <p className="flex items-center gap-2 text-sm font-bold text-ink">
+                      <ShieldCheck className="h-4 w-4 text-brand" />
+                      PIN de administrador (opcional)
+                    </p>
+                    <p className="text-xs text-muted lg:text-sm">
+                      Protege el cambio de rol, la conexión a Sheets y el borrado de datos en equipos compartidos.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={newPinDraft}
+                      onChange={(event) => setNewPinDraft(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      inputMode="numeric"
+                      type="password"
+                      placeholder="4–6 dígitos"
+                      aria-label="PIN de administrador"
+                      className="h-9 w-32 rounded-xl border border-line bg-surface px-3 text-center font-mono text-sm font-bold text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013] lg:h-10"
+                    />
+                    <Button size="sm" variant="secondary" onClick={saveAdminPin} icon={<Save className="h-4 w-4" />}>
+                      {newPinDraft ? 'Guardar PIN' : 'Quitar PIN'}
+                    </Button>
+                  </div>
                 </div>
-                <div className="mt-2.5 space-y-2">
-                  {catalogHistory.slice(0, 5).map((entry) => (
-                    <div key={entry.historySheet} className="flex items-center gap-2 text-xs lg:text-sm">
-                      <span className="min-w-0 flex-1 truncate text-muted">
-                        {formatDateTime(entry.publishedAt)} · {entry.total} productos
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!canManageConnection(config.role) || syncing}
-                        onClick={() => void restoreCatalogVersion(entry)}
-                      >
-                        Restaurar
+              </div>
+
+              {/* Conexión Google Sheets */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
+                    <Cloud className="h-4 w-4 text-brand" />
+                    Conexión con Google Sheets
+                  </h3>
+                  <Badge tone={config.demo ? 'info' : config.apiUrl ? 'success' : 'warning'} dot>
+                    {config.demo ? 'Demo' : config.apiUrl ? 'Configurada' : 'Sin configurar'}
+                  </Badge>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
+                  <div className="space-y-3">
+                    <Input
+                      label="URL del Web App"
+                      value={draft.apiUrl}
+                      onChange={(event) => setDraft((current) => ({ ...current, apiUrl: event.target.value }))}
+                      disabled={!canManageConnection(config.role)}
+                      placeholder="https://script.google.com/macros/s/…/exec"
+                      icon={<Link2 className="h-4 w-4" />}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      inputMode="url"
+                    />
+                    <Input
+                      label="Token"
+                      value={draft.token}
+                      onChange={(event) => setDraft((current) => ({ ...current, token: event.target.value }))}
+                      disabled={!canManageConnection(config.role)}
+                      placeholder="Token generado por configurar()"
+                      icon={<KeyRound className="h-4 w-4" />}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} disabled={!canManageConnection(config.role)} icon={<Cloud className="h-4 w-4" />}>
+                        Probar conexión
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty || !canManageConnection(config.role)} icon={<Save className="h-4 w-4" />}>
+                        Guardar conexión
                       </Button>
                     </div>
-                  ))}
+                    {error ? (
+                      <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>{error}</span>
+                      </div>
+                    ) : null}
+                    {connectionInfo ? (
+                      <div
+                        className={cn(
+                          'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs lg:text-sm',
+                          connectionInfo.supportsCatalogUpload
+                            ? 'border-success/25 bg-success-soft text-success'
+                            : 'border-warning/25 bg-warning-soft text-warning',
+                        )}
+                      >
+                        <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
+                        <span className="truncate">
+                          {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
+                          {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
+                          {connectionInfo.catalog ? ` · catálogo: ${connectionInfo.catalog.total} productos` : ''}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-3">
+                    {sheets.length > 0 ? (
+                      <Select
+                        label="Pestaña del catálogo"
+                        value={draft.catalogSheet}
+                        onChange={(catalogSheet) => setDraft((current) => ({ ...current, catalogSheet }))}
+                        options={[
+                          { value: '', label: 'Detección automática' },
+                          ...sheets.map((sheet) => ({
+                            value: sheet.name,
+                            label: `${sheet.name} · ${sheet.rows} filas`,
+                          })),
+                        ]}
+                        hint="Se detectan SKU, código de barras, nombre y stock por encabezados."
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-4 py-4 text-center">
+                        <Database className="mx-auto h-5 w-5 text-muted" />
+                        <p className="mt-1.5 text-xs text-muted lg:text-sm">
+                          Prueba la conexión para listar las pestañas de tu planilla.
+                        </p>
+                      </div>
+                    )}
+                    <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs text-muted lg:text-sm">
+                      <p className="font-semibold text-ink">Backend en Apps Script (Code.gs)</p>
+                      <p className="mt-1 leading-relaxed">
+                        Pega el código en tu planilla, ejecuta{' '}
+                        <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> y publícalo como aplicación web.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void copyScript()}
+                          loading={copyingScript}
+                          disabled={!canManageConnection(config.role)}
+                          icon={<Copy className="h-4 w-4" />}
+                        >
+                          Copiar Code.gs
+                        </Button>
+                        <a
+                          href={scriptUrl}
+                          download="Code.gs"
+                          aria-label="Descargar Code.gs para instalar el backend"
+                          className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
+                        >
+                          <Download className="h-4 w-4" />
+                          Descargar
+                        </a>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
-            ) : null}
-          </div>
-        </Card>
 
-        <Card>
-          <CardHeader
-            icon={<FileJson className="h-4 w-4" />}
-            title="Respaldo y datos"
-            subtitle="Descarga un respaldo completo o restaura en otro dispositivo."
-          />
-          <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-4 lg:p-6">
-            <Button variant="secondary" onClick={() => void exportBackup()} icon={<ArrowDownToLine className="h-4 w-4" />}>
-              Exportar respaldo JSON
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => fileRef.current?.click()}
-              icon={<ArrowUpFromLine className="h-4 w-4" />}
-            >
-              Restaurar respaldo
-            </Button>
-            <Button variant="secondary" onClick={() => void startDemo()} icon={<FlaskConical className="h-4 w-4" />}>
-              Cargar demo
-            </Button>
-            <Button variant="danger" onClick={() => void clearData()} icon={<Trash2 className="h-4 w-4" />}>
-              Borrar datos locales
-            </Button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void importBackup(file);
-              }}
-            />
-          </div>
-          <p className="px-4 pb-4 text-xs leading-relaxed text-muted lg:px-6 lg:pb-6 lg:text-sm">
-            El respaldo JSON incluye catálogo, sesiones, lecturas y movimientos. No incluye el token
-            de conexión por seguridad. Para respaldar en Google Sheets usa «Archivar» dentro de cada
-            sesión.
-          </p>
-        </Card>
-
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
-          <Card>
-            <CardHeader
-              icon={<Smartphone className="h-4 w-4" />}
-              title="Instalar en el móvil o PDA"
-              subtitle="Funciona como app, incluso sin señal."
-            />
-            <div className="space-y-3 p-4 text-xs text-muted lg:p-6 lg:text-[15px]">
-              {installed ? (
-                <div className="flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3.5 py-2.5 text-success">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
-                  <span className="font-semibold">ConteoPro ya está instalado como aplicación.</span>
+              {/* Catálogo Excel */}
+              <div className="space-y-3 border-t border-line pt-5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
+                  <FileSpreadsheet className="h-4 w-4 text-brand" />
+                  Cargar catálogo desde Excel
+                </h3>
+                <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3.5 text-xs text-muted lg:text-sm">
+                  Se leen <strong className="text-ink">Código SKU</strong>, <strong className="text-ink">Descripción</strong>, <strong className="text-ink">Proveedor</strong> y <strong className="text-ink">Stock</strong>. Al cargarlo con Google Sheets conectado, se publica automáticamente para los móviles.
                 </div>
-              ) : installPrompt ? (
-                <Button block onClick={() => void installApp()} icon={<Download className="h-4 w-4" />}>
-                  Instalar ConteoPro
-                </Button>
-              ) : null}
-              <p className="flex items-start gap-2.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
-                <span>{installHint}</span>
-              </p>
-              <p className="flex items-start gap-2.5">
-                <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
-                <span>
-                  La app guarda todo en IndexedDB. Si se corta la red, sigue contando y sincroniza al
-                  volver.
-                </span>
-              </p>
-              <p className="flex items-start gap-2.5">
-                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
-                <span>
-                  En PDA con lector láser, el campo de escaneo queda enfocado. Si usas teclado en
-                  pantalla, activa «Teclado» en la pantalla de conteo.
-                </span>
-              </p>
-              <p className="flex items-start gap-2.5">
-                <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-brand lg:h-5 lg:w-5" />
-                <span>
-                  La cámara requiere HTTPS. Si abres la app en una IP local sin certificado, usa la
-                  pistola lectora o ingresa el código manualmente.
-                </span>
-              </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    loading={syncing}
+                    onClick={() => excelRef.current?.click()}
+                    icon={<FileSpreadsheet className="h-4 w-4" />}
+                  >
+                    Seleccionar archivo Excel
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void exportLearnedBarcodes()} icon={<Download className="h-4 w-4" />}>
+                    Exportar códigos aprendidos
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
+                    onClick={() => void publishLearnedBarcodes()}
+                    icon={<Cloud className="h-4 w-4" />}
+                  >
+                    Publicar códigos aprendidos
+                  </Button>
+                  <input
+                    ref={excelRef}
+                    type="file"
+                    accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void importExcelCatalog(file);
+                    }}
+                  />
+                </div>
+                {state.catalogInfo ? (
+                  <p className="text-xs text-muted lg:text-sm">
+                    Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong> · {state.catalogInfo.sheet}
+                    {state.catalogInfo.version ? ` · v${state.catalogInfo.version}` : ''}
+                    {state.catalogInfo.publishedAt ? ` · ${formatDateTime(state.catalogInfo.publishedAt)}` : ''}
+                  </p>
+                ) : null}
+                {catalogHistory.length > 0 ? (
+                  <div className="rounded-xl border border-line bg-surface-2 p-3.5">
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted">
+                      Historial en Sheets ({catalogHistory.length})
+                    </p>
+                    <div className="mt-2 space-y-1.5">
+                      {catalogHistory.slice(0, 5).map((entry) => (
+                        <div key={entry.historySheet} className="flex items-center gap-2 text-xs lg:text-sm">
+                          <span className="min-w-0 flex-1 truncate text-muted">
+                            {formatDateTime(entry.publishedAt)} · {entry.total} productos
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!canManageConnection(config.role) || syncing}
+                            onClick={() => void restoreCatalogVersion(entry)}
+                          >
+                            Restaurar
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Respaldo JSON + zona protegida */}
+              <div className="space-y-3 border-t border-line pt-5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
+                  <FileJson className="h-4 w-4 text-brand" />
+                  Respaldo y mantenimiento
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={() => void exportBackup()} icon={<ArrowDownToLine className="h-4 w-4" />}>
+                    Exportar respaldo JSON
+                  </Button>
+                  <Button variant="secondary" onClick={() => fileRef.current?.click()} icon={<ArrowUpFromLine className="h-4 w-4" />}>
+                    Restaurar respaldo
+                  </Button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void importBackup(file);
+                    }}
+                  />
+                </div>
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDangerOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-ink"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-warning" />
+                    <span>Opciones de reinicio y demo</span>
+                    {dangerOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+                  {dangerOpen ? (
+                    <div className="mt-2.5 flex flex-wrap gap-2 rounded-xl border border-danger/25 bg-danger-soft/30 p-3">
+                      {!config.demo ? (
+                        <Button size="sm" variant="secondary" onClick={() => void startDemo()} icon={<FlaskConical className="h-4 w-4" />}>
+                          Cargar modo demo
+                        </Button>
+                      ) : null}
+                      <Button size="sm" variant="danger" onClick={() => void clearData()} icon={<Trash2 className="h-4 w-4" />}>
+                        Borrar datos locales
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </div>
-          </Card>
-
-          <Card className="border-danger/25">
-            <CardHeader
-              icon={<Wrench className="h-4 w-4" />}
-              title="Mantenimiento"
-              subtitle="Herramientas de diagnóstico y reinicio."
-            />
-            <div className="space-y-3 p-4 lg:p-6">
-              <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-3 text-xs lg:px-4 lg:py-3.5 lg:text-[15px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted">Productos en catálogo</span>
-                  <span className="tabular text-sm font-bold text-ink lg:text-base">{state.products.length}</span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-muted">Sesiones locales</span>
-                  <span className="tabular text-sm font-bold text-ink lg:text-base">
-                    {state.sessions.filter((session) => !session.deletedAt).length}
-                  </span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-muted">Eventos de conteo</span>
-                  <span className="tabular text-sm font-bold text-ink lg:text-base">{state.events.length}</span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-muted">Versión</span>
-                  <span className="font-mono text-xs text-muted lg:text-sm">ConteoPro 1.0</span>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void store.syncCatalog()}
-                  disabled={!config.apiUrl || config.demo}
-                  icon={<RefreshCw className="h-4 w-4" />}
-                >
-                  Recargar catálogo
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => go('/')}>
-                  Volver a conteos
-                </Button>
-              </div>
-              <p className="flex items-start gap-2 text-xs leading-relaxed text-muted lg:text-sm">
-                <CloudOff className="mt-0.5 h-4 w-4 shrink-0" />
-                Si el catálogo no se actualiza, revisa que la implementación siga publicada como
-                «Cualquier persona» y que el token no haya cambiado.
-              </p>
-            </div>
-          </Card>
-        </div>
+          ) : null}
+        </Card>
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/60 px-4 py-3 text-xs text-muted lg:text-sm">
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-4 w-4" /> Los datos viajan por HTTPS y el token se guarda en
-            este dispositivo.
+            <ShieldCheck className="h-4 w-4" /> Los datos viajan por HTTPS y el token se guarda solo en este dispositivo.
           </span>
           <span className={cn('inline-flex items-center gap-1.5', state.online ? 'text-success' : 'text-warning')}>
             {state.online ? <Cloud className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
@@ -1141,6 +1198,21 @@ export function SettingsScreen() {
           </span>
         </div>
       </div>
+
+      <AdminPinModal
+        open={pinModalOpen}
+        expectedPin={config.adminPin ?? ''}
+        onClose={() => {
+          setPinModalOpen(false);
+          setPendingAdminAction(null);
+        }}
+        onSuccess={() => {
+          setAdminUnlocked(true);
+          if (pendingAdminAction === 'expand') setAdvancedOpen(true);
+          setPendingAdminAction(null);
+          toast.success('Modo administrador desbloqueado');
+        }}
+      />
     </AppShell>
   );
 }
