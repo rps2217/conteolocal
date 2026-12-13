@@ -723,7 +723,7 @@ export function CountScreen({ session }: { session: CountSession }) {
             <span className="font-semibold text-muted">({formatNumber(units)})</span>
           </p>
           {!blind && session.hasTheoretical ? (
-            <p className="tabular text-[11px] text-muted lg:text-sm">
+            <p className="tabular text-xs font-semibold text-muted lg:text-base">
               Teórico: {formatNumber(session.expectedTotal)} un.
             </p>
           ) : null}
@@ -835,7 +835,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                 {!blind && activeRow.expected !== undefined ? (
                   <span
                     className={cn(
-                      'tabular rounded-lg px-2 py-0.5 text-xs font-bold lg:px-3 lg:py-1 lg:text-sm',
+                      'tabular rounded-xl px-2.5 py-1 text-sm font-bold sm:text-base lg:px-3.5 lg:py-1.5 lg:text-lg',
                       activeRow.expected > 0 && activeRow.qty === activeRow.expected
                         ? 'bg-success-soft text-success'
                         : activeRow.qty > activeRow.expected
@@ -968,12 +968,12 @@ export function CountScreen({ session }: { session: CountSession }) {
                         {!blind && row.expected !== undefined ? (
                           <span
                             className={cn(
-                              'ml-2 font-sans text-[10px] lg:text-sm',
+                              'ml-2 font-sans text-xs font-semibold lg:text-base',
                               row.expected > 0 && row.qty === row.expected
-                                ? 'font-bold text-success'
+                                ? 'text-success'
                                 : row.qty > row.expected
-                                  ? 'font-bold text-warning'
-                                  : 'font-medium text-muted',
+                                  ? 'text-warning'
+                                  : 'text-muted',
                             )}
                           >
                             · Teórico {formatNumber(row.expected)}
