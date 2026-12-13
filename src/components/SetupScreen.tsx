@@ -14,6 +14,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  LockKeyhole,
   ScanLine,
   ShieldCheck,
   Sparkles,
@@ -29,6 +30,7 @@ import { fetchCatalog, listSheets, ping } from '../lib/api';
 import { go } from '../lib/router';
 import { store, useApp } from '../store/appStore';
 import { toast } from '../lib/toast';
+import { lockDevice } from '../lib/authLock';
 
 interface ConnectionResult {
   spreadsheet: string;
@@ -283,6 +285,17 @@ export function SetupScreen() {
                   <Database className="h-5 w-5" />
                 </div>
               </div>
+
+              {state.config.role === 'operator' ? (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
+                  <span>
+                    Ingresaste como <strong>Operador</strong>. Para conectar la planilla inicial cambia al PIN de Administrador.
+                  </span>
+                  <Button size="sm" variant="secondary" onClick={lockDevice} icon={<LockKeyhole className="h-3.5 w-3.5" />}>
+                    Ingresar como Admin
+                  </Button>
+                </div>
+              ) : null}
 
               <div className="mt-5 space-y-3.5">
                 <Input

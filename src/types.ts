@@ -95,6 +95,7 @@ export interface AppConfig {
   demo: boolean;
   onboarded: boolean;
   adminPin?: string;
+  operatorPin?: string;
   boxSizeBySku?: Record<string, number>;
 }
 

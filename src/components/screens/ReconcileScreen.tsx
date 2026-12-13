@@ -40,7 +40,7 @@ import { exportReconciliationXlsx } from '../../lib/reports';
 import { go } from '../../lib/router';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
-import { canCloseSession, canManageConnection } from '../../lib/permissions';
+import { canCloseSession, canEditReconciliation, canManageConnection } from '../../lib/permissions';
 
 const STATUS: Record<ReconStatus, { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' | 'info' }> = {
   ok: { label: 'Cuadra', tone: 'success' },
@@ -55,6 +55,7 @@ type Filter = 'todos' | 'diferencias' | 'sin_contar' | ReconStatus;
 export function ReconcileScreen({ session }: { session: CountSession }) {
   const state = useApp();
   const confirm = useConfirm();
+  const readOnly = !canEditReconciliation(state.config.role);
   const [filter, setFilter] = useState<Filter>('todos');
   const [providerFilter, setProviderFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
@@ -416,11 +417,16 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
       <Card className="p-3 sm:p-4 lg:p-6">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <div className="min-w-0">
-            <div className="flex items-center justify-between gap-2 sm:justify-start lg:gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start lg:gap-3">
               <h2 className="text-sm font-bold tracking-tight text-ink lg:text-lg">Cuadratura</h2>
               <Badge tone={session.status === 'closed' ? 'neutral' : 'success'} dot>
                 {session.status === 'closed' ? 'Cerrada' : 'Abierta'}
               </Badge>
+              {readOnly ? (
+                <Badge tone="warning" icon={<Lock className="h-3 w-3" />}>
+                  Solo lectura
+                </Badge>
+              ) : null}
             </div>
             <p className="mt-0.5 hidden text-[11px] text-muted sm:block lg:mt-1 lg:text-sm">
               {session.hasTheoretical
@@ -450,7 +456,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             >
               Imprimir
             </Button>
-            {session.hasTheoretical && recountableCount > 0 ? (
+            {!readOnly && session.hasTheoretical && recountableCount > 0 ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -462,32 +468,45 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                 Recontar dif.
               </Button>
             ) : null}
-            {session.status === 'open' ? (
-              <Button size="sm" variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
-                Cerrar conteo
+            {!readOnly ? (
+              session.status === 'open' ? (
+                <Button size="sm" variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
+                  Cerrar conteo
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<RotateCcw className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
+                  Reabrir
+                </Button>
+              )
+            ) : null}
+            {!readOnly ? (
+              <Button
+                size="sm"
+                onClick={() => void archive()}
+                loading={busy}
+                disabled={state.config.demo || !state.config.apiUrl || !canManageConnection(state.config.role)}
+                icon={<Archive className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+                title={
+                  state.config.demo || !state.config.apiUrl
+                    ? 'Conecta Google Sheets para archivar'
+                    : 'Agregar los resultados a la planilla'
+                }
+              >
+                <span className="sm:hidden">Sheets</span>
+                <span className="hidden sm:inline">Archivar en Sheets</span>
               </Button>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<RotateCcw className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}>
-                Reabrir
-              </Button>
-            )}
-            <Button
-              size="sm"
-              onClick={() => void archive()}
-              loading={busy}
-              disabled={state.config.demo || !state.config.apiUrl || !canManageConnection(state.config.role)}
-              icon={<Archive className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
-              title={
-                state.config.demo || !state.config.apiUrl
-                  ? 'Conecta Google Sheets para archivar'
-                  : 'Agregar los resultados a la planilla'
-              }
-            >
-              <span className="sm:hidden">Sheets</span>
-              <span className="hidden sm:inline">Archivar en Sheets</span>
-            </Button>
+            ) : null}
           </div>
         </div>
+
+        {readOnly ? (
+          <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs text-muted lg:mt-3 lg:text-sm">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-warning lg:h-4 lg:w-4" />
+            <span>
+              Vista en <strong>solo lectura</strong> para Operador. Puedes consultar diferencias y exportar; los ajustes, notas y cierres requieren acceso de Administrador.
+            </span>
+          </div>
+        ) : null}
 
         {session.hasTheoretical ? (
           <div className="mt-2.5 rounded-xl border border-line bg-surface-2/70 p-2.5 sm:mt-3 sm:p-3 lg:mt-4 lg:p-4">
@@ -663,7 +682,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                     <th className="px-3 py-3.5 text-right font-semibold">Contado</th>
                     <th className="px-3 py-3.5 text-right font-semibold">Dif.</th>
                     <th className="px-3 py-3.5 font-semibold">Estado</th>
-                    <th className="px-4 py-3.5 text-right font-semibold">Acciones</th>
+                    {!readOnly ? <th className="px-4 py-3.5 text-right font-semibold">Acciones</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -728,54 +747,56 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                         <td className="px-3 py-3.5">
                           <Badge tone={status.tone}>{status.label}</Badge>
                         </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex justify-end gap-1">
-                            {row.status === 'hallazgo' ? (
+                        {!readOnly ? (
+                          <td className="px-4 py-3.5">
+                            <div className="flex justify-end gap-1">
+                              {row.status === 'hallazgo' ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={session.status === 'closed' || state.products.length === 0}
+                                  onClick={() => setLinkHallazgoRow(row)}
+                                  icon={<Link2 className="h-4 w-4" />}
+                                  title="Asociar este hallazgo a un producto del catálogo"
+                                >
+                                  Vincular
+                                </Button>
+                              ) : null}
                               <Button
                                 size="sm"
-                                variant="secondary"
-                                disabled={session.status === 'closed' || state.products.length === 0}
-                                onClick={() => setLinkHallazgoRow(row)}
-                                icon={<Link2 className="h-4 w-4" />}
-                                title="Asociar este hallazgo a un producto del catálogo"
+                                variant="ghost"
+                                onClick={() => openQuantity(row)}
+                                icon={<Equal className="h-4 w-4" />}
+                                title="Fijar cantidad contada"
                               >
-                                Vincular
+                                Fijar
                               </Button>
-                            ) : null}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openQuantity(row)}
-                              icon={<Equal className="h-4 w-4" />}
-                              title="Fijar cantidad contada"
-                            >
-                              Fijar
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openMovement(row)}
-                              icon={<Repeat2 className="h-4 w-4" />}
-                              title="Registrar movimiento de stock"
-                            >
-                              Mov.
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setReviewRow(row)}
-                              icon={
-                                <MessageSquareText
-                                  className={cn(
-                                    'h-4 w-4',
-                                    (review?.verified || review?.note) && 'text-brand',
-                                  )}
-                                />
-                              }
-                              title="Marcar como verificado o agregar nota"
-                            />
-                          </div>
-                        </td>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openMovement(row)}
+                                icon={<Repeat2 className="h-4 w-4" />}
+                                title="Registrar movimiento de stock"
+                              >
+                                Mov.
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setReviewRow(row)}
+                                icon={
+                                  <MessageSquareText
+                                    className={cn(
+                                      'h-4 w-4',
+                                      (review?.verified || review?.note) && 'text-brand',
+                                    )}
+                                  />
+                                }
+                                title="Marcar como verificado o agregar nota"
+                              />
+                            </div>
+                          </td>
+                        ) : null}
                       </tr>
                     );
                   })}
@@ -864,50 +885,52 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                           ? `${row.contributors.join(', ')} · ${formatDateTime(row.lastAt)}`
                           : 'Sin lecturas'}
                       </p>
-                      <div className="flex shrink-0 gap-1">
-                        {row.status === 'hallazgo' ? (
+                      {!readOnly ? (
+                        <div className="flex shrink-0 gap-1">
+                          {row.status === 'hallazgo' ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={session.status === 'closed' || state.products.length === 0}
+                              onClick={() => setLinkHallazgoRow(row)}
+                              icon={<Link2 className="h-3.5 w-3.5" />}
+                            >
+                              Vincular
+                            </Button>
+                          ) : null}
                           <Button
                             size="sm"
                             variant="secondary"
-                            disabled={session.status === 'closed' || state.products.length === 0}
-                            onClick={() => setLinkHallazgoRow(row)}
-                            icon={<Link2 className="h-3.5 w-3.5" />}
+                            onClick={() => openQuantity(row)}
+                            icon={<Equal className="h-3.5 w-3.5" />}
                           >
-                            Vincular
+                            Fijar
                           </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => openQuantity(row)}
-                          icon={<Equal className="h-3.5 w-3.5" />}
-                        >
-                          Fijar
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => openMovement(row)}
-                          icon={<Repeat2 className="h-3.5 w-3.5" />}
-                          aria-label="Movimiento"
-                        >
-                          Mov.
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setReviewRow(row)}
-                          aria-label="Revisar o agregar nota"
-                          icon={
-                            <MessageSquareText
-                              className={cn(
-                                'h-3.5 w-3.5',
-                                (review?.verified || review?.note) && 'text-brand',
-                              )}
-                            />
-                          }
-                        />
-                      </div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openMovement(row)}
+                            icon={<Repeat2 className="h-3.5 w-3.5" />}
+                            aria-label="Movimiento"
+                          >
+                            Mov.
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setReviewRow(row)}
+                            aria-label="Revisar o agregar nota"
+                            icon={
+                              <MessageSquareText
+                                className={cn(
+                                  'h-3.5 w-3.5',
+                                  (review?.verified || review?.note) && 'text-brand',
+                                )}
+                              />
+                            }
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -938,15 +961,17 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
           La cuadratura es una fotografía en vivo. Si registras ventas o ingresos durante el conteo,
           usa «Mov.» para que el stock teórico refleje la realidad.
         </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setMovementOpen(true)}
-          icon={<SlidersHorizontal className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
-          className="hidden sm:inline-flex"
-        >
-          Agregar movimiento
-        </Button>
+        {!readOnly ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setMovementOpen(true)}
+            icon={<SlidersHorizontal className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+            className="hidden sm:inline-flex"
+          >
+            Agregar movimiento
+          </Button>
+        ) : null}
       </div>
 
       {session.status === 'closed' ? (

@@ -598,9 +598,10 @@ export function SessionsScreen() {
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label="Nuevo conteo"
-        className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-on-brand shadow-[var(--shadow-lift)] transition active:scale-95 sm:hidden"
+        title="Nuevo conteo"
+        className="fixed bottom-21 right-4 z-40 flex h-15 w-15 items-center justify-center rounded-2xl border-2 border-white/90 bg-brand text-on-brand shadow-[0_14px_32px_-6px_rgb(0_0_0/0.65)] ring-4 ring-canvas/85 transition hover:brightness-105 active:scale-95 dark:border-teal-200 sm:hidden"
       >
-        <Plus className="h-6 w-6" />
+        <Plus className="h-7 w-7 stroke-[2.5]" />
       </button>
 
       <CreateSessionModal

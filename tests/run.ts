@@ -22,7 +22,8 @@ import { normalizeEvent, normalizeMovement, normalizeSession } from '../src/lib/
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
-import { DEFAULT_CONFIG } from '../src/lib/storage';
+import { DEFAULT_ADMIN_PIN, DEFAULT_CONFIG, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../src/lib/storage';
+import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import { parseCatalogRows } from '../src/lib/excelCatalog';
 import type { CatalogProduct, CountEvent, CountSession, StockMovement } from '../src/types';
@@ -425,6 +426,22 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.theme, 'system');
   assert.equal(DEFAULT_CONFIG.cameraFacing, 'environment');
   assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
+});
+
+test('resolveAccessPins y permisos por rol distinguen admin y operador', () => {
+  assert.deepEqual(resolveAccessPins({ adminPin: '', operatorPin: '' }), {
+    adminPin: DEFAULT_ADMIN_PIN,
+    operatorPin: DEFAULT_OPERATOR_PIN,
+  });
+  assert.deepEqual(resolveAccessPins({ adminPin: '9988', operatorPin: '9988' }), {
+    adminPin: '9988',
+    operatorPin: DEFAULT_OPERATOR_PIN,
+  });
+  assert.equal(canEditReconciliation('admin'), true);
+  assert.equal(canEditReconciliation('operator'), false);
+  assert.equal(canEditSession('operator'), false);
+  assert.equal(canCloseSession('operator'), false);
+  assert.equal(canDeleteSession('operator'), false);
 });
 
 /* ------------------------------------------------------------------ */

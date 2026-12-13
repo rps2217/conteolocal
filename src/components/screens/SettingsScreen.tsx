@@ -65,6 +65,8 @@ import {
   ROLE_DESCRIPTION,
   ROLE_LABEL,
 } from '../../lib/permissions';
+import { lockDevice } from '../../lib/authLock';
+import { DEFAULT_ADMIN_PIN, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../../lib/storage';
 import type { UserRole } from '../../types';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -76,7 +78,8 @@ export function SettingsScreen() {
   const state = useApp();
   const confirm = useConfirm();
   const { config } = state;
-  const hasAdminPin = Boolean(config.adminPin && config.adminPin.trim().length >= 4);
+  const { adminPin: effectiveAdminPin, operatorPin: effectiveOperatorPin } = resolveAccessPins(config);
+  const isOperator = config.role === 'operator';
 
   const [draft, setDraft] = useState({
     apiUrl: config.apiUrl,
@@ -102,20 +105,29 @@ export function SettingsScreen() {
   const [installed, setInstalled] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
 
-  const [advancedOpen, setAdvancedOpen] = useState(() => !config.apiUrl || !config.onboarded);
-  const [adminUnlocked, setAdminUnlocked] = useState(() => !hasAdminPin);
+  const [advancedOpen, setAdvancedOpen] = useState(
+    () => !isOperator && (!config.apiUrl || !config.onboarded),
+  );
+  const [adminUnlocked, setAdminUnlocked] = useState(() => !isOperator);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pendingAdminAction, setPendingAdminAction] = useState<'expand' | 'role' | null>(null);
-  const [newPinDraft, setNewPinDraft] = useState(config.adminPin ?? '');
+  const [adminPinDraft, setAdminPinDraft] = useState(effectiveAdminPin);
+  const [operatorPinDraft, setOperatorPinDraft] = useState(effectiveOperatorPin);
   const [dangerOpen, setDangerOpen] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const excelRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setAdminUnlocked(!hasAdminPin);
-    setNewPinDraft(config.adminPin ?? '');
-  }, [hasAdminPin, config.adminPin]);
+    setAdminUnlocked(config.role !== 'operator');
+    setDraft((current) => ({ ...current, role: config.role }));
+    if (config.role === 'operator') setAdvancedOpen(false);
+  }, [config.role]);
+
+  useEffect(() => {
+    setAdminPinDraft(effectiveAdminPin);
+    setOperatorPinDraft(effectiveOperatorPin);
+  }, [effectiveAdminPin, effectiveOperatorPin]);
 
   useEffect(() => {
     const standalone =
@@ -175,7 +187,7 @@ export function SettingsScreen() {
       setAdvancedOpen(false);
       return;
     }
-    if (hasAdminPin && !adminUnlocked) {
+    if (!adminUnlocked) {
       setPendingAdminAction('expand');
       setPinModalOpen(true);
       return;
@@ -184,26 +196,31 @@ export function SettingsScreen() {
   };
 
   const requestRoleUnlock = () => {
-    if (!hasAdminPin || adminUnlocked) return;
+    if (adminUnlocked) return;
     setPendingAdminAction('role');
     setPinModalOpen(true);
   };
 
-  const saveAdminPin = () => {
-    const clean = newPinDraft.replace(/\D/g, '').slice(0, 6);
-    if (clean && clean.length < 4) {
-      toast.warning('PIN muy corto', 'Usa entre 4 y 6 dígitos, o déjalo vacío para desactivar.');
+  const saveAccessPins = () => {
+    const cleanAdmin = adminPinDraft.replace(/\D/g, '').slice(0, 4);
+    const cleanOperator = operatorPinDraft.replace(/\D/g, '').slice(0, 4);
+    if (cleanAdmin.length !== 4 || cleanOperator.length !== 4) {
+      toast.warning('PIN incompleto', 'Ambos códigos de acceso deben tener 4 dígitos.');
       return;
     }
-    store.updateConfig({ adminPin: clean });
-    setNewPinDraft(clean);
-    if (clean) {
-      setAdminUnlocked(true);
-      toast.success('PIN de administrador guardado', 'Las opciones sensibles quedan protegidas.');
-    } else {
-      setAdminUnlocked(true);
-      toast.info('PIN de administrador desactivado');
+    if (cleanAdmin === cleanOperator) {
+      toast.warning('Códigos iguales', 'El PIN de Administrador y el de Operador deben ser distintos.');
+      return;
     }
+    store.updateConfig({ adminPin: cleanAdmin, operatorPin: cleanOperator });
+    toast.success('Códigos de acceso guardados', 'Se aplicarán en la pantalla de bloqueo.');
+  };
+
+  const resetAccessPins = () => {
+    setAdminPinDraft(DEFAULT_ADMIN_PIN);
+    setOperatorPinDraft(DEFAULT_OPERATOR_PIN);
+    store.updateConfig({ adminPin: DEFAULT_ADMIN_PIN, operatorPin: DEFAULT_OPERATOR_PIN });
+    toast.info('PINs restaurados', `Admin ${DEFAULT_ADMIN_PIN} · Operador ${DEFAULT_OPERATOR_PIN}`);
   };
 
   const testConnection = async () => {
@@ -616,97 +633,77 @@ export function SettingsScreen() {
             </span>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
-            <Card>
-              <CardHeader
-                icon={<UserRound className="h-4 w-4" />}
-                title="Operario y equipo"
-                subtitle="Así se identifica cada lectura en la auditoría."
-                action={<Badge tone="neutral">{ROLE_LABEL[config.role]}</Badge>}
+          {/* Barra compacta de acceso actual */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 shadow-[var(--shadow-card)]">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand">
+                <UserRound className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-ink lg:text-sm">Acceso actual</span>
+                  <Badge tone={adminUnlocked ? 'success' : 'neutral'}>{ROLE_LABEL[config.role]}</Badge>
+                </div>
+                {config.deviceName ? (
+                  <p className="truncate text-[11px] text-muted lg:text-xs">{config.deviceName}</p>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!adminUnlocked ? (
+                <Button size="sm" variant="ghost" onClick={requestRoleUnlock} icon={<Unlock className="h-3.5 w-3.5" />}>
+                  Modo Admin
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={lockDevice}
+                icon={<LockKeyhole className="h-4 w-4" />}
+              >
+                Bloquear / Cambiar acceso
+              </Button>
+            </div>
+          </div>
+
+          <Card>
+            <CardHeader
+              icon={<Sun className="h-4 w-4" />}
+              title="Apariencia y feedback"
+              subtitle="Optimizado para uso prolongado en bodega."
+            />
+            <div className="p-4 lg:p-6">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
+                Tema
+              </p>
+              <Segmented
+                value={config.theme}
+                onChange={(theme) => store.updateConfig({ theme })}
+                options={[
+                  { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
+                  { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
+                  { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
+                ]}
+                className="w-full [&>button]:flex-1"
               />
-              <div className="space-y-3.5 p-4 lg:p-6">
-                <Input
-                  label="Tu nombre"
-                  value={draft.userName}
-                  onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
-                  placeholder="Ej. María González"
-                  icon={<UserRound className="h-4 w-4" />}
+              <div className="mt-2 divide-y divide-line lg:grid lg:grid-cols-2 lg:gap-6 lg:divide-y-0">
+                <Toggle
+                  label="Sonido de confirmación"
+                  description="Un tono distinto por lectura correcta, advertencia o error."
+                  checked={config.sound}
+                  onChange={(sound) => store.updateConfig({ sound })}
+                  icon={<Volume2 className="h-4 w-4" />}
                 />
-                <Input
-                  label="Nombre del equipo"
-                  value={draft.deviceName}
-                  onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
-                  placeholder="Ej. PDA bodega 02"
+                <Toggle
+                  label="Vibración"
+                  description="Confirma cada escaneo con una vibración corta."
+                  checked={config.vibrate}
+                  onChange={(vibrate) => store.updateConfig({ vibrate })}
                   icon={<Smartphone className="h-4 w-4" />}
                 />
-                {hasAdminPin && !adminUnlocked ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs lg:text-sm">
-                    <span className="text-muted">
-                      Rol protegido: <strong className="text-ink">{ROLE_LABEL[config.role]}</strong>
-                    </span>
-                    <Button size="sm" variant="ghost" onClick={requestRoleUnlock} icon={<LockKeyhole className="h-3.5 w-3.5" />}>
-                      Cambiar con PIN
-                    </Button>
-                  </div>
-                ) : (
-                  <Select
-                    label="Rol en ConteoPro"
-                    value={draft.role}
-                    onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
-                    options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
-                      value,
-                      label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
-                    }))}
-                  />
-                )}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <p className="text-xs text-muted lg:text-sm">Se guarda localmente y viaja con cada lectura.</p>
-                  <Button size="sm" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
-                    Guardar
-                  </Button>
-                </div>
               </div>
-            </Card>
-
-            <Card>
-              <CardHeader
-                icon={<Sun className="h-4 w-4" />}
-                title="Apariencia y feedback"
-                subtitle="Optimizado para uso prolongado en bodega."
-              />
-              <div className="p-4 lg:p-6">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
-                  Tema
-                </p>
-                <Segmented
-                  value={config.theme}
-                  onChange={(theme) => store.updateConfig({ theme })}
-                  options={[
-                    { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
-                    { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
-                    { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
-                  ]}
-                  className="w-full [&>button]:flex-1"
-                />
-                <div className="mt-2 divide-y divide-line">
-                  <Toggle
-                    label="Sonido de confirmación"
-                    description="Un tono distinto por lectura correcta, advertencia o error."
-                    checked={config.sound}
-                    onChange={(sound) => store.updateConfig({ sound })}
-                    icon={<Volume2 className="h-4 w-4" />}
-                  />
-                  <Toggle
-                    label="Vibración"
-                    description="Confirma cada escaneo con una vibración corta."
-                    checked={config.vibrate}
-                    onChange={(vibrate) => store.updateConfig({ vibrate })}
-                    icon={<Smartphone className="h-4 w-4" />}
-                  />
-                </div>
-              </div>
-            </Card>
-          </div>
+            </div>
+          </Card>
 
           <Card>
             <CardHeader
@@ -875,7 +872,7 @@ export function SettingsScreen() {
           >
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink">
-                {hasAdminPin && !adminUnlocked ? (
+                {!adminUnlocked ? (
                   <LockKeyhole className="h-5 w-5 text-brand" />
                 ) : (
                   <SlidersHorizontal className="h-5 w-5 text-brand" />
@@ -886,16 +883,17 @@ export function SettingsScreen() {
                   Configuración avanzada y administrador
                 </h2>
                 <p className="text-xs text-muted lg:text-sm">
-                  Conexión con Google Sheets, carga de Excel, PIN de seguridad y respaldos.
+                  Conexión con Google Sheets, carga de Excel, códigos de acceso y respaldos.
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {hasAdminPin ? (
-                <Badge tone={adminUnlocked ? 'success' : 'warning'} icon={adminUnlocked ? <Unlock className="h-3 w-3" /> : <LockKeyhole className="h-3 w-3" />}>
-                  {adminUnlocked ? 'Desbloqueado' : 'Con PIN'}
-                </Badge>
-              ) : null}
+              <Badge
+                tone={adminUnlocked ? 'success' : 'warning'}
+                icon={adminUnlocked ? <Unlock className="h-3 w-3" /> : <LockKeyhole className="h-3 w-3" />}
+              >
+                {adminUnlocked ? 'Admin activo' : 'Con PIN Admin'}
+              </Badge>
               {advancedOpen ? (
                 <ChevronUp className="h-5 w-5 text-muted" />
               ) : (
@@ -904,34 +902,107 @@ export function SettingsScreen() {
             </div>
           </button>
 
-          {advancedOpen && (!hasAdminPin || adminUnlocked) ? (
+          {advancedOpen && adminUnlocked ? (
             <div className="space-y-5 border-t border-line p-4 lg:p-6">
-              {/* Seguridad con PIN */}
+              {/* Seguridad con PINs de acceso */}
               <div className="rounded-2xl border border-line bg-surface-2/70 p-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="flex flex-col gap-3">
                   <div className="space-y-1">
                     <p className="flex items-center gap-2 text-sm font-bold text-ink">
                       <ShieldCheck className="h-4 w-4 text-brand" />
-                      PIN de administrador (opcional)
+                      Códigos de acceso por rol (4 dígitos)
                     </p>
                     <p className="text-xs text-muted lg:text-sm">
-                      Protege el cambio de rol, la conexión a Sheets y el borrado de datos en equipos compartidos.
+                      La pantalla de bloqueo asigna el rol automáticamente según el código ingresado.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={newPinDraft}
-                      onChange={(event) => setNewPinDraft(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                      inputMode="numeric"
-                      type="password"
-                      placeholder="4–6 dígitos"
-                      aria-label="PIN de administrador"
-                      className="h-9 w-32 rounded-xl border border-line bg-surface px-3 text-center font-mono text-sm font-bold text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013] lg:h-10"
-                    />
-                    <Button size="sm" variant="secondary" onClick={saveAdminPin} icon={<Save className="h-4 w-4" />}>
-                      {newPinDraft ? 'Guardar PIN' : 'Quitar PIN'}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        PIN Administrador (privilegios completos)
+                      </span>
+                      <input
+                        value={adminPinDraft}
+                        onChange={(event) => setAdminPinDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                        inputMode="numeric"
+                        maxLength={4}
+                        placeholder={DEFAULT_ADMIN_PIN}
+                        aria-label="PIN de administrador"
+                        className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-center font-mono text-base font-bold tracking-[0.25em] text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013]"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        PIN Operador (conteo + cuadratura solo lectura)
+                      </span>
+                      <input
+                        value={operatorPinDraft}
+                        onChange={(event) => setOperatorPinDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                        inputMode="numeric"
+                        maxLength={4}
+                        placeholder={DEFAULT_OPERATOR_PIN}
+                        aria-label="PIN de operador"
+                        className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-center font-mono text-base font-bold tracking-[0.25em] text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={resetAccessPins}
+                      disabled={adminPinDraft === DEFAULT_ADMIN_PIN && operatorPinDraft === DEFAULT_OPERATOR_PIN}
+                    >
+                      Restaurar {DEFAULT_ADMIN_PIN} / {DEFAULT_OPERATOR_PIN}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={saveAccessPins}
+                      disabled={adminPinDraft === effectiveAdminPin && operatorPinDraft === effectiveOperatorPin}
+                      icon={<Save className="h-4 w-4" />}
+                    >
+                      Guardar PINs
                     </Button>
                   </div>
+                </div>
+              </div>
+
+              {/* Identificación opcional del dispositivo y rol manual */}
+              <div className="rounded-2xl border border-line bg-surface-2/50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-2 text-sm font-bold text-ink">
+                    <Smartphone className="h-4 w-4 text-brand" />
+                    Identificación del dispositivo (opcional)
+                  </p>
+                  <Button size="sm" variant="secondary" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
+                    Guardar
+                  </Button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Input
+                    label="Nombre del equipo"
+                    value={draft.deviceName}
+                    onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
+                    placeholder="Ej. PDA bodega 02"
+                    icon={<Smartphone className="h-4 w-4" />}
+                  />
+                  <Input
+                    label="Etiqueta de operador"
+                    value={draft.userName}
+                    onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
+                    placeholder="Opcional"
+                    icon={<UserRound className="h-4 w-4" />}
+                  />
+                  <Select
+                    label="Rol en sesión actual"
+                    value={draft.role}
+                    onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
+                    options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
+                      value,
+                      label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -1201,13 +1272,15 @@ export function SettingsScreen() {
 
       <AdminPinModal
         open={pinModalOpen}
-        expectedPin={config.adminPin ?? ''}
+        expectedPin={effectiveAdminPin}
         onClose={() => {
           setPinModalOpen(false);
           setPendingAdminAction(null);
         }}
         onSuccess={() => {
           setAdminUnlocked(true);
+          store.updateConfig({ role: 'admin' });
+          setDraft((current) => ({ ...current, role: 'admin' }));
           if (pendingAdminAction === 'expand') setAdvancedOpen(true);
           setPendingAdminAction(null);
           toast.success('Modo administrador desbloqueado');

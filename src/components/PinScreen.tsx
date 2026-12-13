@@ -1,20 +1,44 @@
 import { useEffect, useState } from 'react';
 import { Delete, LockKeyhole, ShieldCheck } from 'lucide-react';
 
-const ACCESS_PIN = '2410';
-
-export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
+export function PinScreen({
+  adminPin,
+  operatorPin,
+  onUnlock,
+}: {
+  adminPin: string;
+  operatorPin: string;
+  onUnlock: (role: 'admin' | 'operator') => void;
+}) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
+  const maxLen = Math.max(4, adminPin.length, operatorPin.length);
 
   const press = (digit: string) => {
-    if (pin.length >= ACCESS_PIN.length) return;
+    if (pin.length >= maxLen) return;
     setError(false);
     const next = `${pin}${digit}`;
     setPin(next);
-    if (next.length === ACCESS_PIN.length) {
-      if (next === ACCESS_PIN) {
-        onUnlock();
+
+    const matchesAdmin =
+      next === adminPin && !(operatorPin.length > adminPin.length && operatorPin.startsWith(next));
+    const matchesOperator =
+      next === operatorPin && !(adminPin.length > operatorPin.length && adminPin.startsWith(next));
+
+    if (matchesAdmin) {
+      onUnlock('admin');
+      return;
+    }
+    if (matchesOperator) {
+      onUnlock('operator');
+      return;
+    }
+
+    if (next.length === maxLen) {
+      if (next === adminPin) {
+        onUnlock('admin');
+      } else if (next === operatorPin) {
+        onUnlock('operator');
       } else {
         setError(true);
         window.setTimeout(() => {
@@ -55,16 +79,16 @@ export function PinScreen({ onUnlock }: { onUnlock: () => void }) {
             Bienvenido a tu conteo
           </h1>
           <p className="mt-1 max-w-[300px] text-center text-xs leading-snug text-[#3f4c45] sm:text-sm">
-            Ingresa tu PIN de 4 dígitos para comenzar a trabajar.
+            Ingresa tu PIN de {maxLen} dígitos para comenzar a trabajar.
           </p>
 
           <div
             className="mt-4 flex gap-3.5 sm:mt-5 sm:gap-4"
             role="status"
             aria-live="polite"
-            aria-label={`${pin.length} de 4 dígitos ingresados`}
+            aria-label={`${pin.length} de ${maxLen} dígitos ingresados`}
           >
-            {[0, 1, 2, 3].map((index) => (
+            {Array.from({ length: maxLen }).map((_, index) => (
               <span
                 key={index}
                 className={`h-4.5 w-4.5 rounded-full border-2 transition sm:h-5 sm:w-5 ${

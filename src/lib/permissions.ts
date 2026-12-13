@@ -27,3 +27,11 @@ export function canCloseSession(role: UserRole): boolean {
 export function canDeleteSession(role: UserRole): boolean {
   return role === 'admin';
 }
+
+export function canEditReconciliation(role: UserRole): boolean {
+  return role !== 'operator';
+}
+
+export function canEditSession(role: UserRole): boolean {
+  return role !== 'operator';
+}

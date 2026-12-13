@@ -5,6 +5,22 @@ const DEVICE_KEY = 'conteopro.device.v1';
 export const DEFAULT_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbwfnsmXOv5GOtIRJ8om4UE6VzWY6CJtWuw9BdwSDNMlsJE4NbMEl6Ev5Nd7DqTo6FJ9/exec';
 
+export const DEFAULT_ADMIN_PIN = '2410';
+export const DEFAULT_OPERATOR_PIN = '4321';
+
+export function resolveAccessPins(
+  config: Pick<AppConfig, 'adminPin' | 'operatorPin'>,
+): { adminPin: string; operatorPin: string } {
+  const rawAdmin = config.adminPin?.replace(/\D/g, '').trim() ?? '';
+  const rawOperator = config.operatorPin?.replace(/\D/g, '').trim() ?? '';
+  const adminPin = rawAdmin.length >= 4 ? rawAdmin : DEFAULT_ADMIN_PIN;
+  let operatorPin = rawOperator.length >= 4 ? rawOperator : DEFAULT_OPERATOR_PIN;
+  if (operatorPin === adminPin) {
+    operatorPin = adminPin === DEFAULT_OPERATOR_PIN ? DEFAULT_ADMIN_PIN : DEFAULT_OPERATOR_PIN;
+  }
+  return { adminPin, operatorPin };
+}
+
 export const DEFAULT_CONFIG: AppConfig = {
   apiUrl: DEFAULT_APPS_SCRIPT_URL,
   token: '',
@@ -23,6 +39,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   demo: false,
   onboarded: false,
   adminPin: '',
+  operatorPin: '',
   boxSizeBySku: {},
 };
 

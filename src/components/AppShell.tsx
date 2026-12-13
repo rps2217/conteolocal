@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   LayoutGrid,
+  LockKeyhole,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -17,6 +18,8 @@ import { useApp, store } from '../store/appStore';
 import { go, type Route } from '../lib/router';
 import { cn } from '../lib/cn';
 import { relativeTime } from '../lib/format';
+import { lockDevice } from '../lib/authLock';
+import { ROLE_LABEL } from '../lib/permissions';
 
 const SIDEBAR_COLLAPSED_KEY = 'conteopro.sidebar.collapsed';
 
@@ -284,30 +287,53 @@ export function AppShell({
 
         <div className="mt-auto pt-4">
           {sidebarCollapsed ? (
-            <button
-              type="button"
-              onClick={() => go('/settings')}
-              title={`${config.userName || 'Operador'} · ${config.deviceName || 'Este dispositivo'}`}
-              aria-label="Ajustes de usuario"
-              className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand text-sm font-bold text-on-brand shadow-xs transition hover:opacity-90"
-            >
-              {initials(config.userName || 'Operador')}
-            </button>
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={lockDevice}
+                title="Bloquear / Cambiar acceso"
+                aria-label="Bloquear o cambiar acceso"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:border-brand/40 hover:text-ink"
+              >
+                <LockKeyhole className="h-4.5 w-4.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => go('/settings')}
+                title={`${config.userName || 'Operador'} · ${ROLE_LABEL[config.role]} · ${config.deviceName || 'Este dispositivo'}`}
+                aria-label="Ajustes de usuario"
+                className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand text-sm font-bold text-on-brand shadow-xs transition hover:opacity-90"
+              >
+                {initials(config.userName || 'Operador')}
+              </button>
+            </div>
           ) : (
-            <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 p-3 dark:border-[#50505d]">
+            <div className="flex items-center gap-2.5 rounded-xl border border-line bg-surface-2 p-3 dark:border-[#50505d]">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-on-brand">
                 {initials(config.userName || 'Operador')}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-ink">
-                  {config.userName || 'Operador'}
+                  {config.userName || ROLE_LABEL[config.role]}
                 </p>
-                <p className="truncate text-xs text-muted">{config.deviceName || 'Este dispositivo'}</p>
+                <p className="truncate text-xs text-muted">
+                  {ROLE_LABEL[config.role]}
+                  {config.deviceName ? ` · ${config.deviceName}` : ''}
+                </p>
               </div>
               <button
                 type="button"
+                onClick={lockDevice}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
+                aria-label="Bloquear o cambiar acceso"
+                title="Bloquear / Cambiar acceso"
+              >
+                <LockKeyhole className="h-4.5 w-4.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => go('/settings')}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
                 aria-label="Ajustes de usuario"
                 title="Ajustes de usuario"
               >
@@ -344,17 +370,20 @@ export function AppShell({
                 <p className="hidden truncate text-xs text-muted sm:block lg:text-sm">{subtitle}</p>
               ) : null}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {actions}
-              <SyncPill />
+              <div className="hidden sm:block">
+                <SyncPill />
+              </div>
               <ThemeToggle />
               <button
                 type="button"
-                onClick={() => go('/settings')}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:text-ink lg:hidden"
-                aria-label="Ajustes"
+                onClick={lockDevice}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:text-ink dark:border-[#50505d] lg:hidden"
+                aria-label="Bloquear o cambiar acceso"
+                title="Bloquear / Cambiar acceso"
               >
-                <Settings className="h-4 w-4" />
+                <LockKeyhole className="h-4 w-4" />
               </button>
             </div>
           </div>

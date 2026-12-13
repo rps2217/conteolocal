@@ -1123,7 +1123,7 @@ class AppStore {
       app: 'ConteoPro',
       version: 1,
       exportedAt: Date.now(),
-      config: { ...this.state.config, token: '', adminPin: '' },
+      config: { ...this.state.config, token: '', adminPin: '', operatorPin: '' },
       products: snapshot.products,
       sessions: snapshot.sessions,
       events: snapshot.events,
@@ -1163,6 +1163,7 @@ class AppStore {
       ...(parsed.config ?? {}),
       token: this.state.config.token || parsed.config?.token || '',
       adminPin: this.state.config.adminPin || '',
+      operatorPin: this.state.config.operatorPin || '',
       onboarded: parsed.config?.onboarded ?? true,
     };
     saveConfig(mergedConfig);

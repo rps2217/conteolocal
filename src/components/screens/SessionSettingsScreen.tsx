@@ -32,11 +32,12 @@ import { go } from '../../lib/router';
 import { copyText, formatDateLong, formatDateTime, formatNumber, relativeTime } from '../../lib/format';
 import { movementLabel } from '../../lib/aggregation';
 import { toast } from '../../lib/toast';
-import { canCloseSession, canDeleteSession, canManageConnection } from '../../lib/permissions';
+import { canCloseSession, canDeleteSession, canEditSession, canManageConnection } from '../../lib/permissions';
 
 export function SessionSettingsScreen({ session }: { session: CountSession }) {
   const state = useApp();
   const confirm = useConfirm();
+  const canEdit = canEditSession(state.config.role);
   const [name, setName] = useState(session.name);
   const [location, setLocation] = useState(session.location);
   const [notes, setNotes] = useState(session.notes);
@@ -173,12 +174,14 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
             <Input
               label="Nombre"
               value={name}
+              disabled={!canEdit}
               onChange={(event) => setName(event.target.value)}
               icon={<ClipboardCheck className="h-4 w-4" />}
             />
             <Input
               label="Ubicación / bodega"
               value={location}
+              disabled={!canEdit}
               onChange={(event) => setLocation(event.target.value)}
               icon={<MapPin className="h-4 w-4" />}
             />
@@ -188,12 +191,14 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
               </p>
               <Segmented
                 value={mode}
-                onChange={(next) => setMode(next)}
+                onChange={(next) => {
+                  if (canEdit) setMode(next);
+                }}
                 options={[
                   { value: 'guided', label: 'Guiado', icon: <Eye className="h-3.5 w-3.5" /> },
                   { value: 'blind', label: 'A ciegas', icon: <EyeOff className="h-3.5 w-3.5" /> },
                 ]}
-                className="w-full [&>button]:flex-1"
+                className={canEdit ? 'w-full [&>button]:flex-1' : 'pointer-events-none w-full opacity-60 [&>button]:flex-1'}
               />
               <p className="mt-1.5 text-xs text-muted lg:text-sm">
                 {mode === 'blind'
@@ -207,16 +212,21 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
               </span>
               <textarea
                 value={notes}
+                disabled={!canEdit}
                 onChange={(event) => setNotes(event.target.value)}
                 rows={3}
-                className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20 lg:px-3.5 lg:text-base"
+                className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/20 disabled:opacity-60 lg:px-3.5 lg:text-base"
               />
             </label>
             <div className="flex items-center justify-between gap-2 pt-1">
               <p className="text-xs text-muted lg:text-sm">
-                {dirty ? 'Tienes cambios sin guardar.' : `Actualizada ${relativeTime(session.updatedAt)}.`}
+                {!canEdit
+                  ? 'Solo lectura para el rol Operador.'
+                  : dirty
+                    ? 'Tienes cambios sin guardar.'
+                    : `Actualizada ${relativeTime(session.updatedAt)}.`}
               </p>
-              <Button size="sm" loading={saving} disabled={!dirty} onClick={() => void save()} icon={<Save className="h-4 w-4" />}>
+              <Button size="sm" loading={saving} disabled={!canEdit || !dirty} onClick={() => void save()} icon={<Save className="h-4 w-4" />}>
                 Guardar cambios
               </Button>
             </div>

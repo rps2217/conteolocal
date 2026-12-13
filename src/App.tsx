@@ -7,6 +7,8 @@ import { SessionShell } from './components/SessionShell';
 import { Logo } from './components/ui/Logo';
 import { Button } from './components/ui/Button';
 import { PinScreen } from './components/PinScreen';
+import { isDeviceUnlocked, subscribeAuthLock, unlockDevice } from './lib/authLock';
+import { resolveAccessPins } from './lib/storage';
 
 const SetupScreen = lazy(() => import('./components/SetupScreen').then((module) => ({ default: module.SetupScreen })));
 const SessionsScreen = lazy(() => import('./components/screens/SessionsScreen').then((module) => ({ default: module.SessionsScreen })));
@@ -119,37 +121,27 @@ function SessionScreen({ sessionId }: { sessionId: string }) {
   );
 }
 
-const PIN_UNLOCK_STORAGE_KEY = 'conteopro.pin.unlocked';
-
-function readPinUnlocked(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.sessionStorage.getItem(PIN_UNLOCK_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 export default function App() {
   const state = useApp();
   const route = useRoute();
-  const [deviceUnlocked, setDeviceUnlocked] = useState<boolean>(readPinUnlocked);
+  const [deviceUnlocked, setDeviceUnlocked] = useState<boolean>(isDeviceUnlocked);
 
   useEffect(() => {
     void store.init();
+    return subscribeAuthLock(setDeviceUnlocked);
   }, []);
 
   if (!state.ready) return <Splash />;
 
   if (!deviceUnlocked) {
+    const { adminPin, operatorPin } = resolveAccessPins(state.config);
     return (
       <PinScreen
-        onUnlock={() => {
-          try {
-            window.sessionStorage.setItem(PIN_UNLOCK_STORAGE_KEY, '1');
-          } catch {
-            /* noop */
-          }
-          setDeviceUnlocked(true);
+        adminPin={adminPin}
+        operatorPin={operatorPin}
+        onUnlock={(role) => {
+          store.updateConfig({ role });
+          unlockDevice();
         }}
       />
     );

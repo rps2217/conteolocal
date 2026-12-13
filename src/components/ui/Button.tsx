@@ -52,13 +52,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   },
   ref,
 ) {
+  const hasDisplay = Boolean(
+    className && /(?:^|\s)(?:hidden|block|flex|inline-block|grid)(?:\s|$)/.test(className),
+  );
   return (
     <button
       ref={ref}
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center font-semibold transition-[background-color,transform,opacity,box-shadow] duration-150',
+        !hasDisplay && 'inline-flex',
+        'select-none items-center justify-center font-semibold transition-[background-color,transform,opacity,box-shadow] duration-150',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
         'disabled:pointer-events-none disabled:opacity-50',
         VARIANTS[variant],
