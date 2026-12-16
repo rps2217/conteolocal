@@ -4,12 +4,14 @@ export type SessionTab = 'count' | 'readings' | 'reconcile' | 'settings';
 
 export type Route =
   | { name: 'sessions' }
+  | { name: 'packages' }
   | { name: 'settings' }
   | { name: 'session'; sessionId: string; tab: SessionTab };
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '').replace(/\/+$/, '') || '/';
   if (path === '/' || path === '') return { name: 'sessions' };
+  if (path === '/packages') return { name: 'packages' };
   if (path === '/settings') return { name: 'settings' };
   const match = path.match(/^\/s\/([^/]+)(?:\/(count|readings|reconcile|settings))?$/);
   if (match) {
@@ -24,6 +26,7 @@ export function parseRoute(hash: string): Route {
 
 export function routePath(route: Route): string {
   if (route.name === 'sessions') return '/';
+  if (route.name === 'packages') return '/packages';
   if (route.name === 'settings') return '/settings';
   const base = `/s/${encodeURIComponent(route.sessionId)}`;
   if (route.tab === 'count') return base;

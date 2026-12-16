@@ -12,6 +12,7 @@ import { resolveAccessPins } from './lib/storage';
 
 const SetupScreen = lazy(() => import('./components/SetupScreen').then((module) => ({ default: module.SetupScreen })));
 const SessionsScreen = lazy(() => import('./components/screens/SessionsScreen').then((module) => ({ default: module.SessionsScreen })));
+const PackagesScreen = lazy(() => import('./components/screens/PackagesScreen').then((module) => ({ default: module.PackagesScreen })));
 const SettingsScreen = lazy(() => import('./components/screens/SettingsScreen').then((module) => ({ default: module.SettingsScreen })));
 const CountScreen = lazy(() => import('./components/screens/CountScreen').then((module) => ({ default: module.CountScreen })));
 const ReadingsScreen = lazy(() => import('./components/screens/ReadingsScreen').then((module) => ({ default: module.ReadingsScreen })));
@@ -149,11 +150,15 @@ export default function App() {
   return (
     <Suspense fallback={<Splash />}>
       {!state.config.onboarded ? <SetupScreen /> : null}
+      {state.config.onboarded && route.name === 'packages' ? <PackagesScreen /> : null}
       {state.config.onboarded && route.name === 'settings' ? <SettingsScreen /> : null}
       {state.config.onboarded && route.name === 'session' ? (
         <SessionScreen sessionId={route.sessionId} />
       ) : null}
-      {state.config.onboarded && route.name !== 'settings' && route.name !== 'session' ? (
+      {state.config.onboarded &&
+      route.name !== 'packages' &&
+      route.name !== 'settings' &&
+      route.name !== 'session' ? (
         <SessionsScreen />
       ) : null}
     </Suspense>

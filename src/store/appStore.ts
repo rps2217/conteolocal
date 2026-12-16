@@ -9,6 +9,7 @@ import type {
   CountSession,
   MovementKind,
   OutboxItem,
+  PackageScan,
   SessionMode,
   StockMovement,
 } from '../types';
@@ -35,8 +36,10 @@ import {
   type PushPayload,
 } from '../lib/api';
 import { buildReconciliation } from '../lib/aggregation';
+import { normalizeCode } from '../lib/barcode';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
+import { formatPackageDateParts } from '../lib/packages';
 import { loadConfig, saveConfig } from '../lib/storage';
 import { toast } from '../lib/toast';
 import { DEFAULT_CONFIG } from '../lib/storage';
@@ -59,6 +62,7 @@ function emptyState(config: AppConfig): AppState {
     sessions: [],
     events: [],
     movements: [],
+    packages: [],
     outboxCount: 0,
     online: typeof navigator === 'undefined' ? true : navigator.onLine,
     phase: 'idle',
@@ -106,6 +110,7 @@ class AppStore {
   private initPromise: Promise<void> | null = null;
   private themeMedia: MediaQueryList | null = null;
   private started = false;
+  private warnedMissingPackagesBackend = false;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -153,6 +158,7 @@ class AppStore {
         sessions: snapshot.sessions,
         events: snapshot.events,
         movements: snapshot.movements,
+        packages: sortByCreated(snapshot.packages ?? []),
         outboxCount: snapshot.outbox.length,
         remoteRev: snapshot.remoteRev,
         lastSyncAt: snapshot.lastSyncAt,
@@ -286,6 +292,7 @@ class AppStore {
       sessions: dataset.sessions,
       events: dataset.events,
       movements: dataset.movements,
+      packages: [],
       outboxCount: 0,
       phase: 'demo',
       syncError: null,
@@ -323,6 +330,7 @@ class AppStore {
       sessions: [],
       events: [],
       movements: [],
+      packages: [],
       outboxCount: 0,
       remoteRev: 0,
       lastSyncAt: null,
@@ -795,6 +803,36 @@ class AppStore {
     return movement;
   }
 
+  async addPackageScan(rawBarcode: string): Promise<PackageScan | null> {
+    const barcode = normalizeCode(rawBarcode);
+    if (!barcode) return null;
+    const createdAt = Date.now();
+    const { dateLabel, dayLabel, timeLabel } = formatPackageDateParts(createdAt);
+    const pkg: PackageScan = {
+      id: uid('pkg_'),
+      barcode,
+      createdAt,
+      dateLabel,
+      dayLabel,
+      timeLabel,
+    };
+    await dbPut('packages', pkg);
+    await this.enqueueOutbox('package', pkg.id, pkg);
+    this.set({ packages: [...this.state.packages, pkg] });
+    return pkg;
+  }
+
+  async deletePackageScan(packageId: string): Promise<void> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing) return;
+    const updated: PackageScan = { ...existing, deletedAt: Date.now() };
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+  }
+
   async updateSession(
     sessionId: string,
     patch: Partial<Pick<CountSession, 'name' | 'location' | 'notes' | 'mode' | 'status'>>,
@@ -866,6 +904,9 @@ class AppStore {
       .slice(0, 200);
     if (eligible.length === 0) return;
 
+    const packageItems = eligible
+      .filter((item) => item.kind === 'package')
+      .map((item) => item.payload as PackageScan);
     const payload: PushPayload = {
       sessions: eligible
         .filter((item) => item.kind === 'session')
@@ -876,6 +917,7 @@ class AppStore {
       movements: eligible
         .filter((item) => item.kind === 'movement')
         .map((item) => item.payload as StockMovement),
+      ...(packageItems.length > 0 ? { packages: packageItems } : {}),
     };
     const { config } = this.state;
     const result = await pushChanges(
@@ -885,23 +927,41 @@ class AppStore {
     const ackedSessions = new Set(result.acked.sessions);
     const ackedCounts = new Set(result.acked.counts);
     const ackedMovements = new Set(result.acked.movements);
+    const ackedPackages = new Set(result.acked.packages);
     const anyAck =
-      result.acked.sessions.length + result.acked.counts.length + result.acked.movements.length > 0;
+      result.acked.sessions.length +
+        result.acked.counts.length +
+        result.acked.movements.length +
+        result.acked.packages.length >
+      0;
     const failures: OutboxItem[] = [];
     const removeIds: string[] = [];
+    let missingPackagesBackend = false;
     for (const item of eligible) {
-      const acked = anyAck
-        ? item.kind === 'session'
-          ? ackedSessions.has(item.refId)
-          : item.kind === 'count'
-            ? ackedCounts.has(item.refId)
-            : ackedMovements.has(item.refId)
-        : true;
+      let acked = true;
+      if (item.kind === 'package') {
+        acked = result.hasPackagesAck && ackedPackages.has(item.refId);
+        if (!result.hasPackagesAck) missingPackagesBackend = true;
+      } else if (anyAck) {
+        acked =
+          item.kind === 'session'
+            ? ackedSessions.has(item.refId)
+            : item.kind === 'count'
+              ? ackedCounts.has(item.refId)
+              : ackedMovements.has(item.refId);
+      }
       if (acked) {
         removeIds.push(item.id);
       } else {
         failures.push(item);
       }
+    }
+    if (missingPackagesBackend && !this.warnedMissingPackagesBackend) {
+      this.warnedMissingPackagesBackend = true;
+      toast.warning(
+        'Actualiza Code.gs en Google Sheets',
+        'Tus bultos quedaron guardados en el equipo, pero el script remoto aún no tiene la hoja CONTEO_BULTOS.',
+      );
     }
     if (removeIds.length) await dbDeleteMany('outbox', removeIds);
     if (failures.length) {
@@ -911,7 +971,10 @@ class AppStore {
           ...item,
           attempts: item.attempts + 1,
           nextAttemptAt: Date.now() + this.backoffMs(item.attempts + 1),
-          lastError: 'El servidor no confirmó este registro.',
+          lastError:
+            item.kind === 'package' && !result.hasPackagesAck
+              ? 'Actualiza Code.gs para sincronizar bultos.'
+              : 'El servidor no confirmó este registro.',
         })),
       );
     }
@@ -954,15 +1017,37 @@ class AppStore {
     );
     for (const movement of newMovements) outboxToDelete.push(`movement:${movement.id}`);
 
+    const localPackages = new Map(this.state.packages.map((pkg) => [pkg.id, pkg]));
+    const updatedPackages: PackageScan[] = [];
+    for (const pkg of remote.packages) {
+      const local = localPackages.get(pkg.id);
+      if (!local) {
+        localPackages.set(pkg.id, pkg);
+        updatedPackages.push(pkg);
+        outboxToDelete.push(`package:${pkg.id}`);
+      } else if ((pkg.deletedAt ?? 0) > (local.deletedAt ?? 0)) {
+        localPackages.set(pkg.id, pkg);
+        updatedPackages.push(pkg);
+        outboxToDelete.push(`package:${pkg.id}`);
+      }
+    }
+
     if (remote.sessions.length) await dbPutMany('sessions', [...localSessions.values()]);
     if (newEvents.length) await dbPutMany('events', newEvents);
     if (newMovements.length) await dbPutMany('movements', newMovements);
+    if (updatedPackages.length) await dbPutMany('packages', updatedPackages);
     if (outboxToDelete.length) await dbDeleteMany('outbox', outboxToDelete);
 
     const nextRev = Math.max(remote.rev, remoteRev);
     await metaSet('remoteRev', nextRev);
 
-    if (changed || newEvents.length || newMovements.length || outboxToDelete.length) {
+    if (
+      changed ||
+      newEvents.length ||
+      newMovements.length ||
+      updatedPackages.length ||
+      outboxToDelete.length
+    ) {
       const outboxCount = await dbCount('outbox');
       this.set({
         sessions: [...localSessions.values()],
@@ -972,6 +1057,10 @@ class AppStore {
             : this.state.events,
         movements:
           newMovements.length > 0 ? [...this.state.movements, ...newMovements] : this.state.movements,
+        packages:
+          updatedPackages.length > 0
+            ? sortByCreated([...localPackages.values()])
+            : this.state.packages,
         remoteRev: nextRev,
         outboxCount,
       });
@@ -1128,6 +1217,7 @@ class AppStore {
       sessions: snapshot.sessions,
       events: snapshot.events,
       movements: snapshot.movements,
+      packages: snapshot.packages,
       skuReviews: snapshot.skuReviews,
       meta: { remoteRev: snapshot.remoteRev, catalogAt: snapshot.catalogAt },
     };
@@ -1146,11 +1236,13 @@ class AppStore {
     ) {
       throw new Error('El respaldo está incompleto.');
     }
+    const packages = Array.isArray(parsed.packages) ? parsed.packages : [];
     await replaceAllData({
       products: parsed.products,
       sessions: parsed.sessions,
       events: parsed.events,
       movements: parsed.movements,
+      packages,
     });
     await dbClear('outbox');
     await metaSet('remoteRev', 0);
@@ -1173,6 +1265,7 @@ class AppStore {
       sessions: parsed.sessions,
       events: parsed.events,
       movements: parsed.movements,
+      packages: sortByCreated(packages),
       skuReviews: reviews,
       outboxCount: 0,
       remoteRev: 0,
@@ -1196,6 +1289,7 @@ class AppStore {
       sessions: [],
       events: [],
       movements: [],
+      packages: [],
       skuReviews: {},
       outboxCount: 0,
       remoteRev: 0,

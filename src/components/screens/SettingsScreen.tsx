@@ -265,9 +265,11 @@ export function SettingsScreen() {
       if (candidate && !draft.catalogSheet) setDraft((current) => ({ ...current, catalogSheet: candidate }));
       toast.success(
         'Conexión verificada',
-        info.supportsCatalogUpload
-          ? `${info.spreadsheet} · v${info.version}`
-          : `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para publicar Excel.`,
+        !info.supportsCatalogUpload
+          ? `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para publicar Excel.`
+          : !info.supportsPackages
+            ? `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para sincronizar bultos cerrados.`
+            : `${info.spreadsheet} · v${info.version}`,
       );
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);

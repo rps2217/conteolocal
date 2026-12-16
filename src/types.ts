@@ -71,6 +71,17 @@ export interface StockMovement {
   rev?: number;
 }
 
+export interface PackageScan {
+  id: string;
+  barcode: string;
+  createdAt: number;
+  dateLabel: string;
+  dayLabel: string;
+  timeLabel: string;
+  deletedAt?: number;
+  rev?: number;
+}
+
 export interface SkuReview {
   verified?: boolean;
   note?: string;
@@ -113,7 +124,7 @@ export interface CatalogSyncInfo {
 
 export interface OutboxItem {
   id: string;
-  kind: 'session' | 'count' | 'movement';
+  kind: 'session' | 'count' | 'movement' | 'package';
   refId: string;
   payload: unknown;
   createdAt: number;
@@ -131,6 +142,7 @@ export interface AppState {
   sessions: CountSession[];
   events: CountEvent[];
   movements: StockMovement[];
+  packages: PackageScan[];
   outboxCount: number;
   online: boolean;
   phase: SyncPhase;
@@ -197,6 +209,7 @@ export interface BackupFile {
   sessions: CountSession[];
   events: CountEvent[];
   movements: StockMovement[];
+  packages?: PackageScan[];
   skuReviews?: Record<string, Record<string, SkuReview>>;
   meta?: { remoteRev?: number; catalogAt?: number | null };
 }

@@ -3,8 +3,10 @@ import type {
   CatalogSyncInfo,
   CountEvent,
   CountSession,
+  PackageScan,
   StockMovement,
 } from '../types';
+import { formatPackageDateParts } from './packages';
 
 export interface ApiConnection {
   url: string;
@@ -30,12 +32,14 @@ export interface PullResult {
   sessions: CountSession[];
   events: CountEvent[];
   movements: StockMovement[];
+  packages: PackageScan[];
 }
 
 export interface PushPayload {
   sessions: CountSession[];
   counts: CountEvent[];
   movements: StockMovement[];
+  packages?: PackageScan[];
 }
 
 export interface CatalogMeta {
@@ -55,7 +59,8 @@ export interface CatalogHistoryEntry {
 
 export interface PushResult {
   rev: number;
-  acked: { sessions: string[]; counts: string[]; movements: string[] };
+  acked: { sessions: string[]; counts: string[]; movements: string[]; packages: string[] };
+  hasPackagesAck: boolean;
 }
 
 export interface ArchivePayload {
@@ -305,6 +310,32 @@ export function normalizeMovement(raw: RawRecord): StockMovement | null {
   };
 }
 
+export function normalizePackageScan(raw: RawRecord): PackageScan | null {
+  const id = asString(raw.id).trim();
+  const barcode = asString(raw.barcode ?? raw.codigo).trim();
+  if (!id || !barcode) return null;
+  const rawTs = raw.createdAt ?? raw.timestamp;
+  let createdAt = 0;
+  if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+    createdAt = rawTs;
+  } else if (rawTs !== null && rawTs !== undefined && String(rawTs).trim() !== '') {
+    const parsedIso = Date.parse(String(rawTs).trim());
+    createdAt = Number.isFinite(parsedIso) ? parsedIso : asNumber(rawTs, 0);
+  }
+  if (!createdAt) createdAt = Date.now();
+  const parts = formatPackageDateParts(createdAt);
+  return {
+    id,
+    barcode,
+    createdAt,
+    dateLabel: asString(raw.dateLabel ?? raw.fecha).trim() || parts.dateLabel,
+    dayLabel: asString(raw.dayLabel ?? raw.dia).trim() || parts.dayLabel,
+    timeLabel: asString(raw.timeLabel ?? raw.hora).trim() || parts.timeLabel,
+    deletedAt: raw.deletedAt ? asNumber(raw.deletedAt) : undefined,
+    rev: raw.rev == null ? undefined : asNumber(raw.rev),
+  };
+}
+
 export async function ping(connection: ApiConnection): Promise<{
   name: string;
   version: string;
@@ -312,6 +343,7 @@ export async function ping(connection: ApiConnection): Promise<{
   serverTime: number;
   tokenRequired: boolean;
   supportsCatalogUpload: boolean;
+  supportsPackages: boolean;
 }> {
   const json = await request(connection, 'GET', 'ping');
   return {
@@ -321,6 +353,7 @@ export async function ping(connection: ApiConnection): Promise<{
     serverTime: asNumber(json.serverTime, Date.now()),
     tokenRequired: asBoolean(json.tokenRequired, false),
     supportsCatalogUpload: asBoolean(json.supportsCatalogUpload, false),
+    supportsPackages: asBoolean(json.supportsPackages, false),
   };
 }
 
@@ -488,6 +521,9 @@ export async function pullChanges(
     movements: (Array.isArray(json.movements) ? json.movements : [])
       .map((item) => normalizeMovement(item as RawRecord))
       .filter((item): item is StockMovement => item !== null),
+    packages: (Array.isArray(json.packages) ? json.packages : [])
+      .map((item) => normalizePackageScan(item as RawRecord))
+      .filter((item): item is PackageScan => item !== null),
   };
 }
 
@@ -505,7 +541,9 @@ export async function pushChanges(
       sessions: readIds(ackedRaw.sessions),
       counts: readIds(ackedRaw.counts),
       movements: readIds(ackedRaw.movements),
+      packages: readIds(ackedRaw.packages),
     },
+    hasPackagesAck: Array.isArray(ackedRaw.packages),
   };
 }
 

@@ -12,11 +12,11 @@
  *
  * Hojas que crea automáticamente:
  *   CONTEO_SESIONES, CONTEO_LECTURAS, CONTEO_MOVIMIENTOS,
- *   CONTEO_RESULTADOS y _CONTEOPRO_META
+ *   CONTEO_RESULTADOS, CONTEO_BULTOS y _CONTEOPRO_META
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.2.0';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -25,6 +25,7 @@ var SHEETS = {
   events: 'CONTEO_LECTURAS',
   movements: 'CONTEO_MOVIMIENTOS',
   results: 'CONTEO_RESULTADOS',
+  packages: 'CONTEO_BULTOS',
   meta: '_CONTEOPRO_META',
 };
 
@@ -46,6 +47,9 @@ var HEADERS = {
     'archivedAt', 'sessionId', 'code', 'sessionName', 'location', 'closedAt',
     'sku', 'name', 'barcode', 'expected', 'movements', 'effectiveExpected',
     'counted', 'diff', 'status', 'contributors',
+  ],
+  packages: [
+    'id', 'timestamp', 'fecha', 'dia', 'hora', 'codigo', 'deletedAt', 'rev',
   ],
   meta: ['key', 'value'],
 };
@@ -199,6 +203,7 @@ function handle_(action, params, body) {
           serverTime: Date.now(),
           tokenRequired: tokenRequired,
           supportsCatalogUpload: true,
+          supportsPackages: true,
         });
 
       case 'sheets':
@@ -637,6 +642,9 @@ function pull_(spreadsheet, sinceRev) {
   var movements = readTable_(spreadsheet, SHEETS.movements, [])
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(movementFromRow_);
+  var packages = readTable_(spreadsheet, SHEETS.packages, [])
+    .filter(function (row) { return toNumber_(row.rev) > since; })
+    .map(packageFromRow_);
 
   return {
     ok: true,
@@ -644,6 +652,7 @@ function pull_(spreadsheet, sinceRev) {
     sessions: sessions,
     events: events,
     movements: movements,
+    packages: packages,
   };
 }
 
@@ -666,16 +675,23 @@ function push_(spreadsheet, body) {
     var sessions = Array.isArray(body.sessions) ? body.sessions : [];
     var counts = Array.isArray(body.counts) ? body.counts : [];
     var movements = Array.isArray(body.movements) ? body.movements : [];
+    var packages = Array.isArray(body.packages) ? body.packages : [];
 
-    var acked = { sessions: [], counts: [], movements: [] };
+    var acked = { sessions: [], counts: [], movements: [], packages: [] };
     var rev = getRev_();
     var sessionsSheet = ensureSheet_(spreadsheet, SHEETS.sessions, HEADERS.sessions);
     var eventsSheet = ensureSheet_(spreadsheet, SHEETS.events, HEADERS.events);
     var movementsSheet = ensureSheet_(spreadsheet, SHEETS.movements, HEADERS.movements);
+    var packagesSheet = packages.length
+      ? ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages)
+      : spreadsheet.getSheetByName(SHEETS.packages);
 
     var existingSessions = indexRows_(readTable_(spreadsheet, SHEETS.sessions, []), 'id');
     var existingEvents = indexRows_(readTable_(spreadsheet, SHEETS.events, []), 'id');
     var existingMovements = indexRows_(readTable_(spreadsheet, SHEETS.movements, []), 'id');
+    var existingPackages = packages.length
+      ? indexRows_(readTable_(spreadsheet, SHEETS.packages, []), 'id')
+      : {};
 
     for (var s = 0; s < sessions.length; s += 1) {
       var session = sessions[s];
@@ -718,6 +734,29 @@ function push_(spreadsheet, body) {
       writeRow_(movementsSheet, HEADERS.movements, 0, movementToRow_(movement, rev));
       existingMovements[movementId] = true;
       acked.movements.push(movementId);
+    }
+
+    var tz = spreadsheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'UTC';
+    for (var p = 0; p < packages.length; p += 1) {
+      var pkg = packages[p];
+      var pkgId = String(pkg.id || '').trim();
+      if (!pkgId) continue;
+      var currentPkg = existingPackages[pkgId];
+      var incomingDeletedAt = pkg.deletedAt ? toNumber_(pkg.deletedAt) : 0;
+      var existingDeletedAt = currentPkg && currentPkg.deletedAt ? toNumber_(currentPkg.deletedAt) : 0;
+      if (currentPkg && (!incomingDeletedAt || existingDeletedAt >= incomingDeletedAt)) {
+        acked.packages.push(pkgId);
+        continue;
+      }
+      rev += 1;
+      writeRow_(
+        packagesSheet,
+        HEADERS.packages,
+        currentPkg ? toNumber_(currentPkg.__row) : 0,
+        packageToRow_(pkg, rev, tz),
+      );
+      existingPackages[pkgId] = { __row: currentPkg ? currentPkg.__row : packagesSheet.getLastRow(), deletedAt: incomingDeletedAt };
+      acked.packages.push(pkgId);
     }
 
     setRev_(rev);
@@ -765,6 +804,7 @@ function ensureAllSheets_(spreadsheet) {
   ensureSheet_(spreadsheet, SHEETS.events, HEADERS.events);
   ensureSheet_(spreadsheet, SHEETS.movements, HEADERS.movements);
   ensureSheet_(spreadsheet, SHEETS.results, HEADERS.results);
+  ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages);
   ensureSheet_(spreadsheet, SHEETS.meta, HEADERS.meta);
 }
 
@@ -955,6 +995,52 @@ function movementFromRow_(row) {
     userId: String(row.userId || '').trim(),
     userName: String(row.userName || 'Operador').trim() || 'Operador',
     createdAt: toNumber_(row.createdAt) || Date.now(),
+    rev: toNumber_(row.rev),
+  };
+}
+
+var WEEKDAYS_ES_ = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+function packageToRow_(pkg, rev, tz) {
+  var ts = toNumber_(pkg.createdAt) || Date.now();
+  var dateObj = new Date(ts);
+  var fecha = String(pkg.dateLabel || '').trim() || Utilities.formatDate(dateObj, tz, 'yyyy-MM-dd');
+  var hora = String(pkg.timeLabel || '').trim() || Utilities.formatDate(dateObj, tz, 'HH:mm:ss');
+  var dia = String(pkg.dayLabel || '').trim();
+  if (!dia) {
+    var dow = Number(Utilities.formatDate(dateObj, tz, 'u')) % 7;
+    dia = WEEKDAYS_ES_[dow] || 'Día';
+  }
+  return [
+    sanitizeCell_(pkg.id),
+    dateObj.toISOString(),
+    sanitizeCell_(fecha),
+    sanitizeCell_(dia),
+    sanitizeCell_(hora),
+    sanitizeCell_(pkg.barcode),
+    pkg.deletedAt ? toNumber_(pkg.deletedAt) : '',
+    rev,
+  ];
+}
+
+function packageFromRow_(row) {
+  var rawTs = row.timestamp;
+  var parsedTs = 0;
+  if (typeof rawTs === 'number' && isFinite(rawTs)) {
+    parsedTs = rawTs;
+  } else if (rawTs !== null && rawTs !== undefined && String(rawTs).trim() !== '') {
+    var isoMs = Date.parse(String(rawTs).trim());
+    parsedTs = isFinite(isoMs) ? isoMs : toNumber_(rawTs);
+  }
+  var createdAt = parsedTs || Date.now();
+  return {
+    id: String(row.id || '').trim(),
+    barcode: String(row.codigo || row.barcode || '').trim(),
+    createdAt: createdAt,
+    dateLabel: String(row.fecha || row.dateLabel || '').trim(),
+    dayLabel: String(row.dia || row.dayLabel || '').trim(),
+    timeLabel: String(row.hora || row.timeLabel || '').trim(),
+    deletedAt: row.deletedAt ? toNumber_(row.deletedAt) : undefined,
     rev: toNumber_(row.rev),
   };
 }

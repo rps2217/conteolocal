@@ -4,18 +4,20 @@ import type {
   CountEvent,
   CountSession,
   OutboxItem,
+  PackageScan,
   SkuReview,
   StockMovement,
 } from '../types';
 
 const DB_NAME = 'conteopro';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export type StoreName =
   | 'products'
   | 'sessions'
   | 'events'
   | 'movements'
+  | 'packages'
   | 'outbox'
   | 'meta';
 
@@ -60,6 +62,11 @@ export function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('movements')) {
         const store = db.createObjectStore('movements', { keyPath: 'id' });
         store.createIndex('sessionId', 'sessionId');
+      }
+      if (!db.objectStoreNames.contains('packages')) {
+        const store = db.createObjectStore('packages', { keyPath: 'id' });
+        store.createIndex('createdAt', 'createdAt');
+        store.createIndex('dateLabel', 'dateLabel');
       }
       if (!db.objectStoreNames.contains('outbox')) {
         const store = db.createObjectStore('outbox', { keyPath: 'id' });
@@ -180,6 +187,7 @@ export interface LocalSnapshot {
   sessions: CountSession[];
   events: CountEvent[];
   movements: StockMovement[];
+  packages: PackageScan[];
   outbox: OutboxItem[];
   remoteRev: number;
   catalogAt: number | null;
@@ -194,6 +202,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     sessions,
     events,
     movements,
+    packages,
     outbox,
     remoteRev,
     catalogAt,
@@ -205,6 +214,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     dbGetAll<CountSession>('sessions'),
     dbGetAll<CountEvent>('events'),
     dbGetAll<StockMovement>('movements'),
+    dbGetAll<PackageScan>('packages'),
     dbGetAll<OutboxItem>('outbox'),
     metaGet<number>('remoteRev', 0),
     metaGet<number | null>('catalogAt', null),
@@ -217,6 +227,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     sessions,
     events,
     movements,
+    packages,
     outbox,
     remoteRev,
     catalogAt,
@@ -231,17 +242,19 @@ export async function replaceAllData(input: {
   sessions?: CountSession[];
   events?: CountEvent[];
   movements?: StockMovement[];
+  packages?: PackageScan[];
 }): Promise<void> {
-  const stores: StoreName[] = ['products', 'sessions', 'events', 'movements'];
+  const stores: StoreName[] = ['products', 'sessions', 'events', 'movements', 'packages'];
   for (const name of stores) await dbClear(name);
   if (input.products) await dbPutMany('products', input.products);
   if (input.sessions) await dbPutMany('sessions', input.sessions);
   if (input.events) await dbPutMany('events', input.events);
   if (input.movements) await dbPutMany('movements', input.movements);
+  if (input.packages) await dbPutMany('packages', input.packages);
 }
 
 export async function clearLocalData(): Promise<void> {
-  await replaceAllData({ products: [], sessions: [], events: [], movements: [] });
+  await replaceAllData({ products: [], sessions: [], events: [], movements: [], packages: [] });
   await dbClear('outbox');
   await dbClear('meta');
 }

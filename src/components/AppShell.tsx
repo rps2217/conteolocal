@@ -3,6 +3,7 @@ import {
   LayoutGrid,
   LockKeyhole,
   Moon,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   ScanLine,
@@ -100,14 +101,14 @@ function MobileNav({ route }: { route: Route }) {
   const syncing = phase === 'syncing';
   if (sessionActive) return null;
   return (
-    <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-3 pt-2 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md lg:hidden" aria-label="Navegación principal">
-      <div className="mx-auto grid max-w-md grid-cols-3 gap-1">
+    <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-2 pt-1.5 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md lg:hidden" aria-label="Navegación principal">
+      <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
         <button
           type="button"
           onClick={() => go('/')}
           className={cn(
-            'flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition',
-            route.name === 'sessions' || sessionActive
+            'flex min-h-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition',
+            route.name === 'sessions'
               ? 'bg-brand-soft text-brand-strong dark:text-brand'
               : 'text-muted hover:bg-surface-2 hover:text-ink',
           )}
@@ -117,9 +118,22 @@ function MobileNav({ route }: { route: Route }) {
         </button>
         <button
           type="button"
+          onClick={() => go('/packages')}
+          className={cn(
+            'flex min-h-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition',
+            route.name === 'packages'
+              ? 'bg-brand-soft text-brand-strong dark:text-brand'
+              : 'text-muted hover:bg-surface-2 hover:text-ink',
+          )}
+        >
+          <PackageCheck className="h-5 w-5" />
+          Bultos
+        </button>
+        <button
+          type="button"
           onClick={() => go('/settings')}
           className={cn(
-            'flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition',
+            'flex min-h-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition',
             route.name === 'settings'
               ? 'bg-brand-soft text-brand-strong dark:text-brand'
               : 'text-muted hover:bg-surface-2 hover:text-ink',
@@ -132,7 +146,7 @@ function MobileNav({ route }: { route: Route }) {
           type="button"
           onClick={() => void store.syncNow('manual')}
           disabled={syncing || config.demo}
-          className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-semibold text-muted"
+          className="flex min-h-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold text-muted transition hover:bg-surface-2 hover:text-ink disabled:opacity-50"
           aria-label="Sincronizar"
         >
           <RefreshCw className={cn('h-5 w-5', syncing && 'animate-spin')} />
@@ -223,6 +237,15 @@ export function AppShell({
             icon={<LayoutGrid className={sidebarCollapsed ? 'h-6 w-6' : 'h-5 w-5'} />}
           >
             Conteos
+          </NavLink>
+          <NavLink
+            active={route.name === 'packages'}
+            collapsed={sidebarCollapsed}
+            label="Bultos cerrados"
+            onClick={() => go('/packages')}
+            icon={<PackageCheck className={sidebarCollapsed ? 'h-6 w-6' : 'h-5 w-5'} />}
+          >
+            Bultos
           </NavLink>
           <NavLink
             active={route.name === 'settings'}

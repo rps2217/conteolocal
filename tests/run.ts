@@ -18,15 +18,21 @@ import {
   sessionSkuCount,
   sessionUnits,
 } from '../src/lib/aggregation';
-import { normalizeEvent, normalizeMovement, normalizeSession } from '../src/lib/api';
+import {
+  normalizeEvent,
+  normalizeMovement,
+  normalizePackageScan,
+  normalizeSession,
+} from '../src/lib/api';
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
+import { formatPackageDateParts, packageReportCsv } from '../src/lib/packages';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
 import { DEFAULT_ADMIN_PIN, DEFAULT_CONFIG, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../src/lib/storage';
 import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import { parseCatalogRows } from '../src/lib/excelCatalog';
-import type { CatalogProduct, CountEvent, CountSession, StockMovement } from '../src/types';
+import type { CatalogProduct, CountEvent, CountSession, PackageScan, StockMovement } from '../src/types';
 
 let passed = 0;
 let failed = 0;
@@ -377,6 +383,39 @@ test('normalizeEvent y normalizeMovement rechazan registros sin claves', () => {
     kind: 'venta',
   });
   assert.equal(movementOk?.kind, 'venta');
+});
+
+test('normalizePackageScan y formatPackageDateParts procesan bultos y fechas', () => {
+  assert.equal(normalizePackageScan({ id: '', codigo: '123' }), null);
+  assert.equal(normalizePackageScan({ id: 'pkg_1', codigo: '' }), null);
+
+  const iso = '2026-12-16T15:30:45.000Z';
+  const parsed = normalizePackageScan({
+    id: 'pkg_1',
+    timestamp: iso,
+    fecha: '2026-12-16',
+    dia: 'Miércoles',
+    hora: '12:30:45',
+    codigo: ' 009988776655 ',
+  });
+  assert.ok(parsed);
+  assert.equal(parsed?.barcode, '009988776655');
+  assert.equal(parsed?.dateLabel, '2026-12-16');
+  assert.equal(parsed?.dayLabel, 'Miércoles');
+  assert.equal(parsed?.timeLabel, '12:30:45');
+  assert.equal(parsed?.createdAt, Date.parse(iso));
+
+  const parts = formatPackageDateParts(new Date(2026, 11, 16, 9, 5, 3).getTime());
+  assert.equal(parts.dateLabel, '2026-12-16');
+  assert.equal(parts.dayLabel, 'Miércoles');
+  assert.equal(parts.timeLabel, '09:05:03');
+
+  const active: PackageScan = parsed!;
+  const deleted: PackageScan = { ...parsed!, id: 'pkg_2', barcode: 'ANULADO', deletedAt: 100 };
+  const csv = packageReportCsv([active, deleted]);
+  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código/);
+  assert.match(csv, /009988776655/);
+  assert.ok(!csv.includes('ANULADO'));
 });
 
 /* ------------------------------------------------------------------ */
