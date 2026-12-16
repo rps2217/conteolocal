@@ -5,6 +5,7 @@ import {
   Calendar,
   Camera,
   Download,
+  FlaskConical,
   Keyboard,
   PackageCheck,
   RotateCcw,
@@ -52,6 +53,7 @@ export function PackagesScreen() {
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
   const [dateFilter, setDateFilter] = useState<string>(todayDateLabel);
   const [query, setQuery] = useState('');
+  const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
 
@@ -235,23 +237,46 @@ export function PackagesScreen() {
         ? 'Bultos hoy'
         : `Bultos · ${dateFilter}`;
 
+  const simulateDemoScan = () => {
+    demoSeqRef.current += 1;
+    const n = demoSeqRef.current;
+    // Cada cuarta lectura repite un código del lote para probar el aviso de repetido
+    const code =
+      n % 4 === 0 ? 'STX77420918402' : `STX774209${String(18500 + n).padStart(5, '0')}`;
+    void handleScan(code);
+  };
+
   return (
     <AppShell
       route={{ name: 'packages' }}
       title="Bultos cerrados"
       subtitle="Recepción continua de etiquetas de logística"
       actions={
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={exportCsv}
-          disabled={filteredPackages.length === 0}
-          className="whitespace-nowrap shrink-0"
-          icon={<Download className="h-4 w-4" />}
-        >
-          <span className="hidden sm:inline">Exportar CSV</span>
-          <span className="sm:hidden">CSV</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          {config.demo ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={simulateDemoScan}
+              className="whitespace-nowrap shrink-0"
+              icon={<FlaskConical className="h-4 w-4 text-info" />}
+            >
+              <span className="hidden sm:inline">Simular pistoleo</span>
+              <span className="sm:hidden">Simular</span>
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={exportCsv}
+            disabled={filteredPackages.length === 0}
+            className="whitespace-nowrap shrink-0"
+            icon={<Download className="h-4 w-4" />}
+          >
+            <span className="hidden sm:inline">Exportar CSV</span>
+            <span className="sm:hidden">CSV</span>
+          </Button>
+        </div>
       }
     >
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,440px)_1fr] lg:items-start lg:gap-6">

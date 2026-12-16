@@ -149,6 +149,14 @@ class AppStore {
       if (demoCatalogMissing) {
         await this.seedDemoData(config.userName || 'Operador Demo');
         snapshot = await readSnapshot();
+      } else if (config.demo && snapshot.packages.length === 0) {
+        const seededPackages = await metaGet<boolean>('demoPackagesSeeded', false);
+        if (!seededPackages) {
+          const demoPackages = buildDemoDataset().packages;
+          await dbPutMany('packages', demoPackages);
+          await metaSet('demoPackagesSeeded', true);
+          snapshot = { ...snapshot, packages: demoPackages };
+        }
       }
       this.state = {
         ...this.state,
@@ -263,6 +271,7 @@ class AppStore {
       fetchedAt: Date.now(),
     } satisfies CatalogSyncInfo);
     await metaSet('demoUser', userName);
+    await metaSet('demoPackagesSeeded', true);
   }
 
   async loadDemo(userName?: string): Promise<void> {
@@ -281,6 +290,7 @@ class AppStore {
       total: dataset.products.length,
       fetchedAt: Date.now(),
     } satisfies CatalogSyncInfo);
+    await metaSet('demoPackagesSeeded', true);
     const config = this.updateConfig({
       demo: true,
       onboarded: true,
@@ -292,7 +302,7 @@ class AppStore {
       sessions: dataset.sessions,
       events: dataset.events,
       movements: dataset.movements,
-      packages: [],
+      packages: sortByCreated(dataset.packages),
       outboxCount: 0,
       phase: 'demo',
       syncError: null,

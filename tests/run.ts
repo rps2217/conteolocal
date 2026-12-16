@@ -495,6 +495,7 @@ test('buildDemoDataset genera datos coherentes y códigos válidos', () => {
   assert.equal(dataset.sessions.length, 3);
   assert.ok(dataset.events.length > 10);
   assert.ok(dataset.movements.length >= 1);
+  assert.ok(dataset.packages.length >= 10);
 
   const skus = new Set(dataset.products.map((product) => product.sku));
   for (const item of dataset.events) {
@@ -504,6 +505,13 @@ test('buildDemoDataset genera datos coherentes y códigos válidos', () => {
   }
   for (const item of dataset.movements) {
     assert.ok(skus.has(item.sku));
+  }
+  for (const pkg of dataset.packages) {
+    assert.ok(pkg.id.length > 0);
+    assert.ok(pkg.barcode.length > 0);
+    assert.match(pkg.dateLabel, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(pkg.dayLabel.length > 0);
+    assert.match(pkg.timeLabel, /^\d{2}:\d{2}:\d{2}$/);
   }
   for (const product of dataset.products) {
     assert.ok(product.barcodes.length > 0);
@@ -523,6 +531,7 @@ test('buildDemoDataset es determinista con la misma fecha base', () => {
   assert.deepEqual(a.products, b.products);
   assert.deepEqual(a.events, b.events);
   assert.deepEqual(a.sessions, b.sessions);
+  assert.deepEqual(a.packages, b.packages);
 });
 
 /* ------------------------------------------------------------------ */
