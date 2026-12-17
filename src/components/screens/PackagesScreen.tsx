@@ -41,6 +41,7 @@ import {
   summarizePackageShipments,
   todayDateLabel,
 } from '../../lib/packages';
+import { canDeleteSession } from '../../lib/permissions';
 import { toast } from '../../lib/toast';
 import type { PackageScan } from '../../types';
 
@@ -72,6 +73,7 @@ export function PackagesScreen() {
 
   const today = todayDateLabel();
   const blockDuplicates = config.blockDuplicatePackages ?? true;
+  const canDeleteBatch = canDeleteSession(config.role);
 
   const livePackages = useMemo(
     () => state.packages.filter((item) => !item.deletedAt),
@@ -338,6 +340,98 @@ export function PackagesScreen() {
     }
     await store.deletePackageScan(item.id);
     toast.info('Lectura anulada', `${item.barcode} · ${item.timeLabel}`);
+    focusInput();
+  };
+
+  const removeDayBatch = async (entry: { dateLabel: string; dayLabel: string; count: number }) => {
+    if (!canDeleteBatch) return;
+    const targets = livePackages.filter((item) => item.dateLabel === entry.dateLabel);
+    if (targets.length === 0) return;
+    const label = entry.dateLabel === today ? 'de hoy' : `del ${entry.dateLabel}`;
+    const ok = await confirm({
+      title: `Eliminar bultos ${label}`,
+      message: (
+        <span>
+          Se anularán <strong>{formatNumber(targets.length)}</strong>{' '}
+          {targets.length === 1 ? 'lectura' : 'lecturas'} de{' '}
+          <strong>
+            {entry.dayLabel} {entry.dateLabel}
+          </strong>{' '}
+          en este equipo y en Google Sheets.
+        </span>
+      ),
+      confirmLabel: `Eliminar ${formatNumber(targets.length)} ${targets.length === 1 ? 'bulto' : 'bultos'}`,
+      variant: 'danger',
+    });
+    if (!ok) return;
+    const deleted = await store.deletePackageScans(targets.map((item) => item.id));
+    if (dateFilter === entry.dateLabel) {
+      setDateFilter(today);
+    }
+    toast.info('Jornada eliminada', `${formatNumber(deleted)} lecturas anuladas (${entry.dateLabel}).`);
+    focusInput();
+  };
+
+  const removeShipmentBatch = async (shipment: string) => {
+    if (!canDeleteBatch) return;
+    const targets = packagesInDateScope.filter(
+      (item) => resolvePackageParts(item).shipment === shipment,
+    );
+    if (targets.length === 0) return;
+    const scopeText = dateFilter === 'all' ? 'de todos los días' : `del ${dateFilter}`;
+    const ok = await confirm({
+      title: `Eliminar envío ${shipment}`,
+      message: (
+        <span>
+          Se anularán <strong>{formatNumber(targets.length)}</strong>{' '}
+          {targets.length === 1 ? 'lectura' : 'lecturas'} del envío{' '}
+          <strong className="font-mono">{shipment}</strong> ({scopeText}) en este equipo y en
+          Google Sheets.
+        </span>
+      ),
+      confirmLabel: 'Eliminar envío',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    const targetIds = new Set(targets.map((item) => item.id));
+    const deleted = await store.deletePackageScans(targets.map((item) => item.id));
+    const remainingForShipment = livePackages.some(
+      (item) => !targetIds.has(item.id) && resolvePackageParts(item).shipment === shipment,
+    );
+    if (!remainingForShipment) {
+      store.savePackageShipmentExpected(shipment, null);
+    }
+    if (query.trim() === shipment) setQuery('');
+    if (editingShipment === shipment) setEditingShipment(null);
+    toast.info('Envío eliminado', `${formatNumber(deleted)} lecturas anuladas (${shipment}).`);
+    focusInput();
+  };
+
+  const removeFilteredBatch = async () => {
+    if (!canDeleteBatch || filteredPackages.length === 0) return;
+    const scopeLabel = query.trim()
+      ? `que coinciden con «${query.trim()}»`
+      : dateFilter === 'all'
+        ? 'de todo el histórico'
+        : dateFilter === today
+          ? 'del día de hoy'
+          : `del ${dateFilter}`;
+    const ok = await confirm({
+      title: 'Eliminar lote visible',
+      message: (
+        <span>
+          Se anularán <strong>{formatNumber(filteredPackages.length)}</strong>{' '}
+          {filteredPackages.length === 1 ? 'lectura' : 'lecturas'} {scopeLabel} en este equipo y en
+          Google Sheets.
+        </span>
+      ),
+      confirmLabel: `Eliminar ${formatNumber(filteredPackages.length)} ${filteredPackages.length === 1 ? 'bulto' : 'bultos'}`,
+      variant: 'danger',
+    });
+    if (!ok) return;
+    const deleted = await store.deletePackageScans(filteredPackages.map((item) => item.id));
+    if (query.trim()) setQuery('');
+    toast.info('Lote eliminado', `${formatNumber(deleted)} lecturas anuladas.`);
     focusInput();
   };
 
@@ -660,29 +754,42 @@ export function PackagesScreen() {
                             )}
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openExpectedEditor(
-                                entry.shipment,
-                                entry.declaredTotal ?? entry.expectedTotal,
-                              )
-                            }
-                            className={cn(
-                              'inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition',
-                              entry.declaredTotal
-                                ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
-                                : 'border-line bg-surface-2 text-muted hover:text-ink',
-                            )}
-                            title="Fijar cantidad total impresa en la guía (ej. 16 de 1/16)"
-                          >
-                            <Hash className="h-3.5 w-3.5" />
-                            <span>
-                              {entry.declaredTotal
-                                ? `Total: ${entry.declaredTotal}`
-                                : 'Total guía'}
-                            </span>
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openExpectedEditor(
+                                  entry.shipment,
+                                  entry.declaredTotal ?? entry.expectedTotal,
+                                )
+                              }
+                              className={cn(
+                                'inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition',
+                                entry.declaredTotal
+                                  ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
+                                  : 'border-line bg-surface-2 text-muted hover:text-ink',
+                              )}
+                              title="Fijar cantidad total impresa en la guía (ej. 16 de 1/16)"
+                            >
+                              <Hash className="h-3.5 w-3.5" />
+                              <span>
+                                {entry.declaredTotal
+                                  ? `Total: ${entry.declaredTotal}`
+                                  : 'Total guía'}
+                              </span>
+                            </button>
+                            {canDeleteBatch ? (
+                              <button
+                                type="button"
+                                onClick={() => void removeShipmentBatch(entry.shipment)}
+                                aria-label={`Eliminar envío ${entry.shipment}`}
+                                title="Eliminar todas las lecturas de este envío"
+                                className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
 
                         {isEditing ? (
@@ -874,25 +981,40 @@ export function PackagesScreen() {
                 {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
                   const selected = dateFilter === entry.dateLabel;
                   return (
-                    <button
+                    <div
                       key={entry.dateLabel}
-                      type="button"
-                      onClick={() => setDateFilter(entry.dateLabel)}
                       className={cn(
-                        'flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition',
+                        'flex min-h-[44px] items-center justify-between gap-2 pl-4 pr-2.5 py-1.5 text-sm transition',
                         selected
                           ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
                           : 'text-ink hover:bg-surface-2/60',
                       )}
                     >
-                      <span className="truncate">
-                        {entry.dateLabel === today ? 'Hoy · ' : ''}
-                        {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
-                      </span>
-                      <span className="tabular shrink-0 font-bold">
-                        {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setDateFilter(entry.dateLabel)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1 text-left"
+                      >
+                        <span className="truncate">
+                          {entry.dateLabel === today ? 'Hoy · ' : ''}
+                          {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
+                        </span>
+                        <span className="tabular shrink-0 font-bold">
+                          {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
+                        </span>
+                      </button>
+                      {canDeleteBatch ? (
+                        <button
+                          type="button"
+                          onClick={() => void removeDayBatch(entry)}
+                          aria-label={`Eliminar bultos del ${entry.dateLabel}`}
+                          title="Eliminar todas las lecturas de este día"
+                          className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
@@ -935,11 +1057,22 @@ export function PackagesScreen() {
             />
           ) : (
             <Card className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line px-4 py-2.5 text-xs text-muted">
+              <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-xs text-muted">
                 <span className="font-semibold uppercase tracking-wide">
                   Lecturas ({formatNumber(filteredPackages.length)})
                 </span>
-                <span>Más reciente primero</span>
+                {canDeleteBatch && filteredPackages.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => void removeFilteredBatch()}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger transition hover:bg-danger-soft"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Eliminar lote ({formatNumber(filteredPackages.length)})
+                  </button>
+                ) : (
+                  <span>Más reciente primero</span>
+                )}
               </div>
               <div className="divide-y divide-line">
                 {filteredPackages.map((item) => {

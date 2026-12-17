@@ -885,6 +885,48 @@ class AppStore {
     this.scheduleQuickPackageSync();
   }
 
+  async deletePackageScans(packageIds: string[]): Promise<number> {
+    if (!canDeleteSession(this.state.config.role)) {
+      throw new Error('Solo un administrador puede eliminar lotes de bultos.');
+    }
+    const idSet = new Set(packageIds.filter(Boolean));
+    if (idSet.size === 0) return 0;
+
+    const now = Date.now();
+    const updatedById = new Map<string, PackageScan>();
+    for (const item of this.state.packages) {
+      if (!item.deletedAt && idSet.has(item.id)) {
+        updatedById.set(item.id, { ...item, deletedAt: now });
+      }
+    }
+    if (updatedById.size === 0) return 0;
+
+    const updatedList = [...updatedById.values()];
+    await dbPutMany('packages', updatedList);
+
+    let outboxCount = this.state.outboxCount;
+    if (!this.state.config.demo) {
+      const outboxItems: OutboxItem[] = updatedList.map((pkg, index) => ({
+        id: `package:${pkg.id}`,
+        kind: 'package',
+        refId: pkg.id,
+        payload: pkg,
+        createdAt: now + index,
+        attempts: 0,
+        nextAttemptAt: 0,
+      }));
+      await dbPutMany('outbox', outboxItems);
+      outboxCount = await dbCount('outbox');
+    }
+
+    this.set({
+      packages: this.state.packages.map((item) => updatedById.get(item.id) ?? item),
+      outboxCount,
+    });
+    this.scheduleQuickPackageSync();
+    return updatedList.length;
+  }
+
   async updateSession(
     sessionId: string,
     patch: Partial<Pick<CountSession, 'name' | 'location' | 'notes' | 'mode' | 'status'>>,
