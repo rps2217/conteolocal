@@ -26,7 +26,14 @@ import {
 } from '../src/lib/api';
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
-import { formatPackageDateParts, packageReportCsv } from '../src/lib/packages';
+import {
+  formatMissingPackageRanges,
+  formatPackageDateParts,
+  packageBarcodeKey,
+  packageReportCsv,
+  parsePackageBarcode,
+  summarizePackageShipments,
+} from '../src/lib/packages';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
 import { DEFAULT_ADMIN_PIN, DEFAULT_CONFIG, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../src/lib/storage';
 import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
@@ -385,9 +392,17 @@ test('normalizeEvent y normalizeMovement rechazan registros sin claves', () => {
   assert.equal(movementOk?.kind, 'venta');
 });
 
-test('normalizePackageScan y formatPackageDateParts procesan bultos y fechas', () => {
+test('normalizePackageScan, parsePackageBarcode y formatPackageDateParts procesan bultos desglosados', () => {
   assert.equal(normalizePackageScan({ id: '', codigo: '123' }), null);
   assert.equal(normalizePackageScan({ id: 'pkg_1', codigo: '' }), null);
+
+  const parsed26 = parsePackageBarcode('11012434017880082122963001');
+  assert.equal(parsed26.raw, '11012434017880082122963001');
+  assert.equal(parsed26.formatted, '11012434017 + 880082122963 + 001');
+  assert.equal(parsed26.routing, '11012434017');
+  assert.equal(parsed26.shipment, '880082122963');
+  assert.equal(parsed26.packageNumber, '001');
+  assert.equal(packageBarcodeKey('11012434017 + 880082122963 + 001'), '11012434017880082122963001');
 
   const iso = '2026-12-16T15:30:45.000Z';
   const parsed = normalizePackageScan({
@@ -396,10 +411,13 @@ test('normalizePackageScan y formatPackageDateParts procesan bultos y fechas', (
     fecha: '2026-12-16',
     dia: 'Miércoles',
     hora: '12:30:45',
-    codigo: ' 009988776655 ',
+    codigo: ' 11012434017880082122963001 ',
   });
   assert.ok(parsed);
-  assert.equal(parsed?.barcode, '009988776655');
+  assert.equal(parsed?.barcode, '11012434017 + 880082122963 + 001');
+  assert.equal(parsed?.routing, '11012434017');
+  assert.equal(parsed?.shipment, '880082122963');
+  assert.equal(parsed?.packageNumber, '001');
   assert.equal(parsed?.dateLabel, '2026-12-16');
   assert.equal(parsed?.dayLabel, 'Miércoles');
   assert.equal(parsed?.timeLabel, '12:30:45');
@@ -413,9 +431,51 @@ test('normalizePackageScan y formatPackageDateParts procesan bultos y fechas', (
   const active: PackageScan = parsed!;
   const deleted: PackageScan = { ...parsed!, id: 'pkg_2', barcode: 'ANULADO', deletedAt: 100 };
   const csv = packageReportCsv([active, deleted]);
-  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código/);
-  assert.match(csv, /009988776655/);
+  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código,Encaminamiento,N° Envío,N° Bulto/);
+  assert.match(csv, /11012434017 \+ 880082122963 \+ 001,11012434017,880082122963,001/);
   assert.ok(!csv.includes('ANULADO'));
+});
+
+test('summarizePackageShipments y formatMissingPackageRanges detectan bultos faltantes en una serie', () => {
+  assert.equal(formatMissingPackageRanges([7]), '007');
+  assert.equal(formatMissingPackageRanges([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), '001–011');
+  assert.equal(formatMissingPackageRanges([3, 7, 8, 9, 14]), '003, 007–009, 014');
+
+  const mk = (id: string, num: string, shipment = '880082122963', ts = 1000): PackageScan => ({
+    id,
+    barcode: `11012434017 + ${shipment} + ${num}`,
+    routing: '11012434017',
+    shipment,
+    packageNumber: num,
+    createdAt: ts,
+    dateLabel: '2026-12-16',
+    dayLabel: 'Miércoles',
+    timeLabel: '12:00:00',
+  });
+
+  // Caso 1: pistolear solo el bulto 012 → faltan 001–011
+  const only12 = summarizePackageShipments([mk('p1', '012')]);
+  assert.equal(only12.length, 1);
+  assert.equal(only12[0].expectedTotal, 12);
+  assert.equal(only12[0].missingNumbers.length, 11);
+  assert.equal(only12[0].missingSummary, '001–011');
+
+  // Caso 2: serie 001..016 con salto en el 007
+  const withGap = Array.from({ length: 16 }, (_, idx) => idx + 1)
+    .filter((n) => n !== 7)
+    .map((n) => mk(`g_${n}`, String(n).padStart(3, '0'), '880082122963', n * 10));
+  const gapSummary = summarizePackageShipments(withGap);
+  assert.deepEqual(gapSummary[0].missingNumbers, [7]);
+  assert.equal(gapSummary[0].missingSummary, '007');
+
+  // Caso 3: llegaron 001..015 pero se fijó total de etiqueta 16 → falta 016
+  const upTo15 = Array.from({ length: 15 }, (_, idx) => idx + 1).map((n) =>
+    mk(`d_${n}`, String(n).padStart(3, '0'), '880099900001', n * 10),
+  );
+  const declaredSummary = summarizePackageShipments(upTo15, { '880099900001': 16 });
+  assert.equal(declaredSummary[0].expectedTotal, 16);
+  assert.deepEqual(declaredSummary[0].missingNumbers, [16]);
+  assert.equal(declaredSummary[0].missingSummary, '016');
 });
 
 /* ------------------------------------------------------------------ */

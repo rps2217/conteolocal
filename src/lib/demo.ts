@@ -1,6 +1,6 @@
 import type { CatalogProduct, CountEvent, CountSession, PackageScan, StockMovement } from '../types';
 import { eanCheckDigit } from './barcode';
-import { formatPackageDateParts } from './packages';
+import { formatPackageDateParts, parsePackageBarcode } from './packages';
 
 function makeEan(prefix: string): string {
   const base = prefix.replace(/\D/g, '').padEnd(12, '0').slice(0, 12);
@@ -217,26 +217,30 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
   ];
 
   const packageSeeds: Array<{ id: string; barcode: string; minutesAgo: number }> = [
-    { id: 'demo-pkg-1', barcode: 'CHX88310294501', minutesAgo: 2_920 },
-    { id: 'demo-pkg-2', barcode: 'CHX88310294502', minutesAgo: 2_916 },
-    { id: 'demo-pkg-3', barcode: 'CHX88310294503', minutesAgo: 2_912 },
-    { id: 'demo-pkg-4', barcode: 'BLU90481203101', minutesAgo: 1_510 },
-    { id: 'demo-pkg-5', barcode: 'BLU90481203102', minutesAgo: 1_506 },
-    { id: 'demo-pkg-6', barcode: 'BLU90481203103', minutesAgo: 1_502 },
-    { id: 'demo-pkg-7', barcode: 'BLU90481203104', minutesAgo: 1_497 },
-    { id: 'demo-pkg-8', barcode: 'STX77420918401', minutesAgo: 48 },
-    { id: 'demo-pkg-9', barcode: 'STX77420918402', minutesAgo: 45 },
-    { id: 'demo-pkg-10', barcode: 'STX77420918403', minutesAgo: 41 },
-    { id: 'demo-pkg-11', barcode: 'STX77420918404', minutesAgo: 18 },
-    { id: 'demo-pkg-12', barcode: 'STX77420918402', minutesAgo: 12 },
+    { id: 'demo-pkg-1', barcode: '11012434017880082121001001', minutesAgo: 2_920 },
+    { id: 'demo-pkg-2', barcode: '11012434017880082121001002', minutesAgo: 2_916 },
+    { id: 'demo-pkg-3', barcode: '11012434017880082121001003', minutesAgo: 2_912 },
+    { id: 'demo-pkg-4', barcode: '11012434017880082121540001', minutesAgo: 1_510 },
+    { id: 'demo-pkg-5', barcode: '11012434017880082121540002', minutesAgo: 1_506 },
+    { id: 'demo-pkg-6', barcode: '11012434017880082121540004', minutesAgo: 1_502 },
+    { id: 'demo-pkg-7', barcode: '11012434017880082121540005', minutesAgo: 1_497 },
+    { id: 'demo-pkg-8', barcode: '11012434017880082122963001', minutesAgo: 48 },
+    { id: 'demo-pkg-9', barcode: '11012434017880082122963002', minutesAgo: 45 },
+    { id: 'demo-pkg-10', barcode: '11012434017880082122963003', minutesAgo: 41 },
+    { id: 'demo-pkg-11', barcode: '11012434017880082122963006', minutesAgo: 18 },
+    { id: 'demo-pkg-12', barcode: '11012434017880082122963002', minutesAgo: 12 },
   ];
 
   const packages: PackageScan[] = packageSeeds.map((seed) => {
     const createdAt = minutes(seed.minutesAgo);
     const { dateLabel, dayLabel, timeLabel } = formatPackageDateParts(createdAt);
+    const parsed = parsePackageBarcode(seed.barcode);
     return {
       id: seed.id,
-      barcode: seed.barcode,
+      barcode: parsed.formatted,
+      ...(parsed.routing ? { routing: parsed.routing } : {}),
+      ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
+      ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
       createdAt,
       dateLabel,
       dayLabel,

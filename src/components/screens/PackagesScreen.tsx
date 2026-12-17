@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUp,
   Barcode,
   Calendar,
   Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   FlaskConical,
+  Hash,
   Keyboard,
   PackageCheck,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
@@ -17,17 +23,22 @@ import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { SearchInput } from '../ui/SearchInput';
 import { StatCard } from '../ui/StatCard';
+import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { useApp, store } from '../../store/appStore';
-import { normalizeCode } from '../../lib/barcode';
 import { cn } from '../../lib/cn';
 import { feedback } from '../../lib/feedback';
 import { downloadFile, formatNumber } from '../../lib/format';
 import {
   formatPackageDayHeading,
+  formatPackageNumber,
+  packageBarcodeKey,
   packageReportCsv,
   packageReportFilename,
+  parsePackageBarcode,
+  resolvePackageParts,
+  summarizePackageShipments,
   todayDateLabel,
 } from '../../lib/packages';
 import { toast } from '../../lib/toast';
@@ -53,9 +64,14 @@ export function PackagesScreen() {
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
   const [dateFilter, setDateFilter] = useState<string>(todayDateLabel);
   const [query, setQuery] = useState('');
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [shipmentsExpanded, setShipmentsExpanded] = useState(false);
+  const [editingShipment, setEditingShipment] = useState<string | null>(null);
+  const [expectedInput, setExpectedInput] = useState('');
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
+  const blockDuplicates = config.blockDuplicatePackages ?? true;
 
   const livePackages = useMemo(
     () => state.packages.filter((item) => !item.deletedAt),
@@ -70,6 +86,24 @@ export function PackagesScreen() {
     return [...dates].sort((a, b) => b.localeCompare(a));
   }, [livePackages, today]);
 
+  const dailySummary = useMemo(() => {
+    const byDate = new Map<string, { dateLabel: string; dayLabel: string; count: number }>();
+    for (const item of livePackages) {
+      if (!item.dateLabel) continue;
+      const existing = byDate.get(item.dateLabel);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        byDate.set(item.dateLabel, {
+          dateLabel: item.dateLabel,
+          dayLabel: item.dayLabel || 'Día',
+          count: 1,
+        });
+      }
+    }
+    return [...byDate.values()].sort((a, b) => b.dateLabel.localeCompare(a.dateLabel));
+  }, [livePackages]);
+
   const orderedByDay = useMemo(() => {
     const countsByDay = new Map<string, number>();
     const seenByDay = new Map<string, Set<string>>();
@@ -83,8 +117,9 @@ export function PackagesScreen() {
         seen = new Set<string>();
         seenByDay.set(item.dateLabel, seen);
       }
-      const duplicateInDay = seen.has(item.barcode);
-      seen.add(item.barcode);
+      const key = packageBarcodeKey(item.barcode);
+      const duplicateInDay = seen.has(key);
+      seen.add(key);
       enriched.set(item.id, { indexInDay: nextIndex, duplicateInDay });
     }
     return enriched;
@@ -95,22 +130,44 @@ export function PackagesScreen() {
     [livePackages, today],
   );
 
-  const todayBarcodes = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of livePackages) {
-      if (item.dateLabel === today) set.add(item.barcode);
-    }
-    return set;
-  }, [livePackages, today]);
+  const packagesInDateScope = useMemo(
+    () =>
+      dateFilter === 'all'
+        ? livePackages
+        : livePackages.filter((item) => item.dateLabel === dateFilter),
+    [livePackages, dateFilter],
+  );
+
+  const shipmentSummaries = useMemo(
+    () => summarizePackageShipments(packagesInDateScope, config.packageExpectedByShipment),
+    [packagesInDateScope, config.packageExpectedByShipment],
+  );
+
+  const incompleteShipments = useMemo(
+    () => shipmentSummaries.filter((entry) => entry.missingNumbers.length > 0),
+    [shipmentSummaries],
+  );
+
+  const totalMissingPackages = useMemo(
+    () => incompleteShipments.reduce((sum, entry) => sum + entry.missingNumbers.length, 0),
+    [incompleteShipments],
+  );
 
   const filteredPackages = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    const compactNeedle = needle.replace(/[\s+]+/g, '');
     return [...livePackages]
       .filter((item) => {
         if (dateFilter !== 'all' && item.dateLabel !== dateFilter) return false;
         if (!needle) return true;
+        const parts = resolvePackageParts(item);
+        const key = packageBarcodeKey(item.barcode).toLowerCase();
         return (
           item.barcode.toLowerCase().includes(needle) ||
+          (compactNeedle.length > 0 && key.includes(compactNeedle)) ||
+          Boolean(parts.routing?.toLowerCase().includes(needle)) ||
+          Boolean(parts.shipment?.toLowerCase().includes(needle)) ||
+          Boolean(parts.packageNumber?.toLowerCase().includes(needle)) ||
           item.dayLabel.toLowerCase().includes(needle) ||
           item.dateLabel.toLowerCase().includes(needle)
         );
@@ -149,28 +206,98 @@ export function PackagesScreen() {
 
   const handleScan = useCallback(
     async (raw: string) => {
-      const code = normalizeCode(raw);
-      if (!code) return;
-      const isDuplicate = todayBarcodes.has(code);
-      const created = await store.addPackageScan(code);
+      const parsed = parsePackageBarcode(raw);
+      if (!parsed.formatted) return;
+      const key = packageBarcodeKey(raw);
+      const currentDay = todayDateLabel();
+      const todayLive = store
+        .getSnapshot()
+        .packages.filter((item) => !item.deletedAt && item.dateLabel === currentDay);
+      const isDuplicate = todayLive.some((item) => packageBarcodeKey(item.barcode) === key);
+      const shortCode =
+        parsed.shipment && parsed.packageNumber
+          ? `${parsed.shipment} · bulto ${parsed.packageNumber}`
+          : parsed.formatted;
+
+      if (isDuplicate && blockDuplicates) {
+        setFlash({
+          key: Date.now(),
+          kind: 'warn',
+          title: `Bloqueado · ya leído hoy (${shortCode})`,
+        });
+        feedback('warn', { sound: config.sound, vibrate: config.vibrate });
+        if (dateFilter !== 'all' && dateFilter !== currentDay) {
+          setDateFilter(currentDay);
+        }
+        focusInput();
+        return;
+      }
+
+      const previousScan = [...todayLive].sort((a, b) => b.createdAt - a.createdAt)[0];
+      const prevShipment = previousScan ? resolvePackageParts(previousScan).shipment : undefined;
+
+      const created = await store.addPackageScan(parsed.raw || parsed.formatted);
       if (!created) return;
 
-      const nextCount = todayCount + 1;
-      const kind = isDuplicate ? 'warn' : 'ok';
+      const snapshot = store.getSnapshot();
+      const dayPackages = snapshot.packages.filter(
+        (item) => !item.deletedAt && item.dateLabel === created.dateLabel,
+      );
+      const nextCount = dayPackages.length;
+      const daySummaries = summarizePackageShipments(
+        dayPackages,
+        snapshot.config.packageExpectedByShipment,
+      );
+      const activeShipment = parsed.shipment
+        ? daySummaries.find((entry) => entry.shipment === parsed.shipment)
+        : undefined;
+
+      if (prevShipment && parsed.shipment && prevShipment !== parsed.shipment) {
+        const prevSummary = daySummaries.find((entry) => entry.shipment === prevShipment);
+        if (prevSummary && prevSummary.missingNumbers.length > 0) {
+          toast.warning(
+            `Envío ${prevSummary.shipment} incompleto`,
+            `Quedaron ${prevSummary.missingNumbers.length} sin pistolear: ${prevSummary.missingSummary}`,
+          );
+        }
+      }
+
+      const kind: 'ok' | 'warn' | 'match' = isDuplicate
+        ? 'warn'
+        : activeShipment &&
+            activeShipment.missingNumbers.length === 0 &&
+            activeShipment.expectedTotal > 1
+          ? 'match'
+          : 'ok';
+
+      let flashTitle: string;
+      if (isDuplicate) {
+        flashTitle = `Repetido hoy · ${shortCode} (#${formatNumber(nextCount)})`;
+      } else if (activeShipment && activeShipment.missingNumbers.length > 0) {
+        const missingCount = activeShipment.missingNumbers.length;
+        const faltaLabel =
+          missingCount === 1
+            ? `Falta 1 (${activeShipment.missingSummary})`
+            : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
+        flashTitle = `Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
+      } else if (activeShipment && activeShipment.expectedTotal > 1) {
+        flashTitle = `Envío ${activeShipment.shipment} completo (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
+      } else {
+        flashTitle = `Bulto #${formatNumber(nextCount)} · ${shortCode}`;
+      }
+
       setFlash({
         key: Date.now(),
         kind,
-        title: isDuplicate
-          ? `Repetido hoy · ${code} (#${formatNumber(nextCount)})`
-          : `Bulto #${formatNumber(nextCount)} · ${code}`,
+        title: flashTitle,
       });
       feedback(kind, { sound: config.sound, vibrate: config.vibrate });
-      if (dateFilter !== 'all' && dateFilter !== today) {
-        setDateFilter(today);
+      if (dateFilter !== 'all' && dateFilter !== created.dateLabel) {
+        setDateFilter(created.dateLabel);
       }
       focusInput();
     },
-    [config.sound, config.vibrate, dateFilter, focusInput, today, todayBarcodes, todayCount],
+    [blockDuplicates, config.sound, config.vibrate, dateFilter, focusInput],
   );
 
   const submitInput = () => {
@@ -240,10 +367,32 @@ export function PackagesScreen() {
   const simulateDemoScan = () => {
     demoSeqRef.current += 1;
     const n = demoSeqRef.current;
-    // Cada cuarta lectura repite un código del lote para probar el aviso de repetido
-    const code =
-      n % 4 === 0 ? 'STX77420918402' : `STX774209${String(18500 + n).padStart(5, '0')}`;
+    // Secuencia pensada para ver detección de saltos, repetición y cierre completo de serie
+    const sequence = ['004', '008', '005', '002', '007'];
+    const pkgNum =
+      n <= sequence.length ? sequence[n - 1] : String(4 + n).padStart(3, '0');
+    const code = `11012434017880082122963${pkgNum}`;
     void handleScan(code);
+  };
+
+  const openExpectedEditor = (shipment: string, currentValue: number) => {
+    if (editingShipment === shipment) {
+      setEditingShipment(null);
+      return;
+    }
+    setEditingShipment(shipment);
+    setExpectedInput(String(currentValue));
+  };
+
+  const saveExpectedForShipment = (shipment: string) => {
+    const parsedTotal = Number.parseInt(expectedInput.replace(/\D/g, ''), 10);
+    if (!Number.isFinite(parsedTotal) || parsedTotal < 1) {
+      toast.warning('Total inválido', 'Ingresa un número mayor a 0 (ej. 16).');
+      return;
+    }
+    store.savePackageShipmentExpected(shipment, parsedTotal);
+    setEditingShipment(null);
+    focusInput();
   };
 
   return (
@@ -408,31 +557,230 @@ export function PackagesScreen() {
             </form>
           ) : null}
 
+          {/* Control por envío justo debajo de la cámara/lector para verlo sin hacer scroll */}
+          {shipmentSummaries.length > 0 ? (
+            <Card
+              className={cn(
+                'overflow-hidden',
+                incompleteShipments.length > 0 && 'border-warning/40',
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    Control por envío
+                  </span>
+                  {incompleteShipments.length > 0 ? (
+                    <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      {incompleteShipments.length}{' '}
+                      {incompleteShipments.length === 1 ? 'incompleto' : 'incompletos'} (
+                      {formatNumber(totalMissingPackages)}{' '}
+                      {totalMissingPackages === 1 ? 'faltante' : 'faltantes'})
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-sm font-bold text-success">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      Series al día
+                    </span>
+                  )}
+                </div>
+                {shipmentSummaries.length > 2 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShipmentsExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
+                  >
+                    <span>
+                      {shipmentsExpanded ? 'Menos' : `Ver ${shipmentSummaries.length}`}
+                    </span>
+                    {shipmentsExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="divide-y divide-line">
+                {(shipmentsExpanded ? shipmentSummaries : shipmentSummaries.slice(0, 2)).map(
+                  (entry) => {
+                    const hasMissing = entry.missingNumbers.length > 0;
+                    const isFiltered = query.trim() === entry.shipment;
+                    const isEditing = editingShipment === entry.shipment;
+
+                    return (
+                      <div key={entry.shipment} className="px-3.5 py-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setQuery(isFiltered ? '' : entry.shipment)}
+                            className="min-w-0 flex-1 text-left"
+                            title={
+                              isFiltered
+                                ? 'Quitar filtro de este envío'
+                                : 'Filtrar lecturas de este envío'
+                            }
+                          >
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span
+                                className={cn(
+                                  'font-mono text-sm font-bold',
+                                  isFiltered
+                                    ? 'text-brand-strong dark:text-brand'
+                                    : 'text-ink',
+                                )}
+                              >
+                                Envío {entry.shipment}
+                              </span>
+                              <span className="tabular text-xs font-semibold text-muted">
+                                {formatNumber(entry.scannedNumbers.length)}/
+                                {formatNumber(entry.expectedTotal)} bultos
+                                {entry.declaredTotal ? ' (total fijado)' : ''}
+                              </span>
+                            </div>
+                            {hasMissing ? (
+                              <p className="mt-1 text-[15px] font-bold leading-snug text-warning sm:text-base">
+                                {entry.missingNumbers.length === 1
+                                  ? 'Falta 1 bulto: '
+                                  : `Faltan ${entry.missingNumbers.length} bultos: `}
+                                <span className="font-mono text-base font-extrabold tracking-tight sm:text-lg">
+                                  {entry.missingSummary}
+                                </span>
+                              </p>
+                            ) : entry.expectedTotal > 1 ? (
+                              <p className="mt-1 text-sm font-semibold text-success">
+                                Serie completa (001–{formatPackageNumber(entry.expectedTotal)})
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 text-xs text-muted">
+                                Bulto 001 leído · fija el total de etiqueta si esperas más
+                              </p>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openExpectedEditor(
+                                entry.shipment,
+                                entry.declaredTotal ?? entry.expectedTotal,
+                              )
+                            }
+                            className={cn(
+                              'inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition',
+                              entry.declaredTotal
+                                ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
+                                : 'border-line bg-surface-2 text-muted hover:text-ink',
+                            )}
+                            title="Fijar cantidad total impresa en la guía (ej. 16 de 1/16)"
+                          >
+                            <Hash className="h-3.5 w-3.5" />
+                            <span>
+                              {entry.declaredTotal
+                                ? `Total: ${entry.declaredTotal}`
+                                : 'Total guía'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {isEditing ? (
+                          <form
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              saveExpectedForShipment(entry.shipment);
+                            }}
+                            className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-2/70 p-2"
+                          >
+                            <label className="text-xs font-semibold text-muted">
+                              Total etiqueta (ej. 16):
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={999}
+                              value={expectedInput}
+                              onChange={(event) => setExpectedInput(event.target.value)}
+                              autoFocus
+                              className="h-9 w-20 rounded-lg border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none focus:border-brand"
+                            />
+                            <Button type="submit" size="sm" variant="primary">
+                              Guardar
+                            </Button>
+                            {entry.declaredTotal ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  store.savePackageShipmentExpected(entry.shipment, null);
+                                  setEditingShipment(null);
+                                  focusInput();
+                                }}
+                              >
+                                Quitar
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setEditingShipment(null)}
+                            >
+                              Cancelar
+                            </Button>
+                          </form>
+                        ) : null}
+                      </div>
+                    );
+                  },
+                )}
+              </div>
+            </Card>
+          ) : null}
+
           {/* Resumen rápido de último pistoleo */}
           {lastScanned ? (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-brand/30 bg-surface px-3.5 py-2.5 shadow-2xs">
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                  Último bulto leído
-                </p>
-                <p className="mt-0.5 truncate font-mono text-base font-bold text-ink">
-                  {lastScanned.barcode}
-                </p>
-                <p className="truncate text-xs text-muted">
-                  {lastScanned.dayLabel} · {lastScanned.dateLabel} · {lastScanned.timeLabel}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void removeScan(lastScanned, true)}
-                aria-label="Deshacer último bulto"
-                title="Anular última lectura"
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Deshacer
-              </button>
-            </div>
+            (() => {
+              const parts = resolvePackageParts(lastScanned);
+              const formatted = parsePackageBarcode(lastScanned.barcode).formatted || lastScanned.barcode;
+              return (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-brand/30 bg-surface px-3.5 py-2.5 shadow-2xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                      Último bulto leído
+                    </p>
+                    <p className="mt-0.5 break-words font-mono text-sm font-bold text-ink sm:text-base">
+                      {formatted}
+                    </p>
+                    {parts.routing && parts.shipment && parts.packageNumber ? (
+                      <p className="mt-0.5 text-xs text-muted">
+                        Encam. <span className="font-mono text-ink/90">{parts.routing}</span> · Envío{' '}
+                        <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
+                        <span className="font-mono font-semibold text-brand-strong dark:text-brand">
+                          {parts.packageNumber}
+                        </span>
+                      </p>
+                    ) : null}
+                    <p className="mt-0.5 truncate text-xs text-muted">
+                      {lastScanned.dayLabel} · {lastScanned.dateLabel} · {lastScanned.timeLabel}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void removeScan(lastScanned, true)}
+                    aria-label="Deshacer último bulto"
+                    title="Anular última lectura"
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Deshacer
+                  </button>
+                </div>
+              );
+            })()
           ) : null}
         </div>
 
@@ -457,11 +805,99 @@ export function PackagesScreen() {
               compact
               label="Última lectura"
               value={lastScanned ? lastScanned.timeLabel : '—'}
-              hint={lastScanned ? lastScanned.barcode : 'Listo para pistoleo continuo'}
+              hint={
+                lastScanned
+                  ? (() => {
+                      const parts = resolvePackageParts(lastScanned);
+                      return parts.shipment && parts.packageNumber
+                        ? `Envío ${parts.shipment} · Bulto ${parts.packageNumber}`
+                        : lastScanned.barcode;
+                    })()
+                  : 'Listo para pistoleo continuo'
+              }
               icon={<Calendar className="h-4 w-4" />}
               tone="neutral"
             />
           </div>
+
+          {/* Control de duplicados del día */}
+          <Card className="px-3.5 py-0.5">
+            <Toggle
+              checked={blockDuplicates}
+              onChange={(checked) => {
+                store.updateConfig({ blockDuplicatePackages: checked });
+                focusInput();
+              }}
+              icon={<ShieldCheck className="h-4 w-4 text-brand" />}
+              label="Bloquear repetidos hoy"
+              description={
+                blockDuplicates
+                  ? 'Evita contar dos veces la misma etiqueta en el día.'
+                  : 'Permite contar códigos repetidos (solo muestra aviso).'
+              }
+            />
+          </Card>
+
+          {dailySummary.length > 0 ? (
+            <Card className="overflow-hidden">
+              <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                  Totales por día
+                </span>
+                <div className="flex items-center gap-3">
+                  {dateFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => setDateFilter('all')}
+                      className="text-xs font-semibold text-brand hover:underline"
+                    >
+                      Ver todos
+                    </button>
+                  ) : null}
+                  {dailySummary.length > 4 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSummaryExpanded((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
+                    >
+                      <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
+                      {summaryExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="divide-y divide-line">
+                {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
+                  const selected = dateFilter === entry.dateLabel;
+                  return (
+                    <button
+                      key={entry.dateLabel}
+                      type="button"
+                      onClick={() => setDateFilter(entry.dateLabel)}
+                      className={cn(
+                        'flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition',
+                        selected
+                          ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
+                          : 'text-ink hover:bg-surface-2/60',
+                      )}
+                    >
+                      <span className="truncate">
+                        {entry.dateLabel === today ? 'Hoy · ' : ''}
+                        {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
+                      </span>
+                      <span className="tabular shrink-0 font-bold">
+                        {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          ) : null}
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="flex items-center gap-2 sm:w-64">
@@ -482,7 +918,7 @@ export function PackagesScreen() {
             <SearchInput
               value={query}
               onChange={setQuery}
-              placeholder="Buscar código de bulto…"
+              placeholder="Buscar envío, bulto o encaminamiento…"
               className="flex-1"
             />
           </div>
@@ -493,8 +929,8 @@ export function PackagesScreen() {
               title={query ? 'Sin bultos con ese código' : 'Listo para pistolear bultos'}
               message={
                 query
-                  ? 'Prueba con otro número de etiqueta o cambia el filtro de fecha.'
-                  : 'Escanea cada bulto cerrado de forma continua. Cada lectura guarda fecha, día, hora y código en la hoja CONTEO_BULTOS.'
+                  ? 'Prueba con otro número de envío, bulto o cambia el filtro de fecha.'
+                  : 'Escanea cada bulto cerrado de forma continua. Cada lectura guarda fecha, día, hora y código desglosado en la hoja CONTEO_BULTOS.'
               }
             />
           ) : (
@@ -508,18 +944,20 @@ export function PackagesScreen() {
               <div className="divide-y divide-line">
                 {filteredPackages.map((item) => {
                   const meta = orderedByDay.get(item.id);
+                  const parts = resolvePackageParts(item);
+                  const formatted = parsePackageBarcode(item.barcode).formatted || item.barcode;
                   return (
                     <div
                       key={item.id}
                       className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-surface-2/60"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                           <span className="tabular text-xs font-bold text-brand-strong dark:text-brand">
                             #{meta?.indexInDay ?? 1}
                           </span>
-                          <span className="truncate font-mono text-sm font-bold text-ink sm:text-base">
-                            {item.barcode}
+                          <span className="break-words font-mono text-sm font-bold text-ink sm:text-base">
+                            {formatted}
                           </span>
                           {meta?.duplicateInDay ? (
                             <span className="text-xs font-semibold text-warning">
@@ -527,6 +965,15 @@ export function PackagesScreen() {
                             </span>
                           ) : null}
                         </div>
+                        {parts.routing && parts.shipment && parts.packageNumber ? (
+                          <p className="mt-0.5 text-xs text-muted">
+                            Encam. <span className="font-mono">{parts.routing}</span> · Envío{' '}
+                            <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
+                            <span className="font-mono font-semibold text-brand-strong dark:text-brand">
+                              {parts.packageNumber}
+                            </span>
+                          </p>
+                        ) : null}
                         <p className="mt-0.5 truncate text-xs text-muted">
                           {item.dayLabel} · {item.dateLabel} · {item.timeLabel}
                         </p>
@@ -534,7 +981,7 @@ export function PackagesScreen() {
                       <button
                         type="button"
                         onClick={() => void removeScan(item)}
-                        aria-label={`Anular bulto ${item.barcode}`}
+                        aria-label={`Anular bulto ${formatted}`}
                         title="Anular lectura"
                         className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger"
                       >

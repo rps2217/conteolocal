@@ -39,7 +39,7 @@ import { buildReconciliation } from '../lib/aggregation';
 import { normalizeCode } from '../lib/barcode';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
-import { formatPackageDateParts } from '../lib/packages';
+import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
 import { loadConfig, saveConfig } from '../lib/storage';
 import { toast } from '../lib/toast';
 import { DEFAULT_CONFIG } from '../lib/storage';
@@ -107,6 +107,7 @@ class AppStore {
   private listeners = new Set<() => void>();
   private syncing = false;
   private autoTimer: number | null = null;
+  private packageSyncTimer: number | null = null;
   private initPromise: Promise<void> | null = null;
   private themeMedia: MediaQueryList | null = null;
   private started = false;
@@ -231,6 +232,25 @@ class AppStore {
       if (document.visibilityState === 'hidden') return;
       void this.syncNow('auto');
     }, 25_000);
+  }
+
+  private clearQuickPackageSync(): void {
+    if (this.packageSyncTimer) {
+      window.clearTimeout(this.packageSyncTimer);
+      this.packageSyncTimer = null;
+    }
+  }
+
+  private scheduleQuickPackageSync(): void {
+    this.clearQuickPackageSync();
+    const { config, online } = this.state;
+    if (typeof window === 'undefined' || config.demo || !config.autoSync || !config.apiUrl || !online) {
+      return;
+    }
+    this.packageSyncTimer = window.setTimeout(() => {
+      this.packageSyncTimer = null;
+      void this.syncNow('auto');
+    }, 3_500);
   }
 
   applyTheme = (): void => {
@@ -651,6 +671,23 @@ class AppStore {
     this.updateConfig({ boxSizeBySku: trimmed });
   }
 
+  savePackageShipmentExpected(shipment: string, total: number | null): void {
+    const cleanShipment = shipment.trim();
+    if (!cleanShipment) return;
+    const prev = { ...(this.state.config.packageExpectedByShipment ?? {}) };
+    if (total === null || !Number.isFinite(total) || total <= 0) {
+      if (!(cleanShipment in prev)) return;
+      delete prev[cleanShipment];
+      this.updateConfig({ packageExpectedByShipment: prev });
+      return;
+    }
+    const cleanTotal = Math.max(1, Math.min(999, Math.floor(total)));
+    if (prev[cleanShipment] === cleanTotal) return;
+    const entries = Object.entries({ ...prev, [cleanShipment]: cleanTotal });
+    const trimmed = Object.fromEntries(entries.slice(-300));
+    this.updateConfig({ packageExpectedByShipment: trimmed });
+  }
+
   private async persistSession(session: CountSession, enqueue = true): Promise<void> {
     await dbPut('sessions', session);
     if (enqueue) {
@@ -814,13 +851,16 @@ class AppStore {
   }
 
   async addPackageScan(rawBarcode: string): Promise<PackageScan | null> {
-    const barcode = normalizeCode(rawBarcode);
-    if (!barcode) return null;
+    const parsed = parsePackageBarcode(normalizeCode(rawBarcode));
+    if (!parsed.formatted) return null;
     const createdAt = Date.now();
     const { dateLabel, dayLabel, timeLabel } = formatPackageDateParts(createdAt);
     const pkg: PackageScan = {
       id: uid('pkg_'),
-      barcode,
+      barcode: parsed.formatted,
+      ...(parsed.routing ? { routing: parsed.routing } : {}),
+      ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
+      ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
       createdAt,
       dateLabel,
       dayLabel,
@@ -829,6 +869,7 @@ class AppStore {
     await dbPut('packages', pkg);
     await this.enqueueOutbox('package', pkg.id, pkg);
     this.set({ packages: [...this.state.packages, pkg] });
+    this.scheduleQuickPackageSync();
     return pkg;
   }
 
@@ -841,6 +882,7 @@ class AppStore {
     this.set({
       packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
     });
+    this.scheduleQuickPackageSync();
   }
 
   async updateSession(
@@ -1098,6 +1140,7 @@ class AppStore {
       return { ok: false, message: 'Offline' };
     }
     if (this.syncing) return { ok: false, message: 'Sincronización en curso' };
+    this.clearQuickPackageSync();
     this.syncing = true;
     this.set({ phase: 'syncing', syncError: null });
     try {

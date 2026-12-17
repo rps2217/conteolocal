@@ -74,6 +74,9 @@ export interface StockMovement {
 export interface PackageScan {
   id: string;
   barcode: string;
+  routing?: string;
+  shipment?: string;
+  packageNumber?: string;
   createdAt: number;
   dateLabel: string;
   dayLabel: string;
@@ -108,6 +111,8 @@ export interface AppConfig {
   adminPin?: string;
   operatorPin?: string;
   boxSizeBySku?: Record<string, number>;
+  blockDuplicatePackages?: boolean;
+  packageExpectedByShipment?: Record<string, number>;
 }
 
 export interface CatalogSyncInfo {

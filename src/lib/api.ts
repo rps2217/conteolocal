@@ -6,7 +6,7 @@ import type {
   PackageScan,
   StockMovement,
 } from '../types';
-import { formatPackageDateParts } from './packages';
+import { formatPackageDateParts, parsePackageBarcode } from './packages';
 
 export interface ApiConnection {
   url: string;
@@ -312,8 +312,15 @@ export function normalizeMovement(raw: RawRecord): StockMovement | null {
 
 export function normalizePackageScan(raw: RawRecord): PackageScan | null {
   const id = asString(raw.id).trim();
-  const barcode = asString(raw.barcode ?? raw.codigo).trim();
-  if (!id || !barcode) return null;
+  const rawBarcode = asString(raw.barcode ?? raw.codigo).trim();
+  if (!id || !rawBarcode) return null;
+  const parsed = parsePackageBarcode(rawBarcode);
+  const routing = asString(raw.routing ?? raw.encaminamiento).trim() || parsed.routing;
+  const shipment = asString(raw.shipment ?? raw.envio).trim() || parsed.shipment;
+  const packageNumber = asString(raw.packageNumber ?? raw.bulto).trim() || parsed.packageNumber;
+  const barcode =
+    parsed.formatted ||
+    (routing && shipment && packageNumber ? `${routing} + ${shipment} + ${packageNumber}` : rawBarcode);
   const rawTs = raw.createdAt ?? raw.timestamp;
   let createdAt = 0;
   if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
@@ -327,6 +334,9 @@ export function normalizePackageScan(raw: RawRecord): PackageScan | null {
   return {
     id,
     barcode,
+    ...(routing ? { routing } : {}),
+    ...(shipment ? { shipment } : {}),
+    ...(packageNumber ? { packageNumber } : {}),
     createdAt,
     dateLabel: asString(raw.dateLabel ?? raw.fecha).trim() || parts.dateLabel,
     dayLabel: asString(raw.dayLabel ?? raw.dia).trim() || parts.dayLabel,

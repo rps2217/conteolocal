@@ -41,6 +41,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   adminPin: '',
   operatorPin: '',
   boxSizeBySku: {},
+  blockDuplicatePackages: true,
+  packageExpectedByShipment: {},
 };
 
 export function loadConfig(): AppConfig {
