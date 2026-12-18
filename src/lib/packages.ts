@@ -1,5 +1,5 @@
 import type { PackageScan } from '../types';
-import { normalizeCode } from './barcode';
+import { eanCheckDigit, normalizeCode } from './barcode';
 import { safeFilename, toCsv } from './format';
 
 const WEEKDAYS_ES = [
@@ -12,30 +12,57 @@ const WEEKDAYS_ES = [
   'Sábado',
 ] as const;
 
+export type PackageLabelKind = 'carrier' | 'container' | 'other';
+
 export interface ParsedPackageBarcode {
-  /** Código compacto sin separadores (26 dígitos para etiquetas estándar). */
+  kind: PackageLabelKind;
+  /** Código compacto sin separadores (26 dígitos Correos o 20 dígitos "00"+SSCC Knop). */
   raw: string;
-  /** Formato legible para guardar y mostrar: "encaminamiento + envío + bulto" cuando aplica. */
+  /** Formato legible para guardar y mostrar. */
   formatted: string;
   routing?: string;
   shipment?: string;
   packageNumber?: string;
+  /** Código completo del contenedor GS1-128 SSCC (ej. "00277925500000359291"). */
+  containerCode?: string;
+}
+
+/** Valida un SSCC-18 estándar GS1 (18 dígitos con dígito verificador módulo 10). */
+export function isValidSscc18(digits: string): boolean {
+  if (!/^\d{18}$/.test(digits)) return false;
+  return eanCheckDigit(digits.slice(0, 17)) === Number(digits[17]);
+}
+
+export function formatContainerDisplay(containerCode: string): string {
+  const clean = normalizeCode(containerCode);
+  const match = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (match) return `(00) ${match[1]}`;
+  if (/^\d{18}$/.test(clean)) return `(00) ${clean}`;
+  return clean;
+}
+
+export function formatContainerShort(containerCode: string): string {
+  const clean = normalizeCode(containerCode).replace(/\D/g, '');
+  if (clean.length >= 6) return `...${clean.slice(-6)}`;
+  return clean || containerCode;
 }
 
 /**
- * Desglosa etiquetas logísticas de 26 dígitos (11 encaminamiento + 12 envío + 3 bulto),
- * tolerando lecturas directas del escáner o separadas por '+', '-' o espacios.
+ * Desglosa automáticamente:
+ * - Etiqueta CorreosChile de 26 dígitos (11 encaminamiento + 12 envío + 3 bulto)
+ * - Etiqueta Farmacias Knop GS1-128 / SSCC-18: (00) + 18 dígitos (o 18 dígitos SSCC válidos)
  */
 export function parsePackageBarcode(input: string): ParsedPackageBarcode {
   const clean = normalizeCode(input);
   if (!clean) {
-    return { raw: '', formatted: '' };
+    return { kind: 'other', raw: '', formatted: '' };
   }
 
   const segmented = clean.match(/^(\d{11})[\s+\-/]+(\d{12})[\s+\-/]+(\d{3})$/);
   if (segmented) {
     const [, routing, shipment, packageNumber] = segmented;
     return {
+      kind: 'carrier',
       raw: `${routing}${shipment}${packageNumber}`,
       formatted: `${routing} + ${shipment} + ${packageNumber}`,
       routing,
@@ -48,6 +75,7 @@ export function parsePackageBarcode(input: string): ParsedPackageBarcode {
   if (compact26) {
     const [, routing, shipment, packageNumber] = compact26;
     return {
+      kind: 'carrier',
       raw: clean,
       formatted: `${routing} + ${shipment} + ${packageNumber}`,
       routing,
@@ -56,35 +84,66 @@ export function parsePackageBarcode(input: string): ParsedPackageBarcode {
     };
   }
 
+  const gs1Sscc = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (gs1Sscc) {
+    const sscc = gs1Sscc[1];
+    const raw = `00${sscc}`;
+    return {
+      kind: 'container',
+      raw,
+      formatted: `(00) ${sscc}`,
+      containerCode: raw,
+    };
+  }
+
+  if (isValidSscc18(clean)) {
+    const raw = `00${clean}`;
+    return {
+      kind: 'container',
+      raw,
+      formatted: `(00) ${clean}`,
+      containerCode: raw,
+    };
+  }
+
   return {
+    kind: 'other',
     raw: clean,
     formatted: clean,
   };
 }
 
-/** Clave canónica para comparar duplicados sin importar si el código tiene separadores o no. */
+/** Clave canónica para comparar duplicados sin importar separadores ni paréntesis. */
 export function packageBarcodeKey(barcode: string): string {
   const parsed = parsePackageBarcode(barcode);
   return parsed.raw || normalizeCode(barcode);
 }
 
-export function resolvePackageParts(pkg: Pick<PackageScan, 'barcode' | 'routing' | 'shipment' | 'packageNumber'>): {
+export function packageMatchesScanKey(
+  pkg: Pick<PackageScan, 'barcode' | 'containerCode'>,
+  parsed: ParsedPackageBarcode,
+): boolean {
+  if (!parsed.raw) return false;
+  if (packageBarcodeKey(pkg.barcode) === parsed.raw) return true;
+  if (pkg.containerCode && packageBarcodeKey(pkg.containerCode) === parsed.raw) return true;
+  return false;
+}
+
+export function resolvePackageParts(
+  pkg: Pick<PackageScan, 'barcode' | 'routing' | 'shipment' | 'packageNumber' | 'containerCode'>,
+): {
   routing?: string;
   shipment?: string;
   packageNumber?: string;
+  containerCode?: string;
 } {
-  if (pkg.routing && pkg.shipment && pkg.packageNumber) {
-    return {
-      routing: pkg.routing,
-      shipment: pkg.shipment,
-      packageNumber: pkg.packageNumber,
-    };
-  }
   const parsed = parsePackageBarcode(pkg.barcode);
+  const containerRaw = pkg.containerCode || parsed.containerCode;
   return {
     routing: pkg.routing || parsed.routing,
     shipment: pkg.shipment || parsed.shipment,
     packageNumber: pkg.packageNumber || parsed.packageNumber,
+    containerCode: containerRaw ? packageBarcodeKey(containerRaw) : undefined,
   };
 }
 
@@ -269,10 +328,21 @@ export function packageReportCsv(packages: PackageScan[]): string {
         parts.routing ?? '',
         parts.shipment ?? '',
         parts.packageNumber ?? '',
+        parts.containerCode ?? '',
       ];
     });
   return toCsv(
-    ['Timestamp', 'Fecha', 'Día', 'Hora', 'Código', 'Encaminamiento', 'N° Envío', 'N° Bulto'],
+    [
+      'Timestamp',
+      'Fecha',
+      'Día',
+      'Hora',
+      'Código',
+      'Encaminamiento',
+      'N° Envío',
+      'N° Bulto',
+      'Contenedor SSCC',
+    ],
     rows,
   );
 }

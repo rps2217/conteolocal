@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.3.0';
+var APP_VERSION = '1.4.0';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -50,7 +50,7 @@ var HEADERS = {
   ],
   packages: [
     'id', 'timestamp', 'fecha', 'dia', 'hora', 'codigo', 'deletedAt', 'rev',
-    'encaminamiento', 'envio', 'bulto',
+    'encaminamiento', 'envio', 'bulto', 'contenedor',
   ],
   meta: ['key', 'value'],
 };
@@ -746,7 +746,24 @@ function push_(spreadsheet, body) {
       var currentPkg = existingPackages[pkgId];
       var incomingDeletedAt = pkg.deletedAt ? toNumber_(pkg.deletedAt) : 0;
       var existingDeletedAt = currentPkg && currentPkg.deletedAt ? toNumber_(currentPkg.deletedAt) : 0;
-      if (currentPkg && (!incomingDeletedAt || existingDeletedAt >= incomingDeletedAt)) {
+      var parsedIncoming = parsePackageBarcode_(pkg.barcode);
+      var incomingCodigo = String(parsedIncoming.formatted || pkg.barcode || '').trim();
+      var incomingContenedor = normalizeContainerCode_(
+        pkg.containerCode || pkg.contenedor || parsedIncoming.containerCode || '',
+      );
+      var existingCodigo = currentPkg ? String(currentPkg.codigo || currentPkg.barcode || '').trim() : '';
+      var existingContenedor = currentPkg
+        ? normalizeContainerCode_(currentPkg.contenedor || currentPkg.containerCode || '')
+        : '';
+      var metadataChanged = Boolean(
+        currentPkg &&
+          (existingContenedor !== incomingContenedor || existingCodigo !== incomingCodigo),
+      );
+      if (
+        currentPkg &&
+        (!incomingDeletedAt || existingDeletedAt >= incomingDeletedAt) &&
+        !metadataChanged
+      ) {
         acked.packages.push(pkgId);
         continue;
       }
@@ -754,10 +771,20 @@ function push_(spreadsheet, body) {
       var pkgRow = packageToRow_(pkg, rev, tz);
       if (currentPkg) {
         writeRow_(packagesSheet, HEADERS.packages, toNumber_(currentPkg.__row), pkgRow);
-        existingPackages[pkgId] = { __row: currentPkg.__row, deletedAt: incomingDeletedAt };
+        existingPackages[pkgId] = {
+          __row: currentPkg.__row,
+          deletedAt: incomingDeletedAt,
+          codigo: incomingCodigo,
+          contenedor: incomingContenedor,
+        };
       } else {
         newPackageRows.push(pkgRow);
-        existingPackages[pkgId] = { __row: 0, deletedAt: incomingDeletedAt };
+        existingPackages[pkgId] = {
+          __row: 0,
+          deletedAt: incomingDeletedAt,
+          codigo: incomingCodigo,
+          contenedor: incomingContenedor,
+        };
       }
       acked.packages.push(pkgId);
     }
@@ -1007,6 +1034,27 @@ function movementFromRow_(row) {
 
 var WEEKDAYS_ES_ = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
+function isValidSscc18_(digits) {
+  if (!/^\d{18}$/.test(digits)) return false;
+  var sum = 0;
+  for (var i = 0; i < 17; i += 1) {
+    var d = Number(digits.charAt(16 - i));
+    sum += d * (i % 2 === 0 ? 3 : 1);
+  }
+  var check = (10 - (sum % 10)) % 10;
+  return check === Number(digits.charAt(17));
+}
+
+function normalizeContainerCode_(raw) {
+  var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
+  if (!clean) return '';
+  var gs1 = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (gs1) return '00' + gs1[1];
+  if (isValidSscc18_(clean)) return '00' + clean;
+  return '';
+}
+
 function parsePackageBarcode_(raw) {
   var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
   if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
@@ -1017,6 +1065,7 @@ function parsePackageBarcode_(raw) {
       routing: seg[1],
       shipment: seg[2],
       packageNumber: seg[3],
+      containerCode: '',
     };
   }
   var compact = clean.match(/^(\d{11})(\d{12})(\d{3})$/);
@@ -1026,9 +1075,29 @@ function parsePackageBarcode_(raw) {
       routing: compact[1],
       shipment: compact[2],
       packageNumber: compact[3],
+      containerCode: '',
     };
   }
-  return { formatted: clean, routing: '', shipment: '', packageNumber: '' };
+  var gs1 = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (gs1) {
+    return {
+      formatted: '(00) ' + gs1[1],
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '00' + gs1[1],
+    };
+  }
+  if (isValidSscc18_(clean)) {
+    return {
+      formatted: '(00) ' + clean,
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '00' + clean,
+    };
+  }
+  return { formatted: clean, routing: '', shipment: '', packageNumber: '', containerCode: '' };
 }
 
 function packageToRow_(pkg, rev, tz) {
@@ -1045,6 +1114,9 @@ function packageToRow_(pkg, rev, tz) {
   var routing = String(pkg.routing || parsed.routing || '').trim();
   var shipment = String(pkg.shipment || parsed.shipment || '').trim();
   var packageNumber = String(pkg.packageNumber || parsed.packageNumber || '').trim();
+  var contenedor = normalizeContainerCode_(
+    pkg.containerCode || pkg.contenedor || parsed.containerCode || '',
+  );
   var codigo = parsed.formatted || String(pkg.barcode || '').trim();
   return [
     sanitizeCell_(pkg.id),
@@ -1058,6 +1130,7 @@ function packageToRow_(pkg, rev, tz) {
     sanitizeCell_(routing),
     sanitizeCell_(shipment),
     sanitizeCell_(packageNumber),
+    sanitizeCell_(contenedor),
   ];
 }
 
@@ -1076,12 +1149,16 @@ function packageFromRow_(row) {
   var routing = String(row.encaminamiento || row.routing || parsed.routing || '').trim() || undefined;
   var shipment = String(row.envio || row.shipment || parsed.shipment || '').trim() || undefined;
   var packageNumber = String(row.bulto || row.packageNumber || parsed.packageNumber || '').trim() || undefined;
+  var containerCode =
+    normalizeContainerCode_(row.contenedor || row.containerCode || parsed.containerCode || '') ||
+    undefined;
   return {
     id: String(row.id || '').trim(),
     barcode: parsed.formatted || rawCodigo,
     routing: routing,
     shipment: shipment,
     packageNumber: packageNumber,
+    containerCode: containerCode,
     createdAt: createdAt,
     dateLabel: String(row.fecha || row.dateLabel || '').trim(),
     dayLabel: String(row.dia || row.dayLabel || '').trim(),

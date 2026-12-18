@@ -861,6 +861,7 @@ class AppStore {
       ...(parsed.routing ? { routing: parsed.routing } : {}),
       ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
       ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
+      ...(parsed.containerCode ? { containerCode: parsed.containerCode } : {}),
       createdAt,
       dateLabel,
       dayLabel,
@@ -871,6 +872,62 @@ class AppStore {
     this.set({ packages: [...this.state.packages, pkg] });
     this.scheduleQuickPackageSync();
     return pkg;
+  }
+
+  async linkPackageContainer(packageId: string, rawContainer: string): Promise<PackageScan | null> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing) return null;
+    const parsed = parsePackageBarcode(normalizeCode(rawContainer));
+    const containerCode = parsed.containerCode || parsed.raw;
+    if (!containerCode) return null;
+    const updated: PackageScan = { ...existing, containerCode };
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+    this.scheduleQuickPackageSync();
+    return updated;
+  }
+
+  async attachCarrierToPackage(packageId: string, rawCarrier: string): Promise<PackageScan | null> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing) return null;
+    const parsed = parsePackageBarcode(normalizeCode(rawCarrier));
+    if (parsed.kind !== 'carrier' || !parsed.formatted) return null;
+    const containerCode =
+      existing.containerCode || parsePackageBarcode(existing.barcode).containerCode;
+    const updated: PackageScan = {
+      ...existing,
+      barcode: parsed.formatted,
+      ...(parsed.routing ? { routing: parsed.routing } : {}),
+      ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
+      ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
+      ...(containerCode ? { containerCode } : {}),
+    };
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+    this.scheduleQuickPackageSync();
+    return updated;
+  }
+
+  async unlinkPackageContainer(packageId: string): Promise<PackageScan | null> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing || !existing.containerCode) return null;
+    // Si el código principal era el mismo contenedor (lectura solo Knop), no se quita porque quedaría vacío.
+    if (parsePackageBarcode(existing.barcode).kind === 'container') return null;
+    const { containerCode: _removed, ...rest } = existing;
+    const updated: PackageScan = rest;
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+    this.scheduleQuickPackageSync();
+    return updated;
   }
 
   async deletePackageScan(packageId: string): Promise<void> {
@@ -1119,7 +1176,18 @@ class AppStore {
         localPackages.set(pkg.id, pkg);
         updatedPackages.push(pkg);
         outboxToDelete.push(`package:${pkg.id}`);
-      } else if ((pkg.deletedAt ?? 0) > (local.deletedAt ?? 0)) {
+        continue;
+      }
+      const remoteDeleted = (pkg.deletedAt ?? 0) > (local.deletedAt ?? 0);
+      const remoteNewerRev =
+        (pkg.rev ?? 0) > (local.rev ?? 0) &&
+        (pkg.containerCode !== local.containerCode ||
+          pkg.barcode !== local.barcode ||
+          pkg.shipment !== local.shipment);
+      const remoteFilledFields =
+        (!local.containerCode && Boolean(pkg.containerCode)) ||
+        (!local.shipment && Boolean(pkg.shipment));
+      if (remoteDeleted || remoteNewerRev || remoteFilledFields) {
         localPackages.set(pkg.id, pkg);
         updatedPackages.push(pkg);
         outboxToDelete.push(`package:${pkg.id}`);

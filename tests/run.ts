@@ -29,7 +29,9 @@ import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import {
   formatMissingPackageRanges,
   formatPackageDateParts,
+  isValidSscc18,
   packageBarcodeKey,
+  packageMatchesScanKey,
   packageReportCsv,
   parsePackageBarcode,
   summarizePackageShipments,
@@ -428,12 +430,57 @@ test('normalizePackageScan, parsePackageBarcode y formatPackageDateParts procesa
   assert.equal(parts.dayLabel, 'Miércoles');
   assert.equal(parts.timeLabel, '09:05:03');
 
-  const active: PackageScan = parsed!;
+  const active: PackageScan = { ...parsed!, containerCode: '00277925500000359291' };
   const deleted: PackageScan = { ...parsed!, id: 'pkg_2', barcode: 'ANULADO', deletedAt: 100 };
   const csv = packageReportCsv([active, deleted]);
-  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código,Encaminamiento,N° Envío,N° Bulto/);
-  assert.match(csv, /11012434017 \+ 880082122963 \+ 001,11012434017,880082122963,001/);
+  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código,Encaminamiento,N° Envío,N° Bulto,Contenedor SSCC/);
+  assert.match(csv, /11012434017 \+ 880082122963 \+ 001,11012434017,880082122963,001,00277925500000359291/);
   assert.ok(!csv.includes('ANULADO'));
+});
+
+test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop GS1-128', () => {
+  assert.equal(isValidSscc18('277925500000359291'), true);
+  assert.equal(isValidSscc18('277925500000359292'), false);
+  assert.equal(isValidSscc18('12345'), false);
+
+  const gs1 = parsePackageBarcode('00277925500000359291');
+  assert.equal(gs1.kind, 'container');
+  assert.equal(gs1.raw, '00277925500000359291');
+  assert.equal(gs1.formatted, '(00) 277925500000359291');
+  assert.equal(gs1.containerCode, '00277925500000359291');
+
+  const printed = parsePackageBarcode(']C1(00)277925500000359291');
+  assert.equal(printed.kind, 'container');
+  assert.equal(printed.containerCode, '00277925500000359291');
+
+  const bareSscc = parsePackageBarcode('277925500000359291');
+  assert.equal(bareSscc.kind, 'container');
+  assert.equal(bareSscc.containerCode, '00277925500000359291');
+
+  const linked: PackageScan = {
+    id: 'pkg_link',
+    barcode: '11012434017 + 880082122963 + 001',
+    routing: '11012434017',
+    shipment: '880082122963',
+    packageNumber: '001',
+    containerCode: '00277925500000359291',
+    createdAt: 1000,
+    dateLabel: '2026-12-18',
+    dayLabel: 'Viernes',
+    timeLabel: '10:00:00',
+  };
+  assert.equal(packageMatchesScanKey(linked, parsePackageBarcode('11012434017880082122963001')), true);
+  assert.equal(packageMatchesScanKey(linked, gs1), true);
+  assert.equal(packageMatchesScanKey(linked, parsePackageBarcode('00277925500000359352')), false);
+
+  const normalized = normalizePackageScan({
+    id: 'pkg_remote',
+    timestamp: '2026-12-18T12:00:00.000Z',
+    codigo: '11012434017880082122963001',
+    contenedor: '00277925500000359291',
+  });
+  assert.equal(normalized?.containerCode, '00277925500000359291');
+  assert.equal(normalized?.shipment, '880082122963');
 });
 
 test('summarizePackageShipments y formatMissingPackageRanges detectan bultos faltantes en una serie', () => {

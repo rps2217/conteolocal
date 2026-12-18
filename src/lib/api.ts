@@ -313,14 +313,20 @@ export function normalizeMovement(raw: RawRecord): StockMovement | null {
 export function normalizePackageScan(raw: RawRecord): PackageScan | null {
   const id = asString(raw.id).trim();
   const rawBarcode = asString(raw.barcode ?? raw.codigo).trim();
-  if (!id || !rawBarcode) return null;
-  const parsed = parsePackageBarcode(rawBarcode);
+  const rawContainer = asString(raw.containerCode ?? raw.contenedor).trim();
+  if (!id || (!rawBarcode && !rawContainer)) return null;
+  const parsed = parsePackageBarcode(rawBarcode || rawContainer);
+  const parsedContainer = rawContainer ? parsePackageBarcode(rawContainer) : null;
   const routing = asString(raw.routing ?? raw.encaminamiento).trim() || parsed.routing;
   const shipment = asString(raw.shipment ?? raw.envio).trim() || parsed.shipment;
   const packageNumber = asString(raw.packageNumber ?? raw.bulto).trim() || parsed.packageNumber;
+  const containerCode =
+    parsedContainer?.containerCode ||
+    (rawContainer ? rawContainer.replace(/[\s()-]+/g, '') : undefined) ||
+    parsed.containerCode;
   const barcode =
     parsed.formatted ||
-    (routing && shipment && packageNumber ? `${routing} + ${shipment} + ${packageNumber}` : rawBarcode);
+    (routing && shipment && packageNumber ? `${routing} + ${shipment} + ${packageNumber}` : rawBarcode || rawContainer);
   const rawTs = raw.createdAt ?? raw.timestamp;
   let createdAt = 0;
   if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
@@ -337,6 +343,7 @@ export function normalizePackageScan(raw: RawRecord): PackageScan | null {
     ...(routing ? { routing } : {}),
     ...(shipment ? { shipment } : {}),
     ...(packageNumber ? { packageNumber } : {}),
+    ...(containerCode ? { containerCode } : {}),
     createdAt,
     dateLabel: asString(raw.dateLabel ?? raw.fecha).trim() || parts.dateLabel,
     dayLabel: asString(raw.dayLabel ?? raw.dia).trim() || parts.dayLabel,

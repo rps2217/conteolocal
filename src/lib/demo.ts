@@ -7,6 +7,11 @@ function makeEan(prefix: string): string {
   return `${base}${eanCheckDigit(base)}`;
 }
 
+function makeSscc(serial: number): string {
+  const base17 = `27792550000${String(serial).padStart(6, '0')}`;
+  return `00${base17}${eanCheckDigit(base17)}`;
+}
+
 interface Seed {
   sku: string;
   name: string;
@@ -216,7 +221,12 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
     },
   ];
 
-  const packageSeeds: Array<{ id: string; barcode: string; minutesAgo: number }> = [
+  const packageSeeds: Array<{
+    id: string;
+    barcode: string;
+    containerCode?: string;
+    minutesAgo: number;
+  }> = [
     { id: 'demo-pkg-1', barcode: '11012434017880082121001001', minutesAgo: 2_920 },
     { id: 'demo-pkg-2', barcode: '11012434017880082121001002', minutesAgo: 2_916 },
     { id: 'demo-pkg-3', barcode: '11012434017880082121001003', minutesAgo: 2_912 },
@@ -224,9 +234,24 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
     { id: 'demo-pkg-5', barcode: '11012434017880082121540002', minutesAgo: 1_506 },
     { id: 'demo-pkg-6', barcode: '11012434017880082121540004', minutesAgo: 1_502 },
     { id: 'demo-pkg-7', barcode: '11012434017880082121540005', minutesAgo: 1_497 },
-    { id: 'demo-pkg-8', barcode: '11012434017880082122963001', minutesAgo: 48 },
-    { id: 'demo-pkg-9', barcode: '11012434017880082122963002', minutesAgo: 45 },
-    { id: 'demo-pkg-10', barcode: '11012434017880082122963003', minutesAgo: 41 },
+    {
+      id: 'demo-pkg-8',
+      barcode: '11012434017880082122963001',
+      containerCode: '00277925500000359291',
+      minutesAgo: 48,
+    },
+    {
+      id: 'demo-pkg-9',
+      barcode: '11012434017880082122963002',
+      containerCode: makeSscc(359293),
+      minutesAgo: 45,
+    },
+    {
+      id: 'demo-pkg-10',
+      barcode: '11012434017880082122963003',
+      containerCode: makeSscc(359294),
+      minutesAgo: 41,
+    },
     { id: 'demo-pkg-11', barcode: '11012434017880082122963006', minutesAgo: 18 },
     { id: 'demo-pkg-12', barcode: '11012434017880082122963002', minutesAgo: 12 },
   ];
@@ -235,12 +260,14 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
     const createdAt = minutes(seed.minutesAgo);
     const { dateLabel, dayLabel, timeLabel } = formatPackageDateParts(createdAt);
     const parsed = parsePackageBarcode(seed.barcode);
+    const containerCode = seed.containerCode || parsed.containerCode;
     return {
       id: seed.id,
       barcode: parsed.formatted,
       ...(parsed.routing ? { routing: parsed.routing } : {}),
       ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
       ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
+      ...(containerCode ? { containerCode } : {}),
       createdAt,
       dateLabel,
       dayLabel,
