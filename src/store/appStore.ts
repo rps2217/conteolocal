@@ -862,6 +862,7 @@ class AppStore {
       ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
       ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
       ...(parsed.containerCode ? { containerCode: parsed.containerCode } : {}),
+      ...(parsed.orderNumber ? { orderNumber: parsed.orderNumber } : {}),
       createdAt,
       dateLabel,
       dayLabel,
@@ -880,7 +881,15 @@ class AppStore {
     const parsed = parsePackageBarcode(normalizeCode(rawContainer));
     const containerCode = parsed.containerCode || parsed.raw;
     if (!containerCode) return null;
-    const updated: PackageScan = { ...existing, containerCode };
+    const existingParsed = parsePackageBarcode(existing.barcode);
+    const orderNumber = existing.orderNumber || existingParsed.orderNumber;
+    const shouldPromoteBarcode = existingParsed.kind === 'order' && !existing.shipment;
+    const updated: PackageScan = {
+      ...existing,
+      ...(shouldPromoteBarcode ? { barcode: parsed.formatted } : {}),
+      containerCode,
+      ...(orderNumber ? { orderNumber } : {}),
+    };
     await dbPut('packages', updated);
     await this.enqueueOutbox('package', updated.id, updated);
     this.set({
@@ -895,8 +904,9 @@ class AppStore {
     if (!existing) return null;
     const parsed = parsePackageBarcode(normalizeCode(rawCarrier));
     if (parsed.kind !== 'carrier' || !parsed.formatted) return null;
-    const containerCode =
-      existing.containerCode || parsePackageBarcode(existing.barcode).containerCode;
+    const existingParsed = parsePackageBarcode(existing.barcode);
+    const containerCode = existing.containerCode || existingParsed.containerCode;
+    const orderNumber = existing.orderNumber || existingParsed.orderNumber;
     const updated: PackageScan = {
       ...existing,
       barcode: parsed.formatted,
@@ -904,7 +914,24 @@ class AppStore {
       ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
       ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
       ...(containerCode ? { containerCode } : {}),
+      ...(orderNumber ? { orderNumber } : {}),
     };
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+    this.scheduleQuickPackageSync();
+    return updated;
+  }
+
+  async linkPackageOrder(packageId: string, rawOrder: string): Promise<PackageScan | null> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing) return null;
+    const parsed = parsePackageBarcode(normalizeCode(rawOrder));
+    const orderNumber = parsed.orderNumber || parsed.raw;
+    if (!orderNumber) return null;
+    const updated: PackageScan = { ...existing, orderNumber };
     await dbPut('packages', updated);
     await this.enqueueOutbox('package', updated.id, updated);
     this.set({
@@ -920,6 +947,22 @@ class AppStore {
     // Si el código principal era el mismo contenedor (lectura solo Knop), no se quita porque quedaría vacío.
     if (parsePackageBarcode(existing.barcode).kind === 'container') return null;
     const { containerCode: _removed, ...rest } = existing;
+    const updated: PackageScan = rest;
+    await dbPut('packages', updated);
+    await this.enqueueOutbox('package', updated.id, updated);
+    this.set({
+      packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
+    });
+    this.scheduleQuickPackageSync();
+    return updated;
+  }
+
+  async unlinkPackageOrder(packageId: string): Promise<PackageScan | null> {
+    const existing = this.state.packages.find((item) => item.id === packageId && !item.deletedAt);
+    if (!existing || !existing.orderNumber) return null;
+    // Si el código principal era solo la orden, no se quita porque quedaría vacío.
+    if (parsePackageBarcode(existing.barcode).kind === 'order') return null;
+    const { orderNumber: _removed, ...rest } = existing;
     const updated: PackageScan = rest;
     await dbPut('packages', updated);
     await this.enqueueOutbox('package', updated.id, updated);
@@ -1182,10 +1225,12 @@ class AppStore {
       const remoteNewerRev =
         (pkg.rev ?? 0) > (local.rev ?? 0) &&
         (pkg.containerCode !== local.containerCode ||
+          pkg.orderNumber !== local.orderNumber ||
           pkg.barcode !== local.barcode ||
           pkg.shipment !== local.shipment);
       const remoteFilledFields =
         (!local.containerCode && Boolean(pkg.containerCode)) ||
+        (!local.orderNumber && Boolean(pkg.orderNumber)) ||
         (!local.shipment && Boolean(pkg.shipment));
       if (remoteDeleted || remoteNewerRev || remoteFilledFields) {
         localPackages.set(pkg.id, pkg);

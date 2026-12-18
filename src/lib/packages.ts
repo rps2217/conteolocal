@@ -12,11 +12,11 @@ const WEEKDAYS_ES = [
   'Sábado',
 ] as const;
 
-export type PackageLabelKind = 'carrier' | 'container' | 'other';
+export type PackageLabelKind = 'carrier' | 'container' | 'order' | 'other';
 
 export interface ParsedPackageBarcode {
   kind: PackageLabelKind;
-  /** Código compacto sin separadores (26 dígitos Correos o 20 dígitos "00"+SSCC Knop). */
+  /** Código compacto sin separadores (26 dígitos Correos, 20 dígitos "00"+SSCC Knop, o 5-7 dígitos Orden). */
   raw: string;
   /** Formato legible para guardar y mostrar. */
   formatted: string;
@@ -25,6 +25,8 @@ export interface ParsedPackageBarcode {
   packageNumber?: string;
   /** Código completo del contenedor GS1-128 SSCC (ej. "00277925500000359291"). */
   containerCode?: string;
+  /** N° de Orden de Despacho de Knop Laboratorios (ej. "257077"). No es único por bulto. */
+  orderNumber?: string;
 }
 
 /** Valida un SSCC-18 estándar GS1 (18 dígitos con dígito verificador módulo 10). */
@@ -47,10 +49,18 @@ export function formatContainerShort(containerCode: string): string {
   return clean || containerCode;
 }
 
+/** Normaliza un N° de Orden de Despacho (5 a 7 dígitos numéricos). */
+export function normalizeOrderNumber(input: string): string | undefined {
+  const clean = normalizeCode(input);
+  if (/^\d{5,7}$/.test(clean)) return clean;
+  return undefined;
+}
+
 /**
  * Desglosa automáticamente:
  * - Etiqueta CorreosChile de 26 dígitos (11 encaminamiento + 12 envío + 3 bulto)
- * - Etiqueta Farmacias Knop GS1-128 / SSCC-18: (00) + 18 dígitos (o 18 dígitos SSCC válidos)
+ * - Etiqueta Farmacias Knop / Knop Laboratorios GS1-128 / SSCC-18: (00) + 18 dígitos (o 18 dígitos SSCC válidos)
+ * - Etiqueta «Resumen final de Preparación» Knop Laboratorios: 5 a 7 dígitos (N° de Orden de Despacho)
  */
 export function parsePackageBarcode(input: string): ParsedPackageBarcode {
   const clean = normalizeCode(input);
@@ -106,6 +116,15 @@ export function parsePackageBarcode(input: string): ParsedPackageBarcode {
     };
   }
 
+  if (/^\d{5,7}$/.test(clean)) {
+    return {
+      kind: 'order',
+      raw: clean,
+      formatted: clean,
+      orderNumber: clean,
+    };
+  }
+
   return {
     kind: 'other',
     raw: clean,
@@ -123,27 +142,34 @@ export function packageMatchesScanKey(
   pkg: Pick<PackageScan, 'barcode' | 'containerCode'>,
   parsed: ParsedPackageBarcode,
 ): boolean {
-  if (!parsed.raw) return false;
+  // Una Orden de Despacho puede repetirse en varios bultos del mismo pedido; no se bloquea como duplicado de bulto.
+  if (!parsed.raw || parsed.kind === 'order') return false;
   if (packageBarcodeKey(pkg.barcode) === parsed.raw) return true;
   if (pkg.containerCode && packageBarcodeKey(pkg.containerCode) === parsed.raw) return true;
   return false;
 }
 
 export function resolvePackageParts(
-  pkg: Pick<PackageScan, 'barcode' | 'routing' | 'shipment' | 'packageNumber' | 'containerCode'>,
+  pkg: Pick<
+    PackageScan,
+    'barcode' | 'routing' | 'shipment' | 'packageNumber' | 'containerCode' | 'orderNumber'
+  >,
 ): {
   routing?: string;
   shipment?: string;
   packageNumber?: string;
   containerCode?: string;
+  orderNumber?: string;
 } {
   const parsed = parsePackageBarcode(pkg.barcode);
   const containerRaw = pkg.containerCode || parsed.containerCode;
+  const orderRaw = pkg.orderNumber || parsed.orderNumber;
   return {
     routing: pkg.routing || parsed.routing,
     shipment: pkg.shipment || parsed.shipment,
     packageNumber: pkg.packageNumber || parsed.packageNumber,
     containerCode: containerRaw ? packageBarcodeKey(containerRaw) : undefined,
+    orderNumber: orderRaw ? normalizeOrderNumber(orderRaw) || normalizeCode(orderRaw) : undefined,
   };
 }
 
@@ -329,6 +355,7 @@ export function packageReportCsv(packages: PackageScan[]): string {
         parts.shipment ?? '',
         parts.packageNumber ?? '',
         parts.containerCode ?? '',
+        parts.orderNumber ?? '',
       ];
     });
   return toCsv(
@@ -342,6 +369,7 @@ export function packageReportCsv(packages: PackageScan[]): string {
       'N° Envío',
       'N° Bulto',
       'Contenedor SSCC',
+      'Orden',
     ],
     rows,
   );

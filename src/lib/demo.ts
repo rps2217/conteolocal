@@ -225,6 +225,7 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
     id: string;
     barcode: string;
     containerCode?: string;
+    orderNumber?: string;
     minutesAgo: number;
   }> = [
     { id: 'demo-pkg-1', barcode: '11012434017880082121001001', minutesAgo: 2_920 },
@@ -244,12 +245,14 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
       id: 'demo-pkg-9',
       barcode: '11012434017880082122963002',
       containerCode: makeSscc(359293),
+      orderNumber: '257077',
       minutesAgo: 45,
     },
     {
       id: 'demo-pkg-10',
       barcode: '11012434017880082122963003',
-      containerCode: makeSscc(359294),
+      containerCode: '00678025500004191136',
+      orderNumber: '257077',
       minutesAgo: 41,
     },
     { id: 'demo-pkg-11', barcode: '11012434017880082122963006', minutesAgo: 18 },
@@ -261,6 +264,7 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
     const { dateLabel, dayLabel, timeLabel } = formatPackageDateParts(createdAt);
     const parsed = parsePackageBarcode(seed.barcode);
     const containerCode = seed.containerCode || parsed.containerCode;
+    const orderNumber = seed.orderNumber || parsed.orderNumber;
     return {
       id: seed.id,
       barcode: parsed.formatted,
@@ -268,6 +272,7 @@ export function buildDemoDataset(now = Date.now()): DemoDataset {
       ...(parsed.shipment ? { shipment: parsed.shipment } : {}),
       ...(parsed.packageNumber ? { packageNumber: parsed.packageNumber } : {}),
       ...(containerCode ? { containerCode } : {}),
+      ...(orderNumber ? { orderNumber } : {}),
       createdAt,
       dateLabel,
       dayLabel,

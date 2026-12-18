@@ -127,11 +127,13 @@ export function PackagesScreen() {
         seenByDay.set(item.dateLabel, seen);
       }
       const key = packageBarcodeKey(item.barcode);
+      const mainKind = parsePackageBarcode(item.barcode).kind;
       const containerKey = item.containerCode ? packageBarcodeKey(item.containerCode) : '';
+      // La Orden de Despacho (ej. 257077) se repite entre varios bultos del mismo pedido; nunca se marca como duplicado.
       const duplicateInDay =
-        (key.length > 0 && seen.has(key)) ||
+        (mainKind !== 'order' && key.length > 0 && seen.has(key)) ||
         (containerKey.length > 0 && seen.has(containerKey));
-      if (key) seen.add(key);
+      if (mainKind !== 'order' && key) seen.add(key);
       if (containerKey) seen.add(containerKey);
       enriched.set(item.id, { indexInDay: nextIndex, duplicateInDay });
     }
@@ -187,6 +189,7 @@ export function PackagesScreen() {
           Boolean(parts.routing?.toLowerCase().includes(needle)) ||
           Boolean(parts.shipment?.toLowerCase().includes(needle)) ||
           Boolean(parts.packageNumber?.toLowerCase().includes(needle)) ||
+          Boolean(parts.orderNumber?.toLowerCase().includes(needle)) ||
           item.dayLabel.toLowerCase().includes(needle) ||
           item.dateLabel.toLowerCase().includes(needle)
         );
@@ -237,7 +240,9 @@ export function PackagesScreen() {
           ? `${parsed.shipment} · bulto ${parsed.packageNumber}`
           : parsed.kind === 'container' && parsed.containerCode
             ? `Contenedor ${formatContainerShort(parsed.containerCode)}`
-            : parsed.formatted;
+            : parsed.kind === 'order' && parsed.orderNumber
+              ? `Orden ${parsed.orderNumber}`
+              : parsed.formatted;
 
       if (isDuplicate && blockDuplicates) {
         setFlash({
@@ -256,30 +261,88 @@ export function PackagesScreen() {
       const sortedDesc = [...todayLive].sort((a, b) => b.createdAt - a.createdAt);
       const previousScan = sortedDesc[0];
       const latestParts = previousScan ? resolvePackageParts(previousScan) : null;
+      const elapsedSinceLast = previousScan ? Date.now() - previousScan.createdAt : Infinity;
       const withinPairingWindow = Boolean(
-        previousScan && Date.now() - previousScan.createdAt <= CONTAINER_PAIRING_WINDOW_MS,
+        previousScan && elapsedSinceLast <= CONTAINER_PAIRING_WINDOW_MS,
       );
 
-      // Vinculación automática en 2 pasos (sin contar doble el bulto):
-      // 1) CorreosChile leído recién -> llega contenedor Knop (00...)
+      // Vinculación automática hasta 3 etiquetas en un solo bulto (sin contar doble):
+      // A) Orden de Despacho Knop Laboratorios (ej. 257077) -> se repite entre bultos del mismo pedido
+      if (parsed.kind === 'order' && parsed.orderNumber) {
+        const isLatestOrderOnly = Boolean(
+          previousScan &&
+            latestParts &&
+            !latestParts.shipment &&
+            !latestParts.containerCode &&
+            latestParts.orderNumber,
+        );
+        if (
+          withinPairingWindow &&
+          previousScan &&
+          latestParts?.orderNumber === parsed.orderNumber &&
+          (isLatestOrderOnly || elapsedSinceLast <= 5_000)
+        ) {
+          setFlash({
+            key: Date.now(),
+            kind: 'warn',
+            title: isLatestOrderOnly
+              ? `Orden ${parsed.orderNumber} lista · escanea el contenedor o envío`
+              : `Este bulto ya tiene la Orden ${parsed.orderNumber}`,
+          });
+          feedback('warn', { sound: config.sound, vibrate: config.vibrate });
+          focusInput();
+          return;
+        }
+        if (
+          withinPairingWindow &&
+          previousScan &&
+          latestParts &&
+          !latestParts.orderNumber &&
+          (latestParts.shipment || latestParts.containerCode)
+        ) {
+          const linked = await store.linkPackageOrder(previousScan.id, parsed.orderNumber);
+          if (linked) {
+            const targetLabel = latestParts.packageNumber
+              ? `Bulto ${latestParts.packageNumber}`
+              : latestParts.containerCode
+                ? `Contenedor ${formatContainerShort(latestParts.containerCode)}`
+                : `Envío ${latestParts.shipment}`;
+            setFlash({
+              key: Date.now(),
+              kind: 'match',
+              title: `Orden ${parsed.orderNumber} vinculada a ${targetLabel}`,
+            });
+            feedback('match', { sound: config.sound, vibrate: config.vibrate });
+            if (dateFilter !== 'all' && dateFilter !== linked.dateLabel) {
+              setDateFilter(linked.dateLabel);
+            }
+            focusInput();
+            return;
+          }
+        }
+      }
+
+      // B) Contenedor Knop (00...) leído después de CorreosChile o después de una Orden suelta
       if (
         !isDuplicate &&
         parsed.kind === 'container' &&
         parsed.containerCode &&
         withinPairingWindow &&
         previousScan &&
-        latestParts?.shipment &&
-        !latestParts.containerCode
+        !latestParts?.containerCode &&
+        (latestParts?.shipment || latestParts?.orderNumber)
       ) {
         const linked = await store.linkPackageContainer(previousScan.id, parsed.containerCode);
         if (linked) {
-          const pkgLabel = latestParts.packageNumber
+          const targetLabel = latestParts?.packageNumber
             ? `Bulto ${latestParts.packageNumber}`
-            : `Envío ${latestParts.shipment}`;
+            : latestParts?.shipment
+              ? `Envío ${latestParts.shipment}`
+              : `Orden ${latestParts?.orderNumber}`;
           setFlash({
             key: Date.now(),
             kind: 'match',
-            title: `Vinculado a ${pkgLabel} · Contenedor ${formatContainerShort(parsed.containerCode)}`,
+            title: `Vinculado a ${targetLabel} · Contenedor ${formatContainerShort(parsed.containerCode)}`,
           });
           feedback('match', { sound: config.sound, vibrate: config.vibrate });
           if (dateFilter !== 'all' && dateFilter !== linked.dateLabel) {
@@ -290,14 +353,14 @@ export function PackagesScreen() {
         }
       }
 
-      // 2) Contenedor Knop leído recién -> llega etiqueta CorreosChile
+      // C) CorreosChile leído después de un Contenedor Knop o de una Orden suelta
       if (
         !isDuplicate &&
         parsed.kind === 'carrier' &&
         withinPairingWindow &&
         previousScan &&
-        latestParts?.containerCode &&
-        !latestParts.shipment
+        !latestParts?.shipment &&
+        (latestParts?.containerCode || latestParts?.orderNumber)
       ) {
         const prevCarrier = sortedDesc.find(
           (item) => item.id !== previousScan.id && resolvePackageParts(item).shipment,
@@ -340,6 +403,10 @@ export function PackagesScreen() {
               ? 'match'
               : 'ok';
 
+          const pairedSuffix = latestParts?.containerCode
+            ? formatContainerShort(latestParts.containerCode)
+            : `Orden ${latestParts?.orderNumber}`;
+
           let flashTitle: string;
           if (activeShipment && activeShipment.missingNumbers.length > 0) {
             const missingCount = activeShipment.missingNumbers.length;
@@ -347,11 +414,11 @@ export function PackagesScreen() {
               missingCount === 1
                 ? `Falta 1 (${activeShipment.missingSummary})`
                 : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
-            flashTitle = `Bulto ${parsed.packageNumber ?? ''} + Contenedor · ${faltaLabel}`.trim();
+            flashTitle = `Bulto ${parsed.packageNumber ?? ''} + ${pairedSuffix} · ${faltaLabel}`.trim();
           } else if (activeShipment && activeShipment.expectedTotal > 1) {
             flashTitle = `Envío ${activeShipment.shipment} completo (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
           } else {
-            flashTitle = `Bulto ${parsed.packageNumber ?? ''} vinculado a ${formatContainerShort(latestParts.containerCode)}`.trim();
+            flashTitle = `Bulto ${parsed.packageNumber ?? ''} vinculado a ${pairedSuffix}`.trim();
           }
 
           setFlash({
@@ -418,6 +485,8 @@ export function PackagesScreen() {
         flashTitle = `Envío ${activeShipment.shipment} completo (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
       } else if (parsed.kind === 'container') {
         flashTitle = `Contenedor #${formatNumber(nextCount)} · ${parsed.formatted}`;
+      } else if (parsed.kind === 'order') {
+        flashTitle = `Orden ${parsed.orderNumber} · escanea contenedor o envío`;
       } else {
         flashTitle = `Bulto #${formatNumber(nextCount)} · ${shortCode}`;
       }
@@ -595,10 +664,11 @@ export function PackagesScreen() {
   const simulateDemoScan = () => {
     demoSeqRef.current += 1;
     const n = demoSeqRef.current;
-    // Secuencia: bulto 004 + su contenedor Knop (vinculación en 2 pasos) + serie 008, 005, 002, 007
+    // Secuencia: bulto 004 + contenedor Knop + orden 257077 (vinculación en 3 pasos) + serie 008, 005, 002, 007
     const sequence = [
       '11012434017880082122963004',
       '00277925500000359352',
+      '257077',
       '11012434017880082122963008',
       '11012434017880082122963005',
       '11012434017880082122963002',
@@ -607,7 +677,7 @@ export function PackagesScreen() {
     const code =
       n <= sequence.length
         ? sequence[n - 1]
-        : `11012434017880082122963${String(2 + n).padStart(3, '0')}`;
+        : `11012434017880082122963${String(1 + n).padStart(3, '0')}`;
     void handleScan(code);
   };
 
@@ -615,6 +685,13 @@ export function PackagesScreen() {
     const updated = await store.unlinkPackageContainer(item.id);
     if (!updated) return;
     toast.info('Contenedor desvinculado', 'Puedes volver a pistolear la etiqueta en otro bulto.');
+    focusInput();
+  };
+
+  const unlinkOrder = async (item: PackageScan) => {
+    const updated = await store.unlinkPackageOrder(item.id);
+    if (!updated) return;
+    toast.info('Orden desvinculada', 'Puedes volver a pistolear el código de orden en otro bulto.');
     focusInput();
   };
 
@@ -1004,14 +1081,19 @@ export function PackagesScreen() {
               const parsedMain = parsePackageBarcode(lastScanned.barcode);
               const formatted = parsedMain.formatted || lastScanned.barcode;
               const isContainerOnly = parsedMain.kind === 'container' && !parts.shipment;
+              const isOrderOnly = parsedMain.kind === 'order' && !parts.shipment && !parts.containerCode;
               return (
                 <div className="flex items-start justify-between gap-3 rounded-2xl border border-brand/30 bg-surface px-3.5 py-2.5 shadow-2xs">
                   <div className="min-w-0 flex-1">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      {isContainerOnly ? 'Último contenedor leído' : 'Último bulto leído'}
+                      {isContainerOnly
+                        ? 'Último contenedor leído'
+                        : isOrderOnly
+                          ? 'Última orden leída'
+                          : 'Último bulto leído'}
                     </p>
                     <p className="mt-0.5 break-words font-mono text-sm font-bold text-ink sm:text-base">
-                      {formatted}
+                      {isOrderOnly ? `Orden ${formatted}` : formatted}
                     </p>
                     {parts.routing && parts.shipment && parts.packageNumber ? (
                       <p className="mt-0.5 text-xs text-muted">
@@ -1044,7 +1126,29 @@ export function PackagesScreen() {
                     ) : isContainerOnly ? (
                       <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
                         <Link2 className="h-3.5 w-3.5 shrink-0" />
-                        Contenedor Knop · escanea etiqueta de transporte para vincular
+                        Contenedor Knop · escanea etiqueta de transporte u orden para vincular
+                      </p>
+                    ) : null}
+                    {parts.orderNumber && !isOrderOnly ? (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <span className="inline-flex items-center gap-1 font-medium text-ink">
+                          <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
+                          Orden <span className="font-mono font-semibold">{parts.orderNumber}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void unlinkOrder(lastScanned)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
+                          title="Quitar vínculo con esta orden"
+                        >
+                          <Unlink className="h-3 w-3" />
+                          Desvincular
+                        </button>
+                      </div>
+                    ) : isOrderOnly ? (
+                      <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
+                        <Hash className="h-3.5 w-3.5 shrink-0" />
+                        Orden de Despacho Knop · escanea contenedor o envío para vincular
                       </p>
                     ) : null}
                     <p className="mt-0.5 truncate text-xs text-muted">
@@ -1093,12 +1197,23 @@ export function PackagesScreen() {
                   ? (() => {
                       const parts = resolvePackageParts(lastScanned);
                       if (parts.shipment && parts.packageNumber) {
-                        return parts.containerCode
-                          ? `Envío ${parts.shipment} · Bulto ${parts.packageNumber} + SSCC`
+                        const extras = [
+                          parts.containerCode ? 'SSCC' : '',
+                          parts.orderNumber ? `Ord. ${parts.orderNumber}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return extras
+                          ? `Envío ${parts.shipment} · Bulto ${parts.packageNumber} (${extras})`
                           : `Envío ${parts.shipment} · Bulto ${parts.packageNumber}`;
                       }
                       if (parts.containerCode) {
-                        return `Contenedor ${formatContainerShort(parts.containerCode)}`;
+                        return parts.orderNumber
+                          ? `Contenedor ${formatContainerShort(parts.containerCode)} · Ord. ${parts.orderNumber}`
+                          : `Contenedor ${formatContainerShort(parts.containerCode)}`;
+                      }
+                      if (parts.orderNumber) {
+                        return `Orden ${parts.orderNumber}`;
                       }
                       return lastScanned.barcode;
                     })()
@@ -1222,7 +1337,7 @@ export function PackagesScreen() {
             <SearchInput
               value={query}
               onChange={setQuery}
-              placeholder="Buscar envío, bulto, contenedor o encaminamiento…"
+              placeholder="Buscar envío, bulto, contenedor u orden…"
               className="flex-1"
             />
           </div>
@@ -1263,6 +1378,7 @@ export function PackagesScreen() {
                   const parsedMain = parsePackageBarcode(item.barcode);
                   const formatted = parsedMain.formatted || item.barcode;
                   const isContainerOnly = parsedMain.kind === 'container' && !parts.shipment;
+                  const isOrderOnly = parsedMain.kind === 'order' && !parts.shipment && !parts.containerCode;
                   return (
                     <div
                       key={item.id}
@@ -1274,7 +1390,7 @@ export function PackagesScreen() {
                             #{meta?.indexInDay ?? 1}
                           </span>
                           <span className="break-words font-mono text-sm font-bold text-ink sm:text-base">
-                            {formatted}
+                            {isOrderOnly ? `Orden ${formatted}` : formatted}
                           </span>
                           {meta?.duplicateInDay ? (
                             <span className="text-xs font-semibold text-warning">
@@ -1313,7 +1429,32 @@ export function PackagesScreen() {
                         ) : isContainerOnly ? (
                           <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-info">
                             <Link2 className="h-3.5 w-3.5 shrink-0" />
-                            Contenedor Farmacias Knop · SSCC válido
+                            Contenedor Knop · SSCC válido
+                          </p>
+                        ) : null}
+                        {parts.orderNumber && !isOrderOnly ? (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
+                              Orden{' '}
+                              <span className="font-mono font-semibold text-ink">
+                                {parts.orderNumber}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void unlinkOrder(item)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
+                              title="Desvincular esta orden"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              Desvincular
+                            </button>
+                          </div>
+                        ) : isOrderOnly ? (
+                          <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-info">
+                            <Hash className="h-3.5 w-3.5 shrink-0" />
+                            Orden de Despacho Knop · escanea contenedor o envío
                           </p>
                         ) : null}
                         <p className="mt-0.5 truncate text-xs text-muted">

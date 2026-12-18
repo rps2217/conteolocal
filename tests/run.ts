@@ -430,17 +430,22 @@ test('normalizePackageScan, parsePackageBarcode y formatPackageDateParts procesa
   assert.equal(parts.dayLabel, 'Miércoles');
   assert.equal(parts.timeLabel, '09:05:03');
 
-  const active: PackageScan = { ...parsed!, containerCode: '00277925500000359291' };
+  const active: PackageScan = {
+    ...parsed!,
+    containerCode: '00277925500000359291',
+    orderNumber: '257077',
+  };
   const deleted: PackageScan = { ...parsed!, id: 'pkg_2', barcode: 'ANULADO', deletedAt: 100 };
   const csv = packageReportCsv([active, deleted]);
-  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código,Encaminamiento,N° Envío,N° Bulto,Contenedor SSCC/);
-  assert.match(csv, /11012434017 \+ 880082122963 \+ 001,11012434017,880082122963,001,00277925500000359291/);
+  assert.match(csv, /Timestamp,Fecha,Día,Hora,Código,Encaminamiento,N° Envío,N° Bulto,Contenedor SSCC,Orden/);
+  assert.match(csv, /11012434017 \+ 880082122963 \+ 001,11012434017,880082122963,001,00277925500000359291,257077/);
   assert.ok(!csv.includes('ANULADO'));
 });
 
 test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop GS1-128', () => {
   assert.equal(isValidSscc18('277925500000359291'), true);
   assert.equal(isValidSscc18('277925500000359292'), false);
+  assert.equal(isValidSscc18('678025500004191136'), true);
   assert.equal(isValidSscc18('12345'), false);
 
   const gs1 = parsePackageBarcode('00277925500000359291');
@@ -448,6 +453,10 @@ test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop 
   assert.equal(gs1.raw, '00277925500000359291');
   assert.equal(gs1.formatted, '(00) 277925500000359291');
   assert.equal(gs1.containerCode, '00277925500000359291');
+
+  const labSscc = parsePackageBarcode('(00)678025500004191136');
+  assert.equal(labSscc.kind, 'container');
+  assert.equal(labSscc.containerCode, '00678025500004191136');
 
   const printed = parsePackageBarcode(']C1(00)277925500000359291');
   assert.equal(printed.kind, 'container');
@@ -457,6 +466,14 @@ test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop 
   assert.equal(bareSscc.kind, 'container');
   assert.equal(bareSscc.containerCode, '00277925500000359291');
 
+  const order = parsePackageBarcode('257077');
+  assert.equal(order.kind, 'order');
+  assert.equal(order.raw, '257077');
+  assert.equal(order.orderNumber, '257077');
+
+  // EAN-8 no se confunde con Orden de Despacho (5–7 dígitos)
+  assert.equal(parsePackageBarcode('78012345').kind, 'other');
+
   const linked: PackageScan = {
     id: 'pkg_link',
     barcode: '11012434017 + 880082122963 + 001',
@@ -464,6 +481,7 @@ test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop 
     shipment: '880082122963',
     packageNumber: '001',
     containerCode: '00277925500000359291',
+    orderNumber: '257077',
     createdAt: 1000,
     dateLabel: '2026-12-18',
     dayLabel: 'Viernes',
@@ -471,6 +489,8 @@ test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop 
   };
   assert.equal(packageMatchesScanKey(linked, parsePackageBarcode('11012434017880082122963001')), true);
   assert.equal(packageMatchesScanKey(linked, gs1), true);
+  // Una orden repetida entre varios bultos NO se bloquea como duplicado
+  assert.equal(packageMatchesScanKey(linked, order), false);
   assert.equal(packageMatchesScanKey(linked, parsePackageBarcode('00277925500000359352')), false);
 
   const normalized = normalizePackageScan({
@@ -478,8 +498,10 @@ test('parsePackageBarcode e isValidSscc18 reconocen contenedores Farmacias Knop 
     timestamp: '2026-12-18T12:00:00.000Z',
     codigo: '11012434017880082122963001',
     contenedor: '00277925500000359291',
+    orden: '257077',
   });
   assert.equal(normalized?.containerCode, '00277925500000359291');
+  assert.equal(normalized?.orderNumber, '257077');
   assert.equal(normalized?.shipment, '880082122963');
 });
 

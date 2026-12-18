@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.4.0';
+var APP_VERSION = '1.5.0';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -50,7 +50,7 @@ var HEADERS = {
   ],
   packages: [
     'id', 'timestamp', 'fecha', 'dia', 'hora', 'codigo', 'deletedAt', 'rev',
-    'encaminamiento', 'envio', 'bulto', 'contenedor',
+    'encaminamiento', 'envio', 'bulto', 'contenedor', 'orden',
   ],
   meta: ['key', 'value'],
 };
@@ -751,13 +751,21 @@ function push_(spreadsheet, body) {
       var incomingContenedor = normalizeContainerCode_(
         pkg.containerCode || pkg.contenedor || parsedIncoming.containerCode || '',
       );
+      var incomingOrden = normalizeOrderNumber_(
+        pkg.orderNumber || pkg.orden || parsedIncoming.orderNumber || '',
+      );
       var existingCodigo = currentPkg ? String(currentPkg.codigo || currentPkg.barcode || '').trim() : '';
       var existingContenedor = currentPkg
         ? normalizeContainerCode_(currentPkg.contenedor || currentPkg.containerCode || '')
         : '';
+      var existingOrden = currentPkg
+        ? normalizeOrderNumber_(currentPkg.orden || currentPkg.orderNumber || '')
+        : '';
       var metadataChanged = Boolean(
         currentPkg &&
-          (existingContenedor !== incomingContenedor || existingCodigo !== incomingCodigo),
+          (existingContenedor !== incomingContenedor ||
+            existingOrden !== incomingOrden ||
+            existingCodigo !== incomingCodigo),
       );
       if (
         currentPkg &&
@@ -776,6 +784,7 @@ function push_(spreadsheet, body) {
           deletedAt: incomingDeletedAt,
           codigo: incomingCodigo,
           contenedor: incomingContenedor,
+          orden: incomingOrden,
         };
       } else {
         newPackageRows.push(pkgRow);
@@ -784,6 +793,7 @@ function push_(spreadsheet, body) {
           deletedAt: incomingDeletedAt,
           codigo: incomingCodigo,
           contenedor: incomingContenedor,
+          orden: incomingOrden,
         };
       }
       acked.packages.push(pkgId);
@@ -1055,6 +1065,13 @@ function normalizeContainerCode_(raw) {
   return '';
 }
 
+function normalizeOrderNumber_(raw) {
+  var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
+  if (/^\d{5,7}$/.test(clean)) return clean;
+  return '';
+}
+
 function parsePackageBarcode_(raw) {
   var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
   if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
@@ -1066,6 +1083,7 @@ function parsePackageBarcode_(raw) {
       shipment: seg[2],
       packageNumber: seg[3],
       containerCode: '',
+      orderNumber: '',
     };
   }
   var compact = clean.match(/^(\d{11})(\d{12})(\d{3})$/);
@@ -1076,6 +1094,7 @@ function parsePackageBarcode_(raw) {
       shipment: compact[2],
       packageNumber: compact[3],
       containerCode: '',
+      orderNumber: '',
     };
   }
   var gs1 = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
@@ -1086,6 +1105,7 @@ function parsePackageBarcode_(raw) {
       shipment: '',
       packageNumber: '',
       containerCode: '00' + gs1[1],
+      orderNumber: '',
     };
   }
   if (isValidSscc18_(clean)) {
@@ -1095,9 +1115,27 @@ function parsePackageBarcode_(raw) {
       shipment: '',
       packageNumber: '',
       containerCode: '00' + clean,
+      orderNumber: '',
     };
   }
-  return { formatted: clean, routing: '', shipment: '', packageNumber: '', containerCode: '' };
+  if (/^\d{5,7}$/.test(clean)) {
+    return {
+      formatted: clean,
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '',
+      orderNumber: clean,
+    };
+  }
+  return {
+    formatted: clean,
+    routing: '',
+    shipment: '',
+    packageNumber: '',
+    containerCode: '',
+    orderNumber: '',
+  };
 }
 
 function packageToRow_(pkg, rev, tz) {
@@ -1117,6 +1155,9 @@ function packageToRow_(pkg, rev, tz) {
   var contenedor = normalizeContainerCode_(
     pkg.containerCode || pkg.contenedor || parsed.containerCode || '',
   );
+  var orden = normalizeOrderNumber_(
+    pkg.orderNumber || pkg.orden || parsed.orderNumber || '',
+  );
   var codigo = parsed.formatted || String(pkg.barcode || '').trim();
   return [
     sanitizeCell_(pkg.id),
@@ -1131,6 +1172,7 @@ function packageToRow_(pkg, rev, tz) {
     sanitizeCell_(shipment),
     sanitizeCell_(packageNumber),
     sanitizeCell_(contenedor),
+    sanitizeCell_(orden),
   ];
 }
 
@@ -1152,6 +1194,9 @@ function packageFromRow_(row) {
   var containerCode =
     normalizeContainerCode_(row.contenedor || row.containerCode || parsed.containerCode || '') ||
     undefined;
+  var orderNumber =
+    normalizeOrderNumber_(row.orden || row.orderNumber || parsed.orderNumber || '') ||
+    undefined;
   return {
     id: String(row.id || '').trim(),
     barcode: parsed.formatted || rawCodigo,
@@ -1159,6 +1204,7 @@ function packageFromRow_(row) {
     shipment: shipment,
     packageNumber: packageNumber,
     containerCode: containerCode,
+    orderNumber: orderNumber,
     createdAt: createdAt,
     dateLabel: String(row.fecha || row.dateLabel || '').trim(),
     dayLabel: String(row.dia || row.dayLabel || '').trim(),

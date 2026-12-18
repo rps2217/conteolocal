@@ -78,6 +78,7 @@ export interface PackageScan {
   shipment?: string;
   packageNumber?: string;
   containerCode?: string;
+  orderNumber?: string;
   createdAt: number;
   dateLabel: string;
   dayLabel: string;
