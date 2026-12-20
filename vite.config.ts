@@ -25,7 +25,7 @@ export default defineConfig({
         display: 'standalone',
         id: base,
         prefer_related_applications: false,
-        orientation: 'any',
+        orientation: 'portrait',
         scope: base,
         start_url: base,
         lang: 'es-CL',
