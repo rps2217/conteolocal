@@ -145,18 +145,18 @@ export function PackagesScreen() {
     [livePackages, today],
   );
 
-  const packagesInDateScope = useMemo(
-    () =>
-      dateFilter === 'all'
-        ? livePackages
-        : livePackages.filter((item) => item.dateLabel === dateFilter),
-    [livePackages, dateFilter],
+  const allShipmentSummaries = useMemo(
+    () => summarizePackageShipments(livePackages, config.packageExpectedByShipment),
+    [livePackages, config.packageExpectedByShipment],
   );
 
-  const shipmentSummaries = useMemo(
-    () => summarizePackageShipments(packagesInDateScope, config.packageExpectedByShipment),
-    [packagesInDateScope, config.packageExpectedByShipment],
-  );
+  // En vista por día mostramos los envíos con movimiento ese día MÁS los que siguen incompletos de días anteriores.
+  const shipmentSummaries = useMemo(() => {
+    if (dateFilter === 'all') return allShipmentSummaries;
+    return allShipmentSummaries.filter(
+      (entry) => entry.dates.includes(dateFilter) || entry.missingNumbers.length > 0,
+    );
+  }, [allShipmentSummaries, dateFilter]);
 
   const incompleteShipments = useMemo(
     () => shipmentSummaries.filter((entry) => entry.missingNumbers.length > 0),
@@ -371,15 +371,13 @@ export function PackagesScreen() {
         const attached = await store.attachCarrierToPackage(previousScan.id, parsed.raw);
         if (attached) {
           const snapshot = store.getSnapshot();
-          const dayPackages = snapshot.packages.filter(
-            (item) => !item.deletedAt && item.dateLabel === attached.dateLabel,
-          );
-          const daySummaries = summarizePackageShipments(
-            dayPackages,
+          const allLive = snapshot.packages.filter((item) => !item.deletedAt);
+          const allSummaries = summarizePackageShipments(
+            allLive,
             snapshot.config.packageExpectedByShipment,
           );
           const activeShipment = parsed.shipment
-            ? daySummaries.find((entry) => entry.shipment === parsed.shipment)
+            ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
             : undefined;
 
           if (
@@ -387,7 +385,7 @@ export function PackagesScreen() {
             parsed.shipment &&
             prevCarrierShipment !== parsed.shipment
           ) {
-            const prevSummary = daySummaries.find((entry) => entry.shipment === prevCarrierShipment);
+            const prevSummary = allSummaries.find((entry) => entry.shipment === prevCarrierShipment);
             if (prevSummary && prevSummary.missingNumbers.length > 0) {
               toast.warning(
                 `Envío ${prevSummary.shipment} incompleto`,
@@ -416,7 +414,9 @@ export function PackagesScreen() {
                 : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
             flashTitle = `Bulto ${parsed.packageNumber ?? ''} + ${pairedSuffix} · ${faltaLabel}`.trim();
           } else if (activeShipment && activeShipment.expectedTotal > 1) {
-            flashTitle = `Envío ${activeShipment.shipment} completo (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
+            const spanNote =
+              activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
+            flashTitle = `Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
           } else {
             flashTitle = `Bulto ${parsed.packageNumber ?? ''} vinculado a ${pairedSuffix}`.trim();
           }
@@ -441,20 +441,19 @@ export function PackagesScreen() {
       if (!created) return;
 
       const snapshot = store.getSnapshot();
-      const dayPackages = snapshot.packages.filter(
-        (item) => !item.deletedAt && item.dateLabel === created.dateLabel,
-      );
+      const allLive = snapshot.packages.filter((item) => !item.deletedAt);
+      const dayPackages = allLive.filter((item) => item.dateLabel === created.dateLabel);
       const nextCount = dayPackages.length;
-      const daySummaries = summarizePackageShipments(
-        dayPackages,
+      const allSummaries = summarizePackageShipments(
+        allLive,
         snapshot.config.packageExpectedByShipment,
       );
       const activeShipment = parsed.shipment
-        ? daySummaries.find((entry) => entry.shipment === parsed.shipment)
+        ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
         : undefined;
 
       if (prevShipment && parsed.shipment && prevShipment !== parsed.shipment) {
-        const prevSummary = daySummaries.find((entry) => entry.shipment === prevShipment);
+        const prevSummary = allSummaries.find((entry) => entry.shipment === prevShipment);
         if (prevSummary && prevSummary.missingNumbers.length > 0) {
           toast.warning(
             `Envío ${prevSummary.shipment} incompleto`,
@@ -482,7 +481,9 @@ export function PackagesScreen() {
             : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
         flashTitle = `Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
       } else if (activeShipment && activeShipment.expectedTotal > 1) {
-        flashTitle = `Envío ${activeShipment.shipment} completo (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
+        const spanNote =
+          activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
+        flashTitle = `Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
       } else if (parsed.kind === 'container') {
         flashTitle = `Contenedor #${formatNumber(nextCount)} · ${parsed.formatted}`;
       } else if (parsed.kind === 'order') {
@@ -577,11 +578,17 @@ export function PackagesScreen() {
 
   const removeShipmentBatch = async (shipment: string) => {
     if (!canDeleteBatch) return;
-    const targets = packagesInDateScope.filter(
+    const targets = livePackages.filter(
       (item) => resolvePackageParts(item).shipment === shipment,
     );
     if (targets.length === 0) return;
-    const scopeText = dateFilter === 'all' ? 'de todos los días' : `del ${dateFilter}`;
+    const uniqueDates = [...new Set(targets.map((item) => item.dateLabel).filter(Boolean))].sort();
+    const scopeText =
+      uniqueDates.length > 1
+        ? `acumuladas en ${uniqueDates.length} días`
+        : uniqueDates.length === 1
+          ? `del ${uniqueDates[0]}`
+          : 'de todos los días';
     const ok = await confirm({
       title: `Eliminar envío ${shipment}`,
       message: (
@@ -929,18 +936,38 @@ export function PackagesScreen() {
                     const hasMissing = entry.missingNumbers.length > 0;
                     const isFiltered = query.trim() === entry.shipment;
                     const isEditing = editingShipment === entry.shipment;
+                    const spansMultipleDays = entry.dates.length > 1;
+                    const onlyOlderDay =
+                      dateFilter !== 'all' &&
+                      !spansMultipleDays &&
+                      entry.firstDate &&
+                      entry.firstDate !== dateFilter;
 
                     return (
                       <div key={entry.shipment} className="px-3.5 py-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => setQuery(isFiltered ? '' : entry.shipment)}
+                            onClick={() => {
+                              if (isFiltered) {
+                                setQuery('');
+                                return;
+                              }
+                              setQuery(entry.shipment);
+                              if (
+                                dateFilter !== 'all' &&
+                                entry.dates.some((d) => d !== dateFilter)
+                              ) {
+                                setDateFilter('all');
+                              }
+                            }}
                             className="min-w-0 flex-1 text-left"
                             title={
                               isFiltered
                                 ? 'Quitar filtro de este envío'
-                                : 'Filtrar lecturas de este envío'
+                                : spansMultipleDays
+                                  ? 'Ver todas las lecturas de este envío en todos los días'
+                                  : 'Filtrar lecturas de este envío'
                             }
                           >
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -958,6 +985,8 @@ export function PackagesScreen() {
                                 {formatNumber(entry.scannedNumbers.length)}/
                                 {formatNumber(entry.expectedTotal)} bultos
                                 {entry.declaredTotal ? ' (total fijado)' : ''}
+                                {spansMultipleDays ? ` · ${entry.dates.length} días` : ''}
+                                {onlyOlderDay ? ` · desde ${entry.firstDate}` : ''}
                               </span>
                             </div>
                             {hasMissing ? (
@@ -972,6 +1001,7 @@ export function PackagesScreen() {
                             ) : entry.expectedTotal > 1 ? (
                               <p className="mt-1 text-sm font-semibold text-success">
                                 Serie completa (001–{formatPackageNumber(entry.expectedTotal)})
+                                {spansMultipleDays ? ` · en ${entry.dates.length} días` : ''}
                               </p>
                             ) : (
                               <p className="mt-0.5 text-xs text-muted">

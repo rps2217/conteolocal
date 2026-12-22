@@ -510,14 +510,20 @@ test('summarizePackageShipments y formatMissingPackageRanges detectan bultos fal
   assert.equal(formatMissingPackageRanges([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), '001–011');
   assert.equal(formatMissingPackageRanges([3, 7, 8, 9, 14]), '003, 007–009, 014');
 
-  const mk = (id: string, num: string, shipment = '880082122963', ts = 1000): PackageScan => ({
+  const mk = (
+    id: string,
+    num: string,
+    shipment = '880082122963',
+    ts = 1000,
+    dateLabel = '2026-12-16',
+  ): PackageScan => ({
     id,
     barcode: `11012434017 + ${shipment} + ${num}`,
     routing: '11012434017',
     shipment,
     packageNumber: num,
     createdAt: ts,
-    dateLabel: '2026-12-16',
+    dateLabel,
     dayLabel: 'Miércoles',
     timeLabel: '12:00:00',
   });
@@ -545,6 +551,18 @@ test('summarizePackageShipments y formatMissingPackageRanges detectan bultos fal
   assert.equal(declaredSummary[0].expectedTotal, 16);
   assert.deepEqual(declaredSummary[0].missingNumbers, [16]);
   assert.equal(declaredSummary[0].missingSummary, '016');
+
+  // Caso 4: envío partido en dos días distintos (001 y 003 el día 21, 002 el día 22) → serie completa
+  const splitAcrossDays = summarizePackageShipments([
+    mk('m1', '001', '880077700001', 100, '2026-12-21'),
+    mk('m2', '003', '880077700001', 200, '2026-12-21'),
+    mk('m3', '002', '880077700001', 900, '2026-12-22'),
+  ]);
+  assert.equal(splitAcrossDays[0].missingNumbers.length, 0);
+  assert.equal(splitAcrossDays[0].expectedTotal, 3);
+  assert.deepEqual(splitAcrossDays[0].dates, ['2026-12-21', '2026-12-22']);
+  assert.equal(splitAcrossDays[0].firstDate, '2026-12-21');
+  assert.equal(splitAcrossDays[0].lastDate, '2026-12-22');
 });
 
 /* ------------------------------------------------------------------ */

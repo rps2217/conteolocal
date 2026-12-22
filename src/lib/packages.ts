@@ -183,6 +183,9 @@ export interface ShipmentSequenceSummary {
   expectedTotal: number;
   missingNumbers: number[];
   missingSummary: string;
+  dates: string[];
+  firstDate: string;
+  lastDate: string;
   lastAt: number;
 }
 
@@ -236,6 +239,7 @@ export function summarizePackageShipments(
       shipment: string;
       routing?: string;
       nums: Set<number>;
+      dates: Set<string>;
       totalScans: number;
       highestScanned: number;
       lastAt: number;
@@ -252,15 +256,19 @@ export function summarizePackageShipments(
     const existing = byShipment.get(parts.shipment);
     if (existing) {
       existing.nums.add(num);
+      if (item.dateLabel) existing.dates.add(item.dateLabel);
       existing.totalScans += 1;
       if (num > existing.highestScanned) existing.highestScanned = num;
       if (item.createdAt > existing.lastAt) existing.lastAt = item.createdAt;
       if (!existing.routing && parts.routing) existing.routing = parts.routing;
     } else {
+      const dates = new Set<string>();
+      if (item.dateLabel) dates.add(item.dateLabel);
       byShipment.set(parts.shipment, {
         shipment: parts.shipment,
         routing: parts.routing,
         nums: new Set([num]),
+        dates,
         totalScans: 1,
         highestScanned: num,
         lastAt: item.createdAt,
@@ -281,6 +289,7 @@ export function summarizePackageShipments(
       if (!group.nums.has(n)) missingNumbers.push(n);
     }
     const scannedNumbers = [...group.nums].sort((a, b) => a - b);
+    const dates = [...group.dates].sort((a, b) => a.localeCompare(b));
     summaries.push({
       shipment: group.shipment,
       routing: group.routing,
@@ -291,6 +300,9 @@ export function summarizePackageShipments(
       expectedTotal,
       missingNumbers,
       missingSummary: formatMissingPackageRanges(missingNumbers),
+      dates,
+      firstDate: dates[0] ?? '',
+      lastDate: dates[dates.length - 1] ?? '',
       lastAt: group.lastAt,
     });
   }
