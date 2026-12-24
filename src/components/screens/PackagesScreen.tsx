@@ -6,6 +6,7 @@ import {
   Barcode,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -15,6 +16,7 @@ import {
   Keyboard,
   Link2,
   PackageCheck,
+  Printer,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -29,6 +31,7 @@ import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
+import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
 import { useApp, store } from '../../store/appStore';
 import { cn } from '../../lib/cn';
 import { feedback } from '../../lib/feedback';
@@ -79,6 +82,8 @@ export function PackagesScreen() {
   const [shipmentsExpanded, setShipmentsExpanded] = useState(false);
   const [editingShipment, setEditingShipment] = useState<string | null>(null);
   const [expectedInput, setExpectedInput] = useState('');
+  const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
+  const [printModalOpen, setPrintModalOpen] = useState(false);
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
@@ -170,6 +175,11 @@ export function PackagesScreen() {
     () => incompleteShipments.reduce((sum, entry) => sum + entry.missingNumbers.length, 0),
     [incompleteShipments],
   );
+
+  const validSelectedShipments = useMemo(() => {
+    const valid = new Set(allShipmentSummaries.map((entry) => entry.shipment));
+    return selectedShipments.filter((shipment) => valid.has(shipment));
+  }, [selectedShipments, allShipmentSummaries]);
 
   const filteredPackages = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -754,6 +764,36 @@ export function PackagesScreen() {
     );
   };
 
+  const toggleSelectShipment = (shipment: string) => {
+    setSelectedShipments((prev) =>
+      prev.includes(shipment) ? prev.filter((item) => item !== shipment) : [...prev, shipment],
+    );
+  };
+
+  const openThermalPrint = () => {
+    if (allShipmentSummaries.length === 0) {
+      toast.warning('Sin envíos para imprimir', 'Escanea al menos un envío de transporte primero.');
+      return;
+    }
+    if (validSelectedShipments.length === 0) {
+      const fromFiltered = [
+        ...new Set(
+          filteredPackages
+            .map((item) => resolvePackageParts(item).shipment)
+            .filter((s): s is string => Boolean(s)),
+        ),
+      ];
+      if (fromFiltered.length > 0) {
+        setSelectedShipments(fromFiltered);
+      } else if (shipmentSummaries.length > 0) {
+        setSelectedShipments(shipmentSummaries.map((entry) => entry.shipment));
+      } else {
+        setSelectedShipments(allShipmentSummaries.map((entry) => entry.shipment));
+      }
+    }
+    setPrintModalOpen(true);
+  };
+
   return (
     <AppShell
       route={{ name: 'packages' }}
@@ -773,6 +813,22 @@ export function PackagesScreen() {
               <span className="sm:hidden">Simular</span>
             </Button>
           ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={openThermalPrint}
+            disabled={allShipmentSummaries.length === 0}
+            className="whitespace-nowrap shrink-0"
+            icon={<Printer className="h-4 w-4" />}
+          >
+            <span className="hidden sm:inline">
+              Ticket 80 mm
+              {validSelectedShipments.length > 0 ? ` (${validSelectedShipments.length})` : ''}
+            </span>
+            <span className="sm:hidden">
+              80 mm{validSelectedShipments.length > 0 ? ` (${validSelectedShipments.length})` : ''}
+            </span>
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -963,10 +1019,38 @@ export function PackagesScreen() {
               </div>
 
               <div className="divide-y divide-line">
+                {validSelectedShipments.length > 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-soft/45 px-3.5 py-2 text-xs">
+                    <span className="font-semibold text-brand-strong dark:text-brand">
+                      {formatNumber(validSelectedShipments.length)}{' '}
+                      {validSelectedShipments.length === 1
+                        ? 'envío seleccionado'
+                        : 'envíos seleccionados'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedShipments([])}
+                        className="rounded-lg px-2 py-1 font-semibold text-muted transition hover:text-ink"
+                      >
+                        Limpiar
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={openThermalPrint}
+                        icon={<Printer className="h-3.5 w-3.5" />}
+                      >
+                        Imprimir 80 mm
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
                 {(shipmentsExpanded ? shipmentSummaries : shipmentSummaries.slice(0, 2)).map(
                   (entry) => {
                     const hasMissing = entry.missingNumbers.length > 0;
                     const isFiltered = query.trim() === entry.shipment;
+                    const isSelected = validSelectedShipments.includes(entry.shipment);
                     const isEditing = editingShipment === entry.shipment;
                     const spansMultipleDays = entry.dates.length > 1;
                     const onlyOlderDay =
@@ -976,8 +1060,37 @@ export function PackagesScreen() {
                       entry.firstDate !== dateFilter;
 
                     return (
-                      <div key={entry.shipment} className="px-3.5 py-2.5">
+                      <div
+                        key={entry.shipment}
+                        className={cn(
+                          'px-3.5 py-2.5 transition',
+                          isSelected && 'bg-brand-soft/25',
+                        )}
+                      >
                         <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectShipment(entry.shipment)}
+                            aria-label={`Seleccionar envío ${entry.shipment} para imprimir`}
+                            aria-pressed={isSelected}
+                            title={
+                              isSelected
+                                ? 'Quitar de la impresión 80 mm'
+                                : 'Seleccionar para imprimir en ticket 80 mm'
+                            }
+                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface-2"
+                          >
+                            <span
+                              className={cn(
+                                'flex h-5 w-5 items-center justify-center rounded border transition',
+                                isSelected
+                                  ? 'border-brand bg-brand text-on-brand'
+                                  : 'border-line bg-surface-2 text-transparent',
+                              )}
+                            >
+                              <Check className="h-3.5 w-3.5 stroke-[3]" />
+                            </span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -1560,6 +1673,17 @@ export function PackagesScreen() {
           )}
         </div>
       </div>
+
+      <ThermalShipmentReceiptModal
+        open={printModalOpen}
+        onClose={() => setPrintModalOpen(false)}
+        packages={livePackages}
+        summaries={allShipmentSummaries}
+        selectedShipments={validSelectedShipments}
+        onChangeSelected={setSelectedShipments}
+        operatorName={config.userName}
+        deviceName={config.deviceName}
+      />
     </AppShell>
   );
 }

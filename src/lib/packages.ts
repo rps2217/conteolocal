@@ -392,3 +392,76 @@ export function packageReportFilename(dateFilter: string): string {
   const scope = dateFilter === 'all' ? 'historico' : safeFilename(dateFilter || stamp);
   return `bultos-cerrados-${scope}.csv`;
 }
+
+export interface ShipmentPrintItem {
+  id: string;
+  packageNumber: string;
+  routing?: string;
+  containerCode?: string;
+  orderNumber?: string;
+  dateLabel: string;
+  dayLabel: string;
+  timeLabel: string;
+  createdAt: number;
+  formattedBarcode: string;
+  repeatedNumber: boolean;
+}
+
+export interface ShipmentPrintDetail {
+  summary: ShipmentSequenceSummary;
+  fullMissingSummary: string;
+  items: ShipmentPrintItem[];
+}
+
+export function buildShipmentPrintDetails(
+  packages: PackageScan[],
+  summaries: ShipmentSequenceSummary[],
+  selectedShipments: string[],
+): ShipmentPrintDetail[] {
+  const selectedSet = new Set(selectedShipments);
+  const targetSummaries =
+    selectedSet.size > 0
+      ? summaries.filter((entry) => selectedSet.has(entry.shipment))
+      : summaries;
+
+  return targetSummaries.map((summary) => {
+    const rawItems = packages
+      .filter((item) => !item.deletedAt && resolvePackageParts(item).shipment === summary.shipment)
+      .sort((a, b) => {
+        const partsA = resolvePackageParts(a);
+        const partsB = resolvePackageParts(b);
+        const numA = Number.parseInt(partsA.packageNumber ?? '0', 10);
+        const numB = Number.parseInt(partsB.packageNumber ?? '0', 10);
+        if (numA !== numB) return numA - numB;
+        return a.createdAt - b.createdAt;
+      });
+
+    const seenNumbers = new Set<string>();
+    const items: ShipmentPrintItem[] = rawItems.map((item) => {
+      const parts = resolvePackageParts(item);
+      const pkgNum = parts.packageNumber ?? '—';
+      const repeatedNumber = pkgNum !== '—' && seenNumbers.has(pkgNum);
+      if (pkgNum !== '—') seenNumbers.add(pkgNum);
+      return {
+        id: item.id,
+        packageNumber: pkgNum,
+        routing: parts.routing,
+        containerCode: parts.containerCode,
+        orderNumber: parts.orderNumber,
+        dateLabel: item.dateLabel,
+        dayLabel: item.dayLabel,
+        timeLabel: item.timeLabel,
+        createdAt: item.createdAt,
+        formattedBarcode: parsePackageBarcode(item.barcode).formatted || item.barcode,
+        repeatedNumber,
+      };
+    });
+
+    return {
+      summary,
+      fullMissingSummary: formatMissingPackageRanges(summary.missingNumbers, 999),
+      items,
+    };
+  });
+}
+

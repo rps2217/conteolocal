@@ -27,6 +27,7 @@ import {
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import {
+  buildShipmentPrintDetails,
   formatMissingPackageRanges,
   formatPackageDateParts,
   isValidSscc18,
@@ -563,6 +564,68 @@ test('summarizePackageShipments y formatMissingPackageRanges detectan bultos fal
   assert.deepEqual(splitAcrossDays[0].dates, ['2026-12-21', '2026-12-22']);
   assert.equal(splitAcrossDays[0].firstDate, '2026-12-21');
   assert.equal(splitAcrossDays[0].lastDate, '2026-12-22');
+});
+
+test('buildShipmentPrintDetails filtra envíos seleccionados y ordena sus bultos de menor a mayor', () => {
+  const scans: PackageScan[] = [
+    {
+      id: 'p6',
+      barcode: '14112715267 + 777003975508 + 006',
+      routing: '14112715267',
+      shipment: '777003975508',
+      packageNumber: '006',
+      containerCode: '00377925500001510261',
+      createdAt: 100,
+      dateLabel: '2026-12-24',
+      dayLabel: 'Jueves',
+      timeLabel: '10:44:58',
+    },
+    {
+      id: 'p4',
+      barcode: '14112715267 + 777003975508 + 004',
+      routing: '14112715267',
+      shipment: '777003975508',
+      packageNumber: '004',
+      orderNumber: '257077',
+      createdAt: 300,
+      dateLabel: '2026-12-24',
+      dayLabel: 'Jueves',
+      timeLabel: '10:45:32',
+    },
+    {
+      id: 'p5',
+      barcode: '14112715267 + 777003975508 + 005',
+      routing: '14112715267',
+      shipment: '777003975508',
+      packageNumber: '005',
+      createdAt: 200,
+      dateLabel: '2026-12-24',
+      dayLabel: 'Jueves',
+      timeLabel: '10:45:05',
+    },
+    {
+      id: 'other',
+      barcode: '11012434017 + 880082122963 + 001',
+      routing: '11012434017',
+      shipment: '880082122963',
+      packageNumber: '001',
+      createdAt: 400,
+      dateLabel: '2026-12-24',
+      dayLabel: 'Jueves',
+      timeLabel: '10:46:00',
+    },
+  ];
+  const summaries = summarizePackageShipments(scans);
+  const details = buildShipmentPrintDetails(scans, summaries, ['777003975508']);
+  assert.equal(details.length, 1);
+  assert.equal(details[0].summary.shipment, '777003975508');
+  assert.equal(details[0].fullMissingSummary, '001–003');
+  assert.deepEqual(
+    details[0].items.map((item) => item.packageNumber),
+    ['004', '005', '006'],
+  );
+  assert.equal(details[0].items[0].orderNumber, '257077');
+  assert.equal(details[0].items[2].containerCode, '00377925500001510261');
 });
 
 /* ------------------------------------------------------------------ */
