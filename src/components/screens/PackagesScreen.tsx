@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
   Barcode,
   Calendar,
@@ -53,6 +54,7 @@ import type { PackageScan } from '../../types';
 const CONTAINER_PAIRING_WINDOW_MS = 3 * 60_000;
 
 type InputSource = 'camera' | 'pda';
+type PackageListSort = 'asc' | 'package' | 'desc';
 
 export function PackagesScreen() {
   const state = useApp();
@@ -72,6 +74,7 @@ export function PackagesScreen() {
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
   const [dateFilter, setDateFilter] = useState<string>(todayDateLabel);
   const [query, setQuery] = useState('');
+  const [listSort, setListSort] = useState<PackageListSort>('asc');
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [shipmentsExpanded, setShipmentsExpanded] = useState(false);
   const [editingShipment, setEditingShipment] = useState<string | null>(null);
@@ -194,12 +197,35 @@ export function PackagesScreen() {
           item.dateLabel.toLowerCase().includes(needle)
         );
       })
-      .sort((a, b) => b.createdAt - a.createdAt);
-  }, [livePackages, dateFilter, query]);
+      .sort((a, b) => {
+        if (listSort === 'desc') return b.createdAt - a.createdAt;
+        if (listSort === 'package') {
+          const partsA = resolvePackageParts(a);
+          const partsB = resolvePackageParts(b);
+          const hasNumA = Boolean(partsA.packageNumber);
+          const hasNumB = Boolean(partsB.packageNumber);
+          if (hasNumA !== hasNumB) return hasNumA ? -1 : 1;
+          if (hasNumA && hasNumB) {
+            const shipCmp = (partsA.shipment ?? '').localeCompare(partsB.shipment ?? '');
+            if (shipCmp !== 0) return shipCmp;
+            const numA = Number.parseInt(partsA.packageNumber ?? '0', 10);
+            const numB = Number.parseInt(partsB.packageNumber ?? '0', 10);
+            if (numA !== numB) return numA - numB;
+          }
+        }
+        return a.createdAt - b.createdAt;
+      });
+  }, [livePackages, dateFilter, query, listSort]);
 
   const lastScanned = useMemo(() => {
-    if (filteredPackages.length > 0) return filteredPackages[0];
-    return null;
+    if (filteredPackages.length === 0) return null;
+    let latest = filteredPackages[0];
+    for (let i = 1; i < filteredPackages.length; i += 1) {
+      if (filteredPackages[i].createdAt > latest.createdAt) {
+        latest = filteredPackages[i];
+      }
+    }
+    return latest;
   }, [filteredPackages]);
 
   const focusInput = useCallback(
@@ -720,6 +746,12 @@ export function PackagesScreen() {
     store.savePackageShipmentExpected(shipment, parsedTotal);
     setEditingShipment(null);
     focusInput();
+  };
+
+  const cycleListSort = () => {
+    setListSort((prev) =>
+      prev === 'asc' ? 'package' : prev === 'package' ? 'desc' : 'asc',
+    );
   };
 
   return (
@@ -1384,22 +1416,42 @@ export function PackagesScreen() {
             />
           ) : (
             <Card className="overflow-hidden">
-              <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-xs text-muted">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-xs text-muted">
                 <span className="font-semibold uppercase tracking-wide">
                   Lecturas ({formatNumber(filteredPackages.length)})
                 </span>
-                {canDeleteBatch && filteredPackages.length > 1 ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void removeFilteredBatch()}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger transition hover:bg-danger-soft"
+                    onClick={cycleListSort}
+                    aria-label="Cambiar orden de lecturas"
+                    title="Alternar orden: menor a mayor (#), por N° de bulto (001→) o más reciente"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-xs font-semibold text-ink transition hover:border-brand/40 hover:text-brand-strong dark:hover:text-brand"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Eliminar lote ({formatNumber(filteredPackages.length)})
+                    {listSort === 'desc' ? (
+                      <ArrowDown className="h-3.5 w-3.5 text-brand" />
+                    ) : (
+                      <ArrowUp className="h-3.5 w-3.5 text-brand" />
+                    )}
+                    <span>
+                      {listSort === 'asc'
+                        ? 'Menor a mayor'
+                        : listSort === 'package'
+                          ? 'Bulto 001→'
+                          : 'Más reciente'}
+                    </span>
                   </button>
-                ) : (
-                  <span>Más reciente primero</span>
-                )}
+                  {canDeleteBatch && filteredPackages.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => void removeFilteredBatch()}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger transition hover:bg-danger-soft"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Eliminar lote ({formatNumber(filteredPackages.length)})
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <div className="divide-y divide-line">
                 {filteredPackages.map((item) => {
