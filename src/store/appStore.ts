@@ -1428,6 +1428,8 @@ class AppStore {
                     communeFilter,
                     communeOnly,
                     ignoreTargetFilter: options.ignoreTargetFilter,
+                    tableRows: driveRes.ocrTableRows,
+                    tableSource: driveRes.ocrTableSource,
                   });
                   parsedEntries.push(...ocr.entries);
                   const ocrRows =
@@ -1463,7 +1465,7 @@ class AppStore {
                     driveOcrUnavailable = true;
                     driveOcrErrorMsg = /Drive API/i.test(errMsg)
                       ? errMsg
-                      : 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.';
+                      : 'Actualiza GmailBridge.gs a v1.2.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.';
                     warnings.push(driveOcrErrorMsg);
                   } else {
                     warnings.push(`${att.filename} (OCR Drive): ${errMsg}`);
@@ -1669,7 +1671,7 @@ class AppStore {
             hasMore,
             usedFallback: true,
             message:
-              'Mostrando correos usando el modo compatible (actualiza GmailBridge.gs a v1.1.0 para listar correos al instante y activar OCR de Google Drive).',
+              'Mostrando correos usando el modo compatible (actualiza GmailBridge.gs a v1.2.0 para listar correos al instante y activar OCR de Google Drive con tablas HTML).',
           };
         } catch (fallbackErr) {
           return {
@@ -1723,6 +1725,9 @@ class AppStore {
     usedDriveOcr?: boolean;
     needsDriveOcrSetup?: boolean;
     ocrMatchedLines?: string[];
+    ocrTableRowCount?: number;
+    ocrTableSource?: 'html' | 'doc' | 'none';
+    ocrMatchedRowCells?: string[][];
     ocrCandidateTrackingNumbers?: string[];
     ocrCandidateReferences?: string[];
     importedShipments?: Array<{ shipment: string; reference?: string }>;
@@ -1798,6 +1803,9 @@ class AppStore {
       let usedDriveOcr = false;
       let needsDriveOcrSetup = false;
       let ocrMatchedLines: string[] = [];
+      let ocrTableRowCount = 0;
+      let ocrTableSource: 'html' | 'doc' | 'none' = 'none';
+      let ocrMatchedRowCells: string[][] = [];
       let ocrCandidateTrackingNumbers: string[] = [];
       let ocrCandidateReferences: string[] = [];
       let decodedBarcodes: string[] = [];
@@ -1830,10 +1838,15 @@ class AppStore {
               communeFilter,
               communeOnly,
               ignoreTargetFilter: options.ignoreTargetFilter,
+              tableRows: driveRes.ocrTableRows,
+              tableSource: driveRes.ocrTableSource,
             });
             usedDriveOcr = true;
             isLikelyScanned = false;
             ocrMatchedLines = ocr.matchedLines;
+            ocrTableRowCount = ocr.tableRowCount;
+            ocrTableSource = ocr.tableSource;
+            ocrMatchedRowCells = ocr.matchedRowCells;
             ocrCandidateTrackingNumbers = ocr.candidateTrackingNumbers;
             ocrCandidateReferences = ocr.candidateReferences;
             decodedBarcodes = ocr.decodedBarcodes;
@@ -1870,7 +1883,7 @@ class AppStore {
               warnings.push(
                 /Drive API/i.test(errMsg)
                   ? errMsg
-                  : 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.',
+                  : 'Actualiza GmailBridge.gs a v1.2.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.',
               );
             } else {
               warnings.push(`OCR Google Drive: ${errMsg}`);
@@ -1915,6 +1928,9 @@ class AppStore {
         usedDriveOcr,
         needsDriveOcrSetup,
         ocrMatchedLines,
+        ocrTableRowCount,
+        ocrTableSource,
+        ocrMatchedRowCells,
         ocrCandidateTrackingNumbers,
         ocrCandidateReferences,
         importedShipments: finalEntries.map((entry) => ({

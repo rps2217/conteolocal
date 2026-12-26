@@ -20,7 +20,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.1.0';
+var GMAIL_BRIDGE_VERSION = '1.2.0';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -449,6 +449,8 @@ function ocrManifestAttachmentWithDrive_(params, body) {
     driveVersion: ocrResult.driveVersion,
     ocrText: ocrResult.text,
     ocrLines: ocrResult.lines,
+    ocrTableRows: ocrResult.tableRows,
+    ocrTableSource: ocrResult.tableSource,
     attachment: {
       messageId: messageId,
       threadId: String(message.getThread() ? message.getThread().getId() : ''),
@@ -460,6 +462,114 @@ function ocrManifestAttachmentWithDrive_(params, body) {
       size: bytes.length,
     },
   };
+}
+
+function decodeHtmlEntities_(text) {
+  return String(text || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&aacute;/g, 'á')
+    .replace(/&Aacute;/g, 'Á')
+    .replace(/&eacute;/g, 'é')
+    .replace(/&Eacute;/g, 'É')
+    .replace(/&iacute;/g, 'í')
+    .replace(/&Iacute;/g, 'Í')
+    .replace(/&oacute;/g, 'ó')
+    .replace(/&Oacute;/g, 'Ó')
+    .replace(/&uacute;/g, 'ú')
+    .replace(/&Uacute;/g, 'Ú')
+    .replace(/&ntilde;/g, 'ñ')
+    .replace(/&Ntilde;/g, 'Ñ')
+    .replace(/&deg;/gi, '°')
+    .replace(/&ordm;/gi, 'º')
+    .replace(/&#x([0-9a-f]+);/gi, function (_, hex) {
+      var code = parseInt(hex, 16);
+      return isFinite(code) ? String.fromCharCode(code) : '';
+    })
+    .replace(/&#(\d+);/g, function (_, dec) {
+      var code = parseInt(dec, 10);
+      return isFinite(code) ? String.fromCharCode(code) : '';
+    });
+}
+
+function parseHtmlTableRows_(html) {
+  if (!html) return [];
+  var clean = String(html)
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, '');
+
+  var rows = [];
+  var trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  var trMatch;
+  while ((trMatch = trRegex.exec(clean)) !== null) {
+    var trBody = trMatch[1];
+    var cells = [];
+    var cellRegex = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    var cellMatch;
+    while ((cellMatch = cellRegex.exec(trBody)) !== null) {
+      var rawCell = cellMatch[1]
+        .replace(/<br\s*\/?>/gi, ' ')
+        .replace(/<\/(p|div|li)>/gi, ' ')
+        .replace(/<[^>]+>/g, '');
+      var cellText = decodeHtmlEntities_(rawCell).replace(/\s+/g, ' ').trim();
+      cells.push(cellText);
+    }
+    var hasAny = false;
+    for (var c = 0; c < cells.length; c += 1) {
+      if (cells[c]) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (hasAny && cells.length >= 2) {
+      rows.push(cells);
+    }
+  }
+  return rows;
+}
+
+function exportDocHtmlTableRows_(fileId) {
+  var html = '';
+  try {
+    if (typeof Drive !== 'undefined' && Drive.Files && typeof Drive.Files.export === 'function') {
+      var exported = Drive.Files.export(fileId, 'text/html');
+      if (typeof exported === 'string') {
+        html = exported;
+      } else if (exported && typeof exported.getDataAsString === 'function') {
+        html = exported.getDataAsString('UTF-8');
+      }
+    }
+  } catch (ignoreExport) {
+    html = '';
+  }
+
+  if (!html) {
+    try {
+      html = DriveApp.getFileById(fileId).getAs('text/html').getDataAsString('UTF-8');
+    } catch (ignoreDriveAppHtml) {
+      html = '';
+    }
+  }
+
+  return parseHtmlTableRows_(html);
+}
+
+function scoreTableRows_(rows) {
+  if (!rows || !rows.length) return 0;
+  var score = rows.length;
+  for (var i = 0; i < rows.length; i += 1) {
+    var joined = rows[i].join(' ').toUpperCase();
+    if (joined.indexOf('SEGUIMIENTO') !== -1 || joined.indexOf('REFERENCIA') !== -1) score += 20;
+    if (joined.indexOf('ANTOFAGASTA') !== -1) score += 15;
+    if (rows[i].length >= 4) score += 2;
+  }
+  return score;
 }
 
 function extractTextWithDriveOcr_(blob, tempTitle) {
@@ -502,6 +612,7 @@ function extractTextWithDriveOcr_(blob, tempTitle) {
     var doc = DocumentApp.openById(tempFileId);
     var body = doc.getBody();
     var lines = [];
+    var docTableRows = [];
     var numChildren = body.getNumChildren();
 
     for (var i = 0; i < numChildren; i += 1) {
@@ -514,12 +625,17 @@ function extractTextWithDriveOcr_(blob, tempTitle) {
         for (var r = 0; r < numRows; r += 1) {
           var row = table.getRow(r);
           var numCells = row.getNumCells();
+          var rowCells = [];
           var rowParts = [];
           for (var c = 0; c < numCells; c += 1) {
             var cellText = String(row.getCell(c).getText() || '')
               .replace(/\s+/g, ' ')
               .trim();
+            rowCells.push(cellText);
             if (cellText) rowParts.push(cellText);
+          }
+          if (rowParts.length > 0 && rowCells.length >= 2) {
+            docTableRows.push(rowCells);
           }
           var joinedRow = rowParts.join(' ');
           if (joinedRow) lines.push(joinedRow);
@@ -537,6 +653,18 @@ function extractTextWithDriveOcr_(blob, tempTitle) {
       }
     }
 
+    // Exportar HTML de Google Docs para conservar filas <tr>/<td> intactas
+    var htmlTableRows = exportDocHtmlTableRows_(tempFileId);
+    var tableRows = [];
+    var tableSource = 'none';
+    if (scoreTableRows_(htmlTableRows) >= scoreTableRows_(docTableRows) && htmlTableRows.length > 0) {
+      tableRows = htmlTableRows;
+      tableSource = 'html';
+    } else if (docTableRows.length > 0) {
+      tableRows = docTableRows;
+      tableSource = 'doc';
+    }
+
     // Respaldo por si algún bloque quedó fuera de párrafos/tablas
     if (!lines.length) {
       var fullText = String(body.getText() || '');
@@ -551,6 +679,8 @@ function extractTextWithDriveOcr_(blob, tempTitle) {
       driveVersion: driveVersion,
       text: lines.join('\n'),
       lines: lines,
+      tableRows: tableRows,
+      tableSource: tableSource,
     };
   } finally {
     if (tempFileId) {

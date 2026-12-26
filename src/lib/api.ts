@@ -802,6 +802,8 @@ export async function fetchGmailAttachment(
 export interface GmailDriveOcrResult {
   ocrText: string;
   ocrLines: string[];
+  ocrTableRows: string[][];
+  ocrTableSource: 'html' | 'doc' | 'none';
   driveVersion?: string;
   filename: string;
   subject: string;
@@ -831,10 +833,19 @@ export async function runGmailDriveOcr(
   const ocrLines = rawLines
     .map((line) => asString(line).trim())
     .filter((line) => line.length > 0);
+  const rawTableRows = Array.isArray(json.ocrTableRows) ? json.ocrTableRows : [];
+  const ocrTableRows: string[][] = rawTableRows
+    .map((row) => (Array.isArray(row) ? row.map((cell) => asString(cell).trim()) : []))
+    .filter((row) => row.some((cell) => cell.length > 0));
+  const rawSource = asString(json.ocrTableSource).trim();
+  const ocrTableSource: GmailDriveOcrResult['ocrTableSource'] =
+    rawSource === 'html' || rawSource === 'doc' ? rawSource : ocrTableRows.length > 0 ? 'html' : 'none';
   const ocrText = asString(json.ocrText).trim() || ocrLines.join('\n');
   return {
     ocrText,
     ocrLines: ocrLines.length > 0 ? ocrLines : ocrText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+    ocrTableRows,
+    ocrTableSource,
     driveVersion: asString(json.driveVersion) || undefined,
     filename: asString(rec.filename, target.filename || 'manifiesto.pdf').trim(),
     subject: asString(rec.subject).trim(),

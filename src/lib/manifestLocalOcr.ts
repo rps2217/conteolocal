@@ -30,6 +30,9 @@ export interface LocalOcrResult {
   }>;
   unreadableTrackingCount: number;
   pagesScanned: number;
+  tableRowCount: number;
+  tableSource: 'html' | 'doc' | 'none';
+  matchedRowCells: string[][];
 }
 
 const KNOWN_CHILE_COMMUNES = new Set([
@@ -602,7 +605,274 @@ export function parseOcrLinesToShipments(
 }
 
 /**
- * Procesa las líneas devueltas por el OCR integrado de Google Drive (GmailBridge.gs v1.1.0).
+ * Analiza filas estructuradas de una tabla HTML (<tr>/<td>) o de Google Docs
+ * devuelta por GmailBridge.gs v1.2.0 para mantener cada fila bloqueada
+ * (Destinatario, Comuna, Referencia, Seguimiento y Bultos sin cruzar filas).
+ */
+export function parseTableRowsToShipments(
+  tableRows: string[][],
+  options: {
+    manifestNumber: string;
+    manifestDate: string;
+    filename: string;
+    source: ManifestShipment['source'];
+    gmailMessageId?: string;
+    recipientFilter?: string;
+    communeFilter?: string;
+    communeOnly?: boolean;
+    ignoreTargetFilter?: boolean;
+  },
+): {
+  entries: ManifestShipment[];
+  matchedLines: string[];
+  matchedRowCells: string[][];
+  candidateTrackingNumbers: string[];
+  candidateReferences: string[];
+  hasTargetCommune: boolean;
+  communeOnlyMatches: LocalOcrResult['communeOnlyMatches'];
+  unreadableTrackingCount: number;
+  dataRowCount: number;
+} {
+  const communeTarget = options.communeFilter || 'ANTOFAGASTA';
+  const importedAt = Date.now();
+  const entries: ManifestShipment[] = [];
+  const seenShipments = new Set<string>();
+  const matchedLines: string[] = [];
+  const matchedRowCells: string[][] = [];
+  const communeOnlyMatches: LocalOcrResult['communeOnlyMatches'] = [];
+  let hasTargetCommune = false;
+  let unreadableTrackingCount = 0;
+  let dataRowCount = 0;
+
+  const cleanRows = tableRows
+    .map((row) =>
+      Array.isArray(row)
+        ? row.map((cell) => String(cell ?? '').replace(/\s+/g, ' ').trim())
+        : [],
+    )
+    .filter((row) => row.some((c) => c.length > 0));
+
+  let recipientCol = -1;
+  let communeCol = -1;
+  let referenceCol = -1;
+  let trackingCol = -1;
+  let packagesCol = -1;
+
+  const isTableHeaderRow = (cells: string[]): boolean => {
+    const norm = normalizeManifestMatchText(cells.join(' '));
+    let hits = 0;
+    if (norm.includes('destinatario')) hits += 1;
+    if (norm.includes('comuna')) hits += 1;
+    if (norm.includes('referencia')) hits += 1;
+    if (norm.includes('seguimiento')) hits += 1;
+    if (norm.includes('bulto') || norm.includes('pieza')) hits += 1;
+    if (norm.includes('producto')) hits += 1;
+    if (norm.includes('envio')) hits += 1;
+    if (norm.includes('guia')) hits += 1;
+    return hits >= 2;
+  };
+
+  const assignHeaderCols = (cells: string[]): void => {
+    cells.forEach((cell, idx) => {
+      const norm = normalizeManifestMatchText(cell);
+      if (!norm) return;
+      if (recipientCol === -1 && (norm.includes('destinatario') || norm.includes('cliente'))) {
+        recipientCol = idx;
+      } else if (communeCol === -1 && (norm.includes('comuna') || norm.includes('destino') || norm.includes('ciudad'))) {
+        communeCol = idx;
+      } else if (
+        referenceCol === -1 &&
+        (norm.includes('referencia') || norm.includes('guia') || norm.includes('factura'))
+      ) {
+        referenceCol = idx;
+      } else if (
+        norm.includes('seguimiento') ||
+        norm.includes('tracking') ||
+        (trackingCol === -1 && (norm.includes('codigo') || norm.includes('n envio')))
+      ) {
+        trackingCol = idx;
+      } else if (
+        packagesCol === -1 &&
+        (norm.includes('bulto') || norm.includes('pieza') || norm.includes('cant'))
+      ) {
+        packagesCol = idx;
+      }
+    });
+  };
+
+  const rowLines = cleanRows.map((cells) => ({ text: cells.join(' ') }));
+  const candidateTrackingNumbers = extractAllTrackingNumbers(rowLines);
+  const candidateReferences = extractAllReferences(rowLines);
+
+  for (let rowIdx = 0; rowIdx < cleanRows.length; rowIdx += 1) {
+    const cells = cleanRows[rowIdx];
+    const nonEmptyCells = cells.filter(Boolean);
+    if (nonEmptyCells.length === 0) continue;
+
+    if (isTableHeaderRow(cells)) {
+      assignHeaderCols(cells);
+      continue;
+    }
+
+    dataRowCount += 1;
+    const rowText = nonEmptyCells.join(' ');
+    const communeCellText = communeCol >= 0 && communeCol < cells.length ? cells[communeCol] : '';
+    const isCommuneHere =
+      (communeCellText ? looksLikeCommune(communeCellText, communeTarget) : false) ||
+      cells.some((cell) => looksLikeCommune(cell, communeTarget));
+
+    if (isCommuneHere) {
+      hasTargetCommune = true;
+      const snippet = nonEmptyCells.join(' | ').slice(0, 180);
+      if (matchedLines.length < 8 && !matchedLines.includes(snippet)) {
+        matchedLines.push(snippet);
+      }
+      if (matchedRowCells.length < 8) {
+        matchedRowCells.push(nonEmptyCells.slice(0, 10));
+      }
+    }
+
+    if (!options.ignoreTargetFilter && !isCommuneHere) {
+      continue;
+    }
+
+    if (
+      options.ignoreTargetFilter &&
+      !isCommuneHere &&
+      extractTrackingCandidates(rowText).length === 0
+    ) {
+      continue;
+    }
+
+    const recipientCellText =
+      recipientCol >= 0 && recipientCol < cells.length ? cells[recipientCol] : '';
+    const recipientMatches =
+      options.ignoreTargetFilter ||
+      options.communeOnly ||
+      !options.recipientFilter ||
+      (recipientCellText ? looksLikeRecipientNumber(recipientCellText, options.recipientFilter) : false) ||
+      looksLikeRecipientNumber(rowText, options.recipientFilter);
+
+    // 1. Buscar seguimiento únicamente en ESTA misma fila (columna SEGUIMIENTO primero)
+    let matchedShipment = '';
+    if (trackingCol >= 0 && trackingCol < cells.length && cells[trackingCol]) {
+      const colCandidates = extractTrackingCandidates(cells[trackingCol]);
+      const pick = colCandidates.find((num) => !seenShipments.has(num));
+      if (pick) matchedShipment = pick;
+    }
+    if (!matchedShipment) {
+      for (const cell of nonEmptyCells) {
+        const cellCandidates = extractTrackingCandidates(cell);
+        const pick = cellCandidates.find((num) => !seenShipments.has(num));
+        if (pick) {
+          matchedShipment = pick;
+          break;
+        }
+      }
+    }
+
+    // 2. Buscar referencia únicamente en ESTA misma fila (columna REFERENCIA primero)
+    let reference = '';
+    if (referenceCol >= 0 && referenceCol < cells.length && cells[referenceCol]) {
+      const refCell = cells[referenceCol];
+      reference = extractReference(refCell);
+      if (!reference) {
+        const normCell = normalizeRefToken(refCell);
+        const isDate = /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(normCell);
+        if (
+          normCell.length >= 4 &&
+          normCell.length <= 24 &&
+          /\d/.test(normCell) &&
+          !isDate &&
+          normCell !== matchedShipment
+        ) {
+          reference = normCell;
+        }
+      }
+    }
+    if (!reference) {
+      for (const cell of nonEmptyCells) {
+        if (matchedShipment && cell.replace(/\D+/g, '') === matchedShipment) continue;
+        reference = extractReference(cell);
+        if (reference) break;
+      }
+    }
+
+    // 3. Bultos en ESTA misma fila
+    let expectedPackages = 1;
+    if (packagesCol >= 0 && packagesCol < cells.length && cells[packagesCol]) {
+      const pkgText = cells[packagesCol].trim();
+      if (/^\d{1,3}$/.test(pkgText)) {
+        const n = Number.parseInt(pkgText, 10);
+        if (Number.isFinite(n) && n >= 1 && n <= 200) expectedPackages = n;
+      } else {
+        expectedPackages = extractPackagesCount(pkgText, matchedShipment);
+      }
+    } else {
+      expectedPackages = extractPackagesCount(rowText, matchedShipment);
+    }
+
+    const recipientLabel =
+      recipientCellText ||
+      (/knop|local|farmac/i.test(ocrFuzzyNormalize(rowText))
+        ? options.recipientFilter || 'FARMACIAS KNOP LOCAL 121'
+        : nonEmptyCells.find((c) => /[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}/.test(c) && !looksLikeCommune(c, communeTarget)) ||
+          rowText.slice(0, 70));
+
+    if (!recipientMatches) {
+      if (communeOnlyMatches.length < 10) {
+        communeOnlyMatches.push({
+          rowNumber: dataRowCount,
+          recipient: recipientLabel,
+          commune: communeTarget,
+          ...(reference ? { reference } : {}),
+          ...(matchedShipment ? { shipment: matchedShipment } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (!matchedShipment || matchedShipment.length < 8) {
+      unreadableTrackingCount += 1;
+      continue;
+    }
+
+    if (seenShipments.has(matchedShipment)) continue;
+    seenShipments.add(matchedShipment);
+
+    entries.push({
+      id: `mf_${options.manifestNumber}_${matchedShipment}`,
+      manifestNumber: options.manifestNumber,
+      manifestDate: options.manifestDate,
+      rowNumber: dataRowCount,
+      recipient: recipientLabel,
+      commune: communeTarget,
+      ...(reference ? { reference } : {}),
+      shipment: matchedShipment,
+      expectedPackages,
+      source: options.source,
+      ...(options.gmailMessageId ? { gmailMessageId: options.gmailMessageId } : {}),
+      importedAt,
+    });
+  }
+
+  return {
+    entries,
+    matchedLines,
+    matchedRowCells,
+    candidateTrackingNumbers,
+    candidateReferences,
+    hasTargetCommune,
+    communeOnlyMatches,
+    unreadableTrackingCount,
+    dataRowCount,
+  };
+}
+
+/**
+ * Procesa el resultado devuelto por Google Drive OCR (GmailBridge.gs v1.2.0).
+ * Prioriza las filas de tabla HTML/Docs (<tr>/<td>) cuando están presentes para
+ * mantener unidos Destinatario, Comuna, Referencia y Seguimiento en la misma fila.
  */
 export function parseDriveOcrResponse(
   ocrLines: string[],
@@ -616,10 +886,26 @@ export function parseDriveOcrResponse(
     communeFilter?: string;
     communeOnly?: boolean;
     ignoreTargetFilter?: boolean;
+    tableRows?: string[][];
+    tableSource?: 'html' | 'doc' | 'none';
   },
 ): LocalOcrResult {
   const subjectInfo = extractSubjectManifestInfo(options.subject, options.emailDateMs);
-  const fullText = ocrLines.join(' ');
+  const cleanTableRows = Array.isArray(options.tableRows)
+    ? options.tableRows.filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim().length > 0))
+    : [];
+  const tableSource: 'html' | 'doc' | 'none' =
+    cleanTableRows.length > 0
+      ? options.tableSource === 'html' || options.tableSource === 'doc'
+        ? options.tableSource
+        : 'html'
+      : 'none';
+
+  const fullText = [
+    ...ocrLines,
+    ...cleanTableRows.map((row) => row.join(' ')),
+  ].join(' ');
+
   const headerMatch =
     fullText.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
     fullText.match(/N[uú]mero\s*:?\s*(\d{5,15})/i) ||
@@ -635,6 +921,74 @@ export function parseDriveOcrResponse(
     (headerDateMatch
       ? `${headerDateMatch[1].padStart(2, '0')}-${headerDateMatch[2].padStart(2, '0')}-${headerDateMatch[3]}`
       : '');
+
+  const tableParsed =
+    cleanTableRows.length > 0
+      ? parseTableRowsToShipments(cleanTableRows, {
+          manifestNumber,
+          manifestDate,
+          filename: options.filename,
+          source: options.source,
+          gmailMessageId: options.gmailMessageId,
+          recipientFilter: options.recipientFilter,
+          communeFilter: options.communeFilter,
+          communeOnly: options.communeOnly,
+          ignoreTargetFilter: options.ignoreTargetFilter,
+        })
+      : null;
+
+  if (tableParsed && (tableParsed.hasTargetCommune || tableParsed.entries.length > 0)) {
+    const lineCandidates =
+      tableParsed.entries.length === 0
+        ? parseOcrLinesToShipments(
+            ocrLines.map((text) => ({ text })),
+            [],
+            {
+              pageHeight: 1600,
+              manifestNumber,
+              manifestDate,
+              filename: options.filename,
+              source: options.source,
+              gmailMessageId: options.gmailMessageId,
+              recipientFilter: options.recipientFilter,
+              communeFilter: options.communeFilter,
+              communeOnly: options.communeOnly,
+              ignoreTargetFilter: options.ignoreTargetFilter,
+            },
+          )
+        : null;
+
+    const candidateTrackingNumbers = [
+      ...new Set([
+        ...tableParsed.candidateTrackingNumbers,
+        ...(lineCandidates?.candidateTrackingNumbers ?? []),
+      ]),
+    ];
+    const candidateReferences = [
+      ...new Set([
+        ...tableParsed.candidateReferences,
+        ...(lineCandidates?.candidateReferences ?? []),
+      ]),
+    ];
+
+    return {
+      manifestNumber,
+      manifestDate,
+      hasTargetCommune: true,
+      ocrTextSample: fullText.replace(/\s+/g, ' ').trim().slice(0, 280),
+      matchedLines: tableParsed.matchedLines,
+      candidateTrackingNumbers,
+      candidateReferences,
+      decodedBarcodes: [],
+      entries: tableParsed.entries,
+      communeOnlyMatches: tableParsed.communeOnlyMatches,
+      unreadableTrackingCount: tableParsed.unreadableTrackingCount,
+      pagesScanned: 1,
+      tableRowCount: cleanTableRows.length,
+      tableSource,
+      matchedRowCells: tableParsed.matchedRowCells,
+    };
+  }
 
   const parsed = parseOcrLinesToShipments(
     ocrLines.map((text) => ({ text })),
@@ -669,5 +1023,8 @@ export function parseDriveOcrResponse(
     communeOnlyMatches: parsed.communeOnlyMatches,
     unreadableTrackingCount: parsed.unreadableTrackingCount,
     pagesScanned: 1,
+    tableRowCount: cleanTableRows.length,
+    tableSource,
+    matchedRowCells: [],
   };
 }

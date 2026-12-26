@@ -1210,6 +1210,60 @@ async function runAsyncSuites(): Promise<void> {
     ]);
   });
 
+  test('parseDriveOcrResponse prioriza tabla HTML (<tr>/<td>) y bloquea cada fila sin mezclar envíos', () => {
+    const htmlTableRows = [
+      ['N°', 'PRODUCTO', 'DESTINATARIO', 'COMUNA', 'REFERENCIA', 'SEGUIMIENTO', 'BULTOS'],
+      // Fila 1 sin seguimiento legible: NO debe desfasar la fila 2
+      ['1', 'DISTRIBUCION', 'FARMACIAS KNOP LOCAL 10', 'SANTIAGO', 'F2384/1299531', '', '1'],
+      // Fila 2 con dígito OCR confundido (O por 0) y referencia con espacios
+      ['2', 'DISTRIBUCION', 'FARMACIAS KNOP LOCAL 121', 'ANTOFAGASTA', 'F2316 / 1299528', '77O003901851', '2'],
+      ['3', 'DISTRIBUCION', 'FARMACIAS KNOP LOCAL 150', 'ARICA', 'GD 1200/998877', '770003901848', '1'],
+    ];
+    const parsed = parseDriveOcrResponse(['ANTOFAGASTA', '770003901848'], {
+      filename: '20261221_163623.pdf',
+      subject: 'MANIFIESTO N°26118796 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      gmailMessageId: 'msg-drive-html-1',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+      tableRows: htmlTableRows,
+      tableSource: 'html',
+    });
+    assert.equal(parsed.tableSource, 'html');
+    assert.equal(parsed.tableRowCount, 4);
+    assert.equal(parsed.hasTargetCommune, true);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '770003901851');
+    assert.equal(parsed.entries[0].reference, 'F2316/1299528');
+    assert.equal(parsed.entries[0].expectedPackages, 2);
+    assert.equal(parsed.entries[0].recipient, 'FARMACIAS KNOP LOCAL 121');
+    assert.equal(parsed.matchedRowCells.length, 1);
+    assert.ok(parsed.matchedRowCells[0].includes('ANTOFAGASTA'));
+    assert.ok(parsed.matchedRowCells[0].includes('77O003901851'));
+  });
+
+  test('parseDriveOcrResponse con tabla HTML conserva datos de la misma fila en communeOnlyMatches', () => {
+    const htmlTableRows = [
+      ['DESTINATARIO', 'COMUNA', 'REFERENCIA', 'SEGUIMIENTO'],
+      ['OTRA BODEGA', 'SANTIAGO', 'F1000/111111', '770003901111'],
+      ['KNOP NORTE', 'ANTOFAGASTA', 'F2316/1299528', '770003901851'],
+    ];
+    const parsed = parseDriveOcrResponse(['ANTOFAGASTA'], {
+      filename: '20261221_170943.pdf',
+      subject: 'MANIFIESTO N°26119836 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+      tableRows: htmlTableRows,
+      tableSource: 'doc',
+    });
+    assert.equal(parsed.tableSource, 'doc');
+    assert.equal(parsed.entries.length, 0);
+    assert.equal(parsed.communeOnlyMatches.length, 1);
+    assert.equal(parsed.communeOnlyMatches[0].reference, 'F2316/1299528');
+    assert.equal(parsed.communeOnlyMatches[0].shipment, '770003901851');
+  });
+
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);
 }

@@ -84,6 +84,9 @@ interface EmailAnalysisState {
   manifestNumber?: string;
   manifestDate?: string;
   ocrMatchedLines?: string[];
+  ocrTableRowCount?: number;
+  ocrTableSource?: 'html' | 'doc' | 'none';
+  ocrMatchedRowCells?: string[][];
   ocrCandidateTrackingNumbers?: string[];
   ocrCandidateReferences?: string[];
   importedShipments?: Array<{ shipment: string; reference?: string }>;
@@ -540,7 +543,7 @@ export function ManifestImportModal({
           label: res.needsDriveOcrSetup ? 'Falta Drive API' : 'PDF escaneado',
           tone: 'warning',
           summary: res.needsDriveOcrSetup
-            ? 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos y escaneos con Google Drive.'
+            ? 'Actualiza GmailBridge.gs a v1.2.0 y activa el servicio Drive API en Apps Script para leer fotos y escaneos con Google Drive.'
             : 'Este PDF es una foto o escaneo sin texto seleccionable. Revisa la advertencia inferior o descárgalo para confirmarlo.',
           rowsDetected: 0,
           entriesAdded: 0,
@@ -661,6 +664,9 @@ export function ManifestImportModal({
           ...nextState,
           manifestNumber: res.manifestNumber,
           manifestDate: res.manifestDate,
+          ocrTableRowCount: res.ocrTableRowCount,
+          ocrTableSource: res.ocrTableSource,
+          ocrMatchedRowCells: res.ocrMatchedRowCells,
           ocrCandidateTrackingNumbers: res.ocrCandidateTrackingNumbers,
           ocrCandidateReferences: res.ocrCandidateReferences,
           importedShipments: res.importedShipments,
@@ -1008,7 +1014,7 @@ export function ManifestImportModal({
               </div>
               <p className="text-xs leading-relaxed text-muted">
                 {gmailEnabled && hasBridgeUrl
-                  ? 'Lee PDFs digitales y fotos escaneadas automáticamente usando el OCR integrado de Google Drive (GmailBridge.gs v1.1.0).'
+                  ? 'Lee PDFs digitales y fotos escaneadas automáticamente usando el OCR de Google Drive con tablas HTML (GmailBridge.gs v1.2.0).'
                   : 'Activa y configura Manifiestos en Gmail desde Ajustes → Configuración avanzada y administrador.'}
               </p>
             </div>
@@ -1331,6 +1337,18 @@ export function ManifestImportModal({
                                 Lectura: <strong className="text-ink">OCR Google Drive</strong>
                               </span>
                             ) : null}
+                            {analysis.ocrTableRowCount && analysis.ocrTableRowCount > 0 ? (
+                              <span>
+                                {analysis.ocrTableSource === 'html' ? 'Tabla HTML' : 'Tabla Docs'}:{' '}
+                                <strong className="text-success">
+                                  {analysis.ocrTableRowCount} filas
+                                </strong>
+                              </span>
+                            ) : analysis.usedDriveOcr ? (
+                              <span>
+                                Tabla: <strong className="text-warning">no detectada</strong>
+                              </span>
+                            ) : null}
                             {analysis.decodedBarcodesCount ? (
                               <span>
                                 Códigos de barras leídos:{' '}
@@ -1340,7 +1358,31 @@ export function ManifestImportModal({
                               </span>
                             ) : null}
                           </div>
-                          {analysis.ocrMatchedLines && analysis.ocrMatchedLines.length > 0 ? (
+                          {analysis.ocrMatchedRowCells && analysis.ocrMatchedRowCells.length > 0 ? (
+                            <div className="space-y-1.5 rounded-lg border border-line bg-surface px-2.5 py-2">
+                              <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                                Celdas de la fila {activeCommuneFilter || 'ANTOFAGASTA'} (
+                                {analysis.ocrTableSource === 'html' ? 'HTML' : 'Docs'})
+                              </p>
+                              <div className="space-y-1">
+                                {analysis.ocrMatchedRowCells.slice(0, 5).map((cells, rIdx) => (
+                                  <div
+                                    key={`${key}-rowcells-${rIdx}`}
+                                    className="flex flex-wrap gap-1"
+                                  >
+                                    {cells.map((cell, cIdx) => (
+                                      <span
+                                        key={`${key}-rowcells-${rIdx}-${cIdx}`}
+                                        className="rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink"
+                                      >
+                                        {cell}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : analysis.ocrMatchedLines && analysis.ocrMatchedLines.length > 0 ? (
                             <div className="space-y-1 rounded-lg border border-line bg-surface px-2.5 py-2">
                               <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
                                 Líneas con {activeCommuneFilter || 'ANTOFAGASTA'} detectadas
