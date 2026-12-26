@@ -17,7 +17,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.0.2';
+var GMAIL_BRIDGE_VERSION = '1.0.3';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -109,7 +109,7 @@ function searchManifestAttachments_(params, body) {
 
   var baseQuery =
     rawQuery ||
-    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf';
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) has:attachment filename:pdf';
   var query = /\bnewer_than:/i.test(baseQuery) ? baseQuery : baseQuery + ' newer_than:' + days + 'd';
 
   var processedIds = {};
@@ -120,51 +120,61 @@ function searchManifestAttachments_(params, body) {
     }
   }
 
-  var threads = GmailApp.search(query, 0, 100);
   var attachments = [];
   var skippedProcessed = 0;
   var hasMore = false;
+  var threadPageSize = 50;
+  var maxThreadsToScan = 300;
+  var startOffset = Number((body && body.threadStart) || params.threadStart || 0);
+  if (!isFinite(startOffset) || startOffset < 0) startOffset = 0;
 
-  for (var t = 0; t < threads.length; t += 1) {
-    var messages = threads[t].getMessages();
-    for (var m = messages.length - 1; m >= 0; m -= 1) {
-      var message = messages[m];
-      var messageId = String(message.getId() || '').trim();
-      if (!includeProcessed && processedIds[messageId]) {
-        skippedProcessed += 1;
-        continue;
+  for (var start = startOffset; start < maxThreadsToScan; start += threadPageSize) {
+    var threads = GmailApp.search(query, start, threadPageSize);
+    if (!threads || !threads.length) break;
+
+    for (var t = 0; t < threads.length; t += 1) {
+      var messages = threads[t].getMessages();
+      for (var m = messages.length - 1; m >= 0; m -= 1) {
+        var message = messages[m];
+        var messageId = String(message.getId() || '').trim();
+        if (!includeProcessed && processedIds[messageId]) {
+          skippedProcessed += 1;
+          continue;
+        }
+        var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
+        var messagePdfs = [];
+        for (var f = 0; f < files.length; f += 1) {
+          var file = files[f];
+          var name = String(file.getName() || '');
+          var contentType = String(file.getContentType() || '').toLowerCase();
+          var isPdf = contentType.indexOf('pdf') !== -1 || /\.pdf$/i.test(name);
+          if (!isPdf) continue;
+          var bytes = file.getBytes();
+          if (!bytes || bytes.length === 0 || bytes.length > 6 * 1024 * 1024) continue;
+          messagePdfs.push({ name: name, bytes: bytes });
+        }
+        if (!messagePdfs.length) continue;
+        if (attachments.length >= limit) {
+          hasMore = true;
+          break;
+        }
+        for (var p = 0; p < messagePdfs.length; p += 1) {
+          attachments.push({
+            messageId: messageId,
+            threadId: String(threads[t].getId() || ''),
+            subject: String(message.getSubject() || ''),
+            from: String(message.getFrom() || ''),
+            dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
+            filename: messagePdfs[p].name,
+            size: messagePdfs[p].bytes.length,
+            base64: Utilities.base64Encode(messagePdfs[p].bytes),
+          });
+        }
       }
-      var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
-      var messagePdfs = [];
-      for (var f = 0; f < files.length; f += 1) {
-        var file = files[f];
-        var name = String(file.getName() || '');
-        var contentType = String(file.getContentType() || '').toLowerCase();
-        var isPdf = contentType.indexOf('pdf') !== -1 || /\.pdf$/i.test(name);
-        if (!isPdf) continue;
-        var bytes = file.getBytes();
-        if (!bytes || bytes.length === 0 || bytes.length > 6 * 1024 * 1024) continue;
-        messagePdfs.push({ name: name, bytes: bytes });
-      }
-      if (!messagePdfs.length) continue;
-      if (attachments.length >= limit) {
-        hasMore = true;
-        break;
-      }
-      for (var p = 0; p < messagePdfs.length; p += 1) {
-        attachments.push({
-          messageId: messageId,
-          threadId: String(threads[t].getId() || ''),
-          subject: String(message.getSubject() || ''),
-          from: String(message.getFrom() || ''),
-          dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
-          filename: messagePdfs[p].name,
-          size: messagePdfs[p].bytes.length,
-          base64: Utilities.base64Encode(messagePdfs[p].bytes),
-        });
-      }
+      if (hasMore) break;
     }
-    if (hasMore) break;
+
+    if (hasMore || threads.length < threadPageSize) break;
   }
 
   return {

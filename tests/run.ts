@@ -737,10 +737,14 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
   assert.equal(DEFAULT_CONFIG.manifestFilterRecipient, 'FARMACIAS KNOP LOCAL 121');
   assert.equal(DEFAULT_CONFIG.manifestFilterCommune, 'ANTOFAGASTA');
+  assert.equal(DEFAULT_CONFIG.manifestRequireWord, false);
   assert.deepEqual(DEFAULT_CONFIG.manifestEmailSenders, DEFAULT_MANIFEST_SENDERS);
   assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /bodegamaquilas@farmaciasknop\.cl/);
   assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /recetario1@farmaciasknop\.cl/);
-  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /\(manifiesto OR manifiestos\)/);
+  assert.equal(
+    (DEFAULT_CONFIG.gmailManifestQuery ?? '').includes('(manifiesto OR manifiestos)'),
+    false,
+  );
 });
 
 test('parseManifestSenders, buildGmailManifestQuery y loadConfig preservan remitentes agregados manualmente', () => {
@@ -760,7 +764,17 @@ test('parseManifestSenders, buildGmailManifestQuery y loadConfig preservan remit
       'recetario1@farmaciasknop.cl',
       'tercero@farmaciasknop.cl',
     ]),
-    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl OR from:tercero@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf',
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl OR from:tercero@farmaciasknop.cl) has:attachment filename:pdf',
+  );
+  assert.equal(
+    buildGmailManifestQuery(
+      [
+        'bodegamaquilas@farmaciasknop.cl',
+        'recetario1@farmaciasknop.cl',
+      ],
+      true,
+    ),
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf',
   );
 
   // Simular localStorage con un 3er correo agregado manualmente dentro del query antiguo
@@ -913,6 +927,9 @@ async function runAsyncSuites(): Promise<void> {
       communeFilter: 'ANTOFAGASTA',
     });
     assert.equal(parsed.rowsDetected, 13);
+    assert.equal(parsed.matchedRows, 1);
+    assert.equal(parsed.filteredOutRows, 12);
+    assert.ok(parsed.sampleUnmatched.length > 0);
     assert.equal(parsed.decodedBarcodes, 1);
     assert.equal(parsed.entries.length, 1);
     assert.equal(parsed.warnings.length, 0);
@@ -938,6 +955,46 @@ async function runAsyncSuites(): Promise<void> {
         'ANTOFAGASTA',
       ),
       true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIA KNOP LOCAL 121', commune: 'ANTOFAGASTA' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP S.A. LOCAL 121', commune: 'ANTOFAGASTA' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP 121', commune: 'ANTOFAGASTA' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP LOCAL 1210', commune: 'ANTOFAGASTA' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      false,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP LOCAL 12', commune: 'ANTOFAGASTA' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      false,
     );
     assert.equal(
       matchesManifestTarget(

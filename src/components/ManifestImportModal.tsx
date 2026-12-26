@@ -68,6 +68,8 @@ export function ManifestImportModal({
   const [sendersDraft, setSendersDraft] = useState(
     () => (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
   );
+  const [requireWordDraft, setRequireWordDraft] = useState(() => Boolean(config.manifestRequireWord));
+  const [filterLocalOnly, setFilterLocalOnly] = useState(true);
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'ok' | 'warn' | 'error';
@@ -77,6 +79,10 @@ export function ManifestImportModal({
   useEffect(() => {
     setSendersDraft((config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '));
   }, [config.manifestEmailSenders]);
+
+  useEffect(() => {
+    setRequireWordDraft(Boolean(config.manifestRequireWord));
+  }, [config.manifestRequireWord]);
 
   useEffect(() => {
     if (!open) return;
@@ -171,7 +177,8 @@ export function ManifestImportModal({
     [config.manifestEmailSenders],
   );
   const sendersDirty =
-    JSON.stringify(parsedDraftSenders) !== JSON.stringify(savedSenders);
+    JSON.stringify(parsedDraftSenders) !== JSON.stringify(savedSenders) ||
+    requireWordDraft !== Boolean(config.manifestRequireWord);
 
   const saveSenders = async () => {
     if (parsedDraftSenders.length === 0) {
@@ -183,7 +190,7 @@ export function ManifestImportModal({
     }
     setSavingSenders(true);
     try {
-      const res = await store.saveManifestSenders(parsedDraftSenders);
+      const res = await store.saveManifestSenders(parsedDraftSenders, requireWordDraft);
       setSendersDraft(res.senders.join(', '));
       toast.success(
         'Correos guardados',
@@ -199,10 +206,10 @@ export function ManifestImportModal({
   const runGmailSync = async (includeProcessed = false) => {
     const activeSenders =
       parsedDraftSenders.length > 0 ? parsedDraftSenders : savedSenders;
-    if (sendersDirty && parsedDraftSenders.length > 0) {
-      await store.saveManifestSenders(parsedDraftSenders);
+    if (sendersDirty && activeSenders.length > 0) {
+      await store.saveManifestSenders(activeSenders, requireWordDraft);
     }
-    const cleanQuery = buildGmailManifestQuery(activeSenders);
+    const cleanQuery = buildGmailManifestQuery(activeSenders, requireWordDraft);
     setStatusMessage(null);
     setSyncingGmail(true);
     try {
@@ -210,6 +217,7 @@ export function ManifestImportModal({
         q: cleanQuery,
         days: Number(days) || 60,
         includeProcessed,
+        ignoreTargetFilter: !filterLocalOnly,
         silent: false,
       });
 
@@ -241,13 +249,36 @@ export function ManifestImportModal({
       } else if (result.files === 0) {
         const text =
           result.skippedProcessed > 0
-            ? `Sin PDFs nuevos (${result.skippedProcessed} correos recientes ya estaban procesados).`
-            : 'No se encontraron PDFs de manifiestos en ese rango de búsqueda.';
+            ? `Sin PDFs nuevos (${result.skippedProcessed} correos en el rango ya estaban marcados como procesados). Usa «Releer últimos» para repasarlos.`
+            : 'No se encontraron PDFs en Gmail con esos remitentes y antigüedad. Prueba ampliar «Antigüedad» en Filtro o revisar los correos de origen.';
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin manifiestos nuevos', text);
       } else {
         const warningText = result.warnings[0] ? ` · ${result.warnings[0]}` : '';
-        const text = `Se revisaron ${result.files} PDF(s), sin envíos nuevos por agregar${warningText}`;
+        const targetLabel = [activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ');
+        const sampleStr =
+          result.sampleUnmatched.length > 0
+            ? ` Ejemplos encontrados: ${result.sampleUnmatched.slice(0, 3).join(', ')}.`
+            : '';
+
+        let text: string;
+        if (result.alreadyLoadedRows > 0 && result.filteredOutRows === 0) {
+          text = `Se revisaron ${formatNumber(result.files)} PDF(s): los ${formatNumber(result.alreadyLoadedRows)} envío(s) coincidentes ya estaban cargados.${warningText}`;
+        } else if (result.filteredOutRows > 0 && result.matchedRows === 0 && filterLocalOnly && targetLabel) {
+          text = `Se revisaron ${formatNumber(result.files)} PDF(s) (${formatNumber(result.totalRowsDetected)} filas detectadas), pero ninguna coincide con «${targetLabel}».${sampleStr} Si quieres importar todos los locales para revisar, abre «Filtro» y desmarca «Filtrar solo mi local».${warningText}`;
+        } else if (result.alreadyLoadedRows > 0 && result.filteredOutRows > 0) {
+          text = `Se revisaron ${formatNumber(result.files)} PDF(s): ${formatNumber(result.alreadyLoadedRows)} envío(s) de tu local ya estaban cargados y ${formatNumber(result.filteredOutRows)} eran de otros destinatarios.${sampleStr}${warningText}`;
+        } else if (result.unrecognizedFiles.length > 0 || result.totalRowsDetected === 0) {
+          const filesHint =
+            result.unrecognizedFiles.length > 0
+              ? ` (${result.unrecognizedFiles.join(', ')})`
+              : result.reviewedFiles.length > 0
+                ? ` (${result.reviewedFiles.slice(0, 3).join(', ')})`
+                : '';
+          text = `Se revisaron ${formatNumber(result.files)} PDF(s)${filesHint}, pero no se reconoció la tabla de CorreosChile o no contenían códigos Code-128.${warningText}`;
+        } else {
+          text = `Se revisaron ${formatNumber(result.files)} PDF(s), sin envíos nuevos por agregar${warningText}`;
+        }
         setStatusMessage({ tone: 'warn', text });
       }
 
@@ -267,6 +298,7 @@ export function ManifestImportModal({
       const allEntries: ManifestShipment[] = [];
       const warnings: string[] = [];
       let totalRowsDetected = 0;
+      const sampleUnmatched = new Set<string>();
       for (const file of Array.from(files)) {
         try {
           const bytes = await file.arrayBuffer();
@@ -274,10 +306,17 @@ export function ManifestImportModal({
             source: 'pdf',
             filename: file.name,
             importedAt: Date.now(),
-            recipientFilter: config.manifestFilterRecipient,
-            communeFilter: config.manifestFilterCommune,
+            recipientFilter: filterLocalOnly ? config.manifestFilterRecipient : '',
+            communeFilter: filterLocalOnly ? config.manifestFilterCommune : '',
           });
           totalRowsDetected += parsed.rowsDetected;
+          for (const sample of parsed.sampleUnmatched) {
+            if (sampleUnmatched.size < 3) {
+              sampleUnmatched.add(
+                sample.commune ? `${sample.recipient} (${sample.commune})` : sample.recipient,
+              );
+            }
+          }
           allEntries.push(...parsed.entries);
           warnings.push(...parsed.warnings);
         } catch (err) {
@@ -303,9 +342,13 @@ export function ManifestImportModal({
           setStatusMessage({ tone: 'warn', text });
           toast.info('PDF leído localmente', text);
         }
-      } else if (allEntries.length === 0 && totalRowsDetected > 0 && (activeRecipientFilter || activeCommuneFilter)) {
+      } else if (allEntries.length === 0 && totalRowsDetected > 0 && filterLocalOnly && (activeRecipientFilter || activeCommuneFilter)) {
         const filterLabel = [activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ');
-        const text = `El PDF se leyó (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.`;
+        const sampleText =
+          sampleUnmatched.size > 0
+            ? ` Ejemplos leídos: ${[...sampleUnmatched].join(', ')}.`
+            : '';
+        const text = `El PDF se leyó (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.${sampleText}`;
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin coincidencias para el local', text);
       } else {
@@ -536,10 +579,45 @@ export function ManifestImportModal({
                         spellCheck={false}
                       />
                     </div>
+                    <div className="space-y-1.5 border-t border-line/70 pt-2">
+                      {activeRecipientFilter || activeCommuneFilter ? (
+                        <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
+                          <input
+                            type="checkbox"
+                            checked={filterLocalOnly}
+                            onChange={(event) => setFilterLocalOnly(event.target.checked)}
+                            className="mt-0.5 h-3.5 w-3.5 accent-brand"
+                          />
+                          <span>
+                            Filtrar solo{' '}
+                            <strong>
+                              {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
+                            </strong>{' '}
+                            <span className="text-muted">
+                              (desmarca para traer todos los locales del PDF)
+                            </span>
+                          </span>
+                        </label>
+                      ) : null}
+                      <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
+                        <input
+                          type="checkbox"
+                          checked={requireWordDraft}
+                          onChange={(event) => setRequireWordDraft(event.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-brand"
+                        />
+                        <span>
+                          Exigir palabra «manifiesto» en asunto o texto del correo{' '}
+                          <span className="text-muted">
+                            (déjalo desmarcado para incluir correos con adjuntos tipo Manifiesto_fecha.pdf)
+                          </span>
+                        </span>
+                      </label>
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-muted">
                         {sendersDirty
-                          ? `${parsedDraftSenders.length} correo(s) listos para guardar en este equipo`
+                          ? `${parsedDraftSenders.length} correo(s) o regla listos para guardar en este equipo`
                           : `Guardado en este equipo (${savedSenders.length} remitentes activos)`}
                       </span>
                       <Button
@@ -549,7 +627,7 @@ export function ManifestImportModal({
                         disabled={!sendersDirty || parsedDraftSenders.length === 0}
                         onClick={() => void saveSenders()}
                       >
-                        Guardar correos
+                        Guardar filtro
                       </Button>
                     </div>
                   </div>

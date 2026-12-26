@@ -146,6 +146,8 @@ export interface AppConfig {
   gmailManifestQuery?: string;
   /** Lista estructurada de correos remitentes de manifiestos (ej. bodegamaquilas@farmaciasknop.cl). */
   manifestEmailSenders?: string[];
+  /** Si es true, exige la palabra "manifiesto" en Gmail además del correo remitente y PDF adjunto. */
+  manifestRequireWord?: boolean;
   /** Filtro opcional de Destinatario al leer manifiestos (por defecto FARMACIAS KNOP LOCAL 121). */
   manifestFilterRecipient?: string;
   /** Filtro opcional de Comuna al leer manifiestos (por defecto ANTOFAGASTA). */

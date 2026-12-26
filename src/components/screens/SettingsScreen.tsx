@@ -101,6 +101,7 @@ export function SettingsScreen() {
     gmailBridgeUrl: config.gmailBridgeUrl ?? '',
     gmailBridgeToken: config.gmailBridgeToken ?? '',
     manifestSendersText: (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
+    manifestRequireWord: Boolean(config.manifestRequireWord),
     manifestFilterRecipient: config.manifestFilterRecipient ?? '',
     manifestFilterCommune: config.manifestFilterCommune ?? '',
   });
@@ -161,6 +162,7 @@ export function SettingsScreen() {
       gmailBridgeUrl: config.gmailBridgeUrl ?? '',
       gmailBridgeToken: config.gmailBridgeToken ?? '',
       manifestSendersText: (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
+      manifestRequireWord: Boolean(config.manifestRequireWord),
       manifestFilterRecipient: config.manifestFilterRecipient ?? '',
       manifestFilterCommune: config.manifestFilterCommune ?? '',
     }));
@@ -171,6 +173,7 @@ export function SettingsScreen() {
     config.gmailBridgeUrl,
     config.gmailBridgeToken,
     config.manifestEmailSenders,
+    config.manifestRequireWord,
     config.manifestFilterRecipient,
     config.manifestFilterCommune,
   ]);
@@ -223,8 +226,9 @@ export function SettingsScreen() {
     () =>
       buildGmailManifestQuery(
         parsedDraftSenders.length > 0 ? parsedDraftSenders : currentConfigSenders,
+        draft.manifestRequireWord,
       ),
-    [parsedDraftSenders, currentConfigSenders],
+    [parsedDraftSenders, currentConfigSenders, draft.manifestRequireWord],
   );
 
   const identityDirty =
@@ -239,6 +243,7 @@ export function SettingsScreen() {
     draft.gmailBridgeUrl.trim() !== (config.gmailBridgeUrl ?? '').trim() ||
     draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim() ||
     JSON.stringify(parsedDraftSenders) !== JSON.stringify(currentConfigSenders) ||
+    draft.manifestRequireWord !== Boolean(config.manifestRequireWord) ||
     draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
     draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
 
@@ -262,7 +267,8 @@ export function SettingsScreen() {
       gmailBridgeUrl: cleanBridgeUrl,
       gmailBridgeToken: cleanBridgeToken,
       manifestEmailSenders: resolvedSenders,
-      gmailManifestQuery: buildGmailManifestQuery(resolvedSenders),
+      manifestRequireWord: next.manifestRequireWord,
+      gmailManifestQuery: buildGmailManifestQuery(resolvedSenders, next.manifestRequireWord),
       manifestFilterRecipient: next.manifestFilterRecipient.trim(),
       manifestFilterCommune: next.manifestFilterCommune.trim(),
     });
@@ -277,7 +283,7 @@ export function SettingsScreen() {
       return;
     }
     persist();
-    const res = await store.saveManifestSenders(parsedDraftSenders);
+    const res = await store.saveManifestSenders(parsedDraftSenders, draft.manifestRequireWord);
     toast.success(
       'Configuración de manifiestos guardada',
       res.syncedRemote
@@ -1456,6 +1462,17 @@ export function SettingsScreen() {
                         <span className="font-mono text-ink/80">{generatedGmailQuery}</span>
                       </p>
                     </div>
+
+                    <Toggle
+                      label="Exigir palabra «manifiesto» en asunto o cuerpo del correo"
+                      description="Déjalo desactivado (recomendado) para encontrar también correos donde «Manifiesto_fecha.pdf» viene unido con guion bajo o con otro asunto."
+                      checked={draft.manifestRequireWord}
+                      onChange={(manifestRequireWord) =>
+                        setDraft((current) => ({ ...current, manifestRequireWord }))
+                      }
+                      disabled={!canManageConnection(config.role)}
+                      icon={<Mail className="h-4 w-4" />}
+                    />
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Input

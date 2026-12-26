@@ -33,7 +33,10 @@ export function parseManifestSenders(raw: string | string[] | undefined): string
   return result;
 }
 
-export function buildGmailManifestQuery(senders: string[]): string {
+export function buildGmailManifestQuery(
+  senders: string[],
+  requireManifestWord = false,
+): string {
   const clean = parseManifestSenders(senders);
   if (clean.length === 0) {
     return '(manifiesto OR manifiestos) has:attachment filename:pdf';
@@ -42,13 +45,17 @@ export function buildGmailManifestQuery(senders: string[]): string {
     clean.length === 1
       ? `from:${clean[0]}`
       : `(${clean.map((email) => `from:${email}`).join(' OR ')})`;
-  return `${fromClause} (manifiesto OR manifiestos) has:attachment filename:pdf`;
+  return requireManifestWord
+    ? `${fromClause} (manifiesto OR manifiestos) has:attachment filename:pdf`
+    : `${fromClause} has:attachment filename:pdf`;
 }
 
-export const DEFAULT_GMAIL_MANIFEST_QUERY = buildGmailManifestQuery(DEFAULT_MANIFEST_SENDERS);
+export const DEFAULT_GMAIL_MANIFEST_QUERY = buildGmailManifestQuery(DEFAULT_MANIFEST_SENDERS, false);
 const LEGACY_DEFAULT_GMAIL_QUERY = 'Manifiesto has:attachment filename:pdf';
 const PREV_DEFAULT_GMAIL_QUERY =
   '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (subject:manifiesto OR subject:manifiestos) has:attachment filename:pdf';
+const PREV_V2_DEFAULT_GMAIL_QUERY =
+  '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf';
 
 export const DEFAULT_ADMIN_PIN = '2410';
 export const DEFAULT_OPERATOR_PIN = '4321';
@@ -93,6 +100,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   gmailBridgeToken: DEFAULT_GMAIL_BRIDGE_TOKEN,
   autoImportGmailManifests: false,
   manifestEmailSenders: [...DEFAULT_MANIFEST_SENDERS],
+  manifestRequireWord: false,
   gmailManifestQuery: DEFAULT_GMAIL_MANIFEST_QUERY,
   manifestFilterRecipient: DEFAULT_MANIFEST_FILTER_RECIPIENT,
   manifestFilterCommune: DEFAULT_MANIFEST_FILTER_COMMUNE,
@@ -116,13 +124,15 @@ export function loadConfig(): AppConfig {
         : extractedFromLegacyQuery.length > 0
           ? extractedFromLegacyQuery
           : [...DEFAULT_MANIFEST_SENDERS];
+    const requireWord = Boolean(parsed.manifestRequireWord);
     const resolvedQuery =
       rawQuery &&
       rawQuery !== LEGACY_DEFAULT_GMAIL_QUERY &&
       rawQuery !== PREV_DEFAULT_GMAIL_QUERY &&
+      rawQuery !== PREV_V2_DEFAULT_GMAIL_QUERY &&
       extractedFromLegacyQuery.length === 0
         ? rawQuery
-        : buildGmailManifestQuery(manifestEmailSenders);
+        : buildGmailManifestQuery(manifestEmailSenders, requireWord);
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
@@ -133,6 +143,7 @@ export function loadConfig(): AppConfig {
       gmailBridgeUrl: parsed.gmailBridgeUrl?.trim() || DEFAULT_GMAIL_BRIDGE_URL,
       gmailBridgeToken: parsed.gmailBridgeToken?.trim() || DEFAULT_GMAIL_BRIDGE_TOKEN,
       manifestEmailSenders,
+      manifestRequireWord: requireWord,
       gmailManifestQuery: resolvedQuery,
       manifestFilterRecipient:
         parsed.manifestFilterRecipient !== undefined

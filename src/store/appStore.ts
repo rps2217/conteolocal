@@ -1128,30 +1128,35 @@ class AppStore {
 
   async saveManifestSenders(
     raw: string | string[],
+    requireWord?: boolean,
   ): Promise<{ senders: string[]; query: string; updated: boolean; syncedRemote: boolean }> {
     const senders = parseManifestSenders(raw);
+    const resolvedRequireWord =
+      requireWord !== undefined ? requireWord : Boolean(this.state.config.manifestRequireWord);
     if (senders.length === 0) {
       const current = parseManifestSenders(
         this.state.config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
       );
       return {
         senders: current,
-        query: buildGmailManifestQuery(current),
+        query: buildGmailManifestQuery(current, resolvedRequireWord),
         updated: false,
         syncedRemote: false,
       };
     }
 
-    const query = buildGmailManifestQuery(senders);
+    const query = buildGmailManifestQuery(senders, resolvedRequireWord);
     const prevSenders = parseManifestSenders(
       this.state.config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
     );
     const changed =
       JSON.stringify(senders) !== JSON.stringify(prevSenders) ||
+      Boolean(this.state.config.manifestRequireWord) !== resolvedRequireWord ||
       (this.state.config.gmailManifestQuery ?? '').trim() !== query;
 
     this.updateConfig({
       manifestEmailSenders: senders,
+      manifestRequireWord: resolvedRequireWord,
       gmailManifestQuery: query,
     });
 
@@ -1186,6 +1191,7 @@ class AppStore {
     q?: string;
     days?: number;
     includeProcessed?: boolean;
+    ignoreTargetFilter?: boolean;
     silent?: boolean;
   } = {}): Promise<{
     ok: boolean;
@@ -1194,11 +1200,27 @@ class AppStore {
     skippedProcessed: number;
     hasMore: boolean;
     warnings: string[];
+    totalRowsDetected: number;
+    matchedRows: number;
+    alreadyLoadedRows: number;
+    filteredOutRows: number;
+    unrecognizedFiles: string[];
+    sampleUnmatched: string[];
+    reviewedFiles: string[];
     syncedToSheets?: boolean;
     missingManifestsBackend?: boolean;
     pendingManifests?: number;
     message?: string;
   }> {
+    const emptyDiag = {
+      totalRowsDetected: 0,
+      matchedRows: 0,
+      alreadyLoadedRows: 0,
+      filteredOutRows: 0,
+      unrecognizedFiles: [] as string[],
+      sampleUnmatched: [] as string[],
+      reviewedFiles: [] as string[],
+    };
     const { config, online } = this.state;
     if (!config.gmailManifestsEnabled) {
       return {
@@ -1208,6 +1230,7 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
+        ...emptyDiag,
         message: 'La lectura de manifiestos desde Gmail está desactivada en este equipo.',
       };
     }
@@ -1220,6 +1243,7 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
+        ...emptyDiag,
         message:
           'Falta pegar la URL de GmailBridge.gs en Ajustes → Configuración avanzada y administrador.',
       };
@@ -1232,6 +1256,7 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
+        ...emptyDiag,
         message: 'Sal del modo demo para consultar Gmail.',
       };
     }
@@ -1243,6 +1268,7 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
+        ...emptyDiag,
         message: 'Sin conexión a internet.',
       };
     }
@@ -1253,10 +1279,12 @@ class AppStore {
     const effectiveQuery =
       options.q?.trim() ||
       config.gmailManifestQuery?.trim() ||
-      buildGmailManifestQuery(senders) ||
+      buildGmailManifestQuery(senders, Boolean(config.manifestRequireWord)) ||
       DEFAULT_GMAIL_MANIFEST_QUERY;
     const lookbackDays = options.days ?? 60;
-    const filterSig = `${normalizeManifestMatchText(config.manifestFilterRecipient)}|${normalizeManifestMatchText(config.manifestFilterCommune)}|${effectiveQuery}`;
+    const recipientFilter = options.ignoreTargetFilter ? '' : config.manifestFilterRecipient;
+    const communeFilter = options.ignoreTargetFilter ? '' : config.manifestFilterCommune;
+    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${effectiveQuery}|v3`;
     const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
       'gmailProcessedMessageIds',
       { filterSig, ids: [] },
@@ -1267,21 +1295,34 @@ class AppStore {
         ? (storedProcessed.ids ?? [])
         : [];
 
-    const excludeSet = new Set<string>([
-      ...cachedProcessedIds,
-      ...this.state.manifests
-        .filter((item) => !item.deletedAt && item.gmailMessageId)
-        .map((item) => item.gmailMessageId as string),
-    ]);
+    const includeProcessed = Boolean(options.includeProcessed);
+    // En "Releer últimos" empezamos con excludeSet vacío para ir paginando TODOS los correos
+    // del rango seleccionado sin repetir el mismo lote en cada vuelta.
+    const excludeSet = new Set<string>(
+      includeProcessed
+        ? []
+        : [
+            ...cachedProcessedIds,
+            ...this.state.manifests
+              .filter((item) => !item.deletedAt && item.gmailMessageId)
+              .map((item) => item.gmailMessageId as string),
+          ],
+    );
 
     try {
-      const includeProcessed = Boolean(options.includeProcessed);
-      const maxBatches = includeProcessed ? 1 : 12;
-      const batchLimit = includeProcessed ? 10 : 5;
+      const maxBatches = includeProcessed ? 15 : 15;
+      const batchLimit = 5;
       let totalFiles = 0;
       let totalImported = 0;
       let skippedProcessed = 0;
       let finalHasMore = false;
+      let totalRowsDetected = 0;
+      let matchedRows = 0;
+      let totalDecodedEntries = 0;
+      let filteredOutRows = 0;
+      const unrecognizedFiles: string[] = [];
+      const sampleUnmatchedSet = new Set<string>();
+      const reviewedFiles: string[] = [];
       const warnings: string[] = [];
 
       for (let batchIdx = 0; batchIdx < maxBatches; batchIdx += 1) {
@@ -1291,8 +1332,8 @@ class AppStore {
             q: effectiveQuery,
             days: lookbackDays,
             limit: batchLimit,
-            includeProcessed,
-            excludeMessageIds: includeProcessed ? undefined : [...excludeSet],
+            includeProcessed: false,
+            excludeMessageIds: [...excludeSet],
           },
         );
         if (batchIdx === 0) {
@@ -1311,6 +1352,9 @@ class AppStore {
         const failedIds = new Set<string>();
 
         for (const att of batch.attachments) {
+          if (att.filename && reviewedFiles.length < 8) {
+            reviewedFiles.push(att.filename);
+          }
           if (att.messageId) {
             attemptedIds.add(att.messageId);
             excludeSet.add(att.messageId);
@@ -1322,9 +1366,22 @@ class AppStore {
               gmailMessageId: att.messageId,
               filename: att.filename,
               importedAt: Date.now(),
-              recipientFilter: config.manifestFilterRecipient,
-              communeFilter: config.manifestFilterCommune,
+              recipientFilter,
+              communeFilter,
             });
+            totalRowsDetected += parsed.rowsDetected;
+            matchedRows += parsed.matchedRows;
+            filteredOutRows += parsed.filteredOutRows;
+            if (parsed.rowsDetected === 0 && att.filename && unrecognizedFiles.length < 5) {
+              unrecognizedFiles.push(att.filename);
+            }
+            for (const sample of parsed.sampleUnmatched) {
+              if (sampleUnmatchedSet.size < 4) {
+                sampleUnmatchedSet.add(
+                  sample.commune ? `${sample.recipient} (${sample.commune})` : sample.recipient,
+                );
+              }
+            }
             parsedEntries.push(...parsed.entries);
             warnings.push(...parsed.warnings);
           } catch (err) {
@@ -1333,20 +1390,22 @@ class AppStore {
           }
         }
 
+        totalDecodedEntries += parsedEntries.length;
         const importedCount = await this.importManifestEntries(parsedEntries);
         totalImported += importedCount;
 
         const cleanInspectedIds = [...attemptedIds].filter((id) => !failedIds.has(id));
         if (cleanInspectedIds.length > 0) {
-          cachedProcessedIds = [...new Set([...cachedProcessedIds, ...cleanInspectedIds])].slice(-400);
+          cachedProcessedIds = [...new Set([...cachedProcessedIds, ...cleanInspectedIds])].slice(-500);
           await metaSet('gmailProcessedMessageIds', { filterSig, ids: cachedProcessedIds });
         }
 
-        if (!batch.hasMore || includeProcessed) {
+        if (!batch.hasMore) {
           break;
         }
       }
 
+      const alreadyLoadedRows = Math.max(0, totalDecodedEntries - totalImported);
       let missingManifestsBackend = false;
       let pendingManifests = 0;
       if (totalImported > 0 && !this.syncing && config.apiUrl) {
@@ -1371,6 +1430,13 @@ class AppStore {
         skippedProcessed,
         hasMore: finalHasMore,
         warnings,
+        totalRowsDetected,
+        matchedRows,
+        alreadyLoadedRows,
+        filteredOutRows,
+        unrecognizedFiles,
+        sampleUnmatched: [...sampleUnmatchedSet],
+        reviewedFiles,
         syncedToSheets: Boolean(config.apiUrl && !config.demo && pendingManifests === 0),
         missingManifestsBackend,
         pendingManifests,
@@ -1387,6 +1453,7 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
+        ...emptyDiag,
         message,
       };
     }

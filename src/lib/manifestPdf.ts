@@ -36,6 +36,9 @@ export interface ParsedManifestPdf {
   entries: ManifestShipment[];
   totalPages: number;
   rowsDetected: number;
+  matchedRows: number;
+  filteredOutRows: number;
+  sampleUnmatched: Array<{ recipient: string; commune?: string }>;
   decodedBarcodes: number;
   warnings: string[];
 }
@@ -294,20 +297,54 @@ export function normalizeManifestMatchText(value?: string): string {
     .trim();
 }
 
+function matchesFilterField(entryValue: string | undefined, filterValue: string | undefined): boolean {
+  const normFilter = normalizeManifestMatchText(filterValue);
+  if (!normFilter) return true;
+  const normEntry = normalizeManifestMatchText(entryValue);
+  if (!normEntry) return false;
+  if (` ${normEntry} `.includes(` ${normFilter} `)) return true;
+
+  const entryTokens = normEntry.split(' ').filter(Boolean);
+  const filterTokens = normFilter.split(' ').filter(Boolean);
+  if (filterTokens.length <= 1) {
+    if (/^\d+$/.test(normFilter)) return entryTokens.includes(normFilter);
+    return normEntry.includes(normFilter);
+  }
+
+  const hasKnopAndNumber =
+    filterTokens.includes('knop') && filterTokens.some((tok) => /^\d+$/.test(tok));
+
+  for (const token of filterTokens) {
+    if (hasKnopAndNumber && token === 'local') {
+      continue;
+    }
+    if (/^\d+$/.test(token)) {
+      if (!entryTokens.includes(token)) return false;
+      continue;
+    }
+    if (token === 'farmacias' || token === 'farmacia') {
+      const hasFarmacia = entryTokens.some(
+        (et) => et === 'farmacia' || et === 'farmacias',
+      );
+      if (!hasFarmacia) return false;
+      continue;
+    }
+    const found = entryTokens.some((et) => et === token || et.includes(token));
+    if (!found) return false;
+  }
+
+  return true;
+}
+
 export function matchesManifestTarget(
   entry: { recipient?: string; commune?: string },
   recipientFilter?: string,
   communeFilter?: string,
 ): boolean {
-  const normRecipFilter = normalizeManifestMatchText(recipientFilter);
-  const normCommFilter = normalizeManifestMatchText(communeFilter);
-  if (normRecipFilter && !normalizeManifestMatchText(entry.recipient).includes(normRecipFilter)) {
-    return false;
-  }
-  if (normCommFilter && !normalizeManifestMatchText(entry.commune).includes(normCommFilter)) {
-    return false;
-  }
-  return true;
+  return (
+    matchesFilterField(entry.recipient, recipientFilter) &&
+    matchesFilterField(entry.commune, communeFilter)
+  );
 }
 
 export async function parseCorreosManifestPdf(
@@ -344,6 +381,10 @@ export async function parseCorreosManifestPdf(
     manifestDate: '',
   };
   let rowsDetected = 0;
+  let matchedRows = 0;
+  let filteredOutRows = 0;
+  const sampleUnmatched: Array<{ recipient: string; commune?: string }> = [];
+  const sampleUnmatchedKeys = new Set<string>();
   let decodedBarcodes = 0;
 
   try {
@@ -363,8 +404,12 @@ export async function parseCorreosManifestPdf(
       }
 
       // Buscar encabezados de tabla en esta página
-      const hdrRecipient = boxes.find((b) => /^DESTINATARIO$/i.test(b.str.trim()));
-      const hdrTracking = boxes.find((b) => /^SEGUIMIENTO$/i.test(b.str.trim()));
+      const hdrRecipient =
+        boxes.find((b) => /^DESTINATARIO:?$/i.test(b.str.trim())) ||
+        boxes.find((b) => /\bDESTINATARIO\b/i.test(b.str.trim()));
+      const hdrTracking =
+        boxes.find((b) => /^SEGUIMIENTO:?$/i.test(b.str.trim())) ||
+        boxes.find((b) => /\bSEGUIMIENTO\b/i.test(b.str.trim()));
       const hdrAnchor = hdrRecipient || hdrTracking;
       if (!hdrAnchor) continue;
 
@@ -377,36 +422,43 @@ export async function parseCorreosManifestPdf(
       }
 
       const headerRowItems = boxes
-        .filter((b) => Math.abs(b.y - headerY) <= 8)
+        .filter((b) => Math.abs(b.y - headerY) <= 10)
         .sort((a, b) => a.x - b.x);
 
       const colPos = {
-        rowNum: headerRowItems.find((b) => /^N[°º]?$/i.test(b.str.trim()))?.x ?? 60,
-        product: headerRowItems.find((b) => /^PRODUCTO$/i.test(b.str.trim()))?.x ?? 90,
-        recipient: headerRowItems.find((b) => /^DESTINATARIO$/i.test(b.str.trim()))?.x ?? 203,
-        commune: headerRowItems.find((b) => /^COMUNA$/i.test(b.str.trim()))?.x ?? 350,
-        reference: headerRowItems.find((b) => /^REFERENCIA$/i.test(b.str.trim()))?.x ?? 461,
-        tracking: headerRowItems.find((b) => /^SEGUIMIENTO$/i.test(b.str.trim()))?.x ?? 583,
-        packages: headerRowItems.find((b) => /^BULTOS$/i.test(b.str.trim()))?.x ?? 704,
+        rowNum: headerRowItems.find((b) => /^(N[°ºo]?\.?|ITEM|#)$/i.test(b.str.trim()))?.x ?? 60,
+        product:
+          headerRowItems.find((b) => /^(PRODUCTO|SERVICIO)\b/i.test(b.str.trim()))?.x ?? 90,
+        recipient:
+          headerRowItems.find((b) => /\bDESTINATARIO\b/i.test(b.str.trim()))?.x ?? 203,
+        commune: headerRowItems.find((b) => /\bCOMUNA\b/i.test(b.str.trim()))?.x ?? 350,
+        reference: headerRowItems.find((b) => /\bREFERENCIA\b/i.test(b.str.trim()))?.x ?? 461,
+        tracking: headerRowItems.find((b) => /\bSEGUIMIENTO\b/i.test(b.str.trim()))?.x ?? 583,
+        packages: headerRowItems.find((b) => /\bBULTOS?\b/i.test(b.str.trim()))?.x ?? 704,
       };
 
       const footerTopY = boxes
         .filter(
           (b) =>
             b.y < headerY - 20 &&
-            /^(CLIENTE|TRANSPORTE|ADMISI[ÓO]N CORREOS|Nombre,\s*RUT)/i.test(b.str.trim()),
+            (/^(ADMISI[ÓO]N CORREOS|Nombre,\s*RUT)/i.test(b.str.trim()) ||
+              (b.y < Math.min(headerY - 40, 280) &&
+                /^(CLIENTE|TRANSPORTE)$/i.test(b.str.trim()))),
         )
         .reduce((maxY, b) => Math.max(maxY, b.y + 18), 0);
 
       // Filas ancla por columna N°
-      const numColRightLimit = (colPos.rowNum + colPos.product) / 2;
+      const numColRightLimit =
+        colPos.product > colPos.rowNum + 6
+          ? Math.max(colPos.rowNum + 18, (colPos.rowNum + colPos.product) / 2)
+          : colPos.rowNum + 24;
       const rowAnchors = boxes
         .filter(
           (b) =>
             b.y < headerY - 12 &&
             b.y > footerTopY &&
             b.x <= numColRightLimit &&
-            /^\d{1,4}$/.test(b.str.trim()),
+            /^\d{1,4}\.?$/.test(b.str.trim()),
         )
         .sort((a, b) => b.y - a.y);
 
@@ -490,9 +542,18 @@ export async function parseCorreosManifestPdf(
             options.communeFilter,
           )
         ) {
+          filteredOutRows += 1;
+          if (recipient && sampleUnmatched.length < 4) {
+            const key = `${recipient}|${commune}`;
+            if (!sampleUnmatchedKeys.has(key)) {
+              sampleUnmatchedKeys.add(key);
+              sampleUnmatched.push({ recipient, ...(commune ? { commune } : {}) });
+            }
+          }
           continue;
         }
 
+        matchedRows += 1;
         parsedRows.push({
           anchor,
           topY,
@@ -580,7 +641,7 @@ export async function parseCorreosManifestPdf(
                 }
               });
             }
-            if (!img || img.width < 200 || img.height < 80) continue;
+            if (!img || img.width < 100 || img.height < 35) continue;
 
             const decoded = decodeBarcodeImage(img);
             if (decoded) {
@@ -655,6 +716,9 @@ export async function parseCorreosManifestPdf(
     entries,
     totalPages: doc.numPages,
     rowsDetected,
+    matchedRows,
+    filteredOutRows,
+    sampleUnmatched,
     decodedBarcodes,
     warnings,
   };
