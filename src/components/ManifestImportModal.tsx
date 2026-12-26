@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { Modal } from './ui/Modal';
@@ -26,6 +27,7 @@ import {
   matchesManifestTarget,
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
+import { analyzeScannedManifestWithVision } from '../lib/manifestOcr';
 import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
@@ -78,6 +80,9 @@ interface EmailAnalysisState {
   communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }>;
   warnings: string[];
   pdfBlobUrl?: string;
+  usedVision?: boolean;
+  documentType?: string;
+  decodedBarcodesCount?: number;
 }
 
 function emailItemKey(item: GmailManifestEmailItem): string {
@@ -128,6 +133,12 @@ export function ManifestImportModal({
   const [candidateNotice, setCandidateNotice] = useState<string | null>(null);
   const [cachedBase64Map, setCachedBase64Map] = useState<Record<string, string>>({});
   const [analyzingKeys, setAnalyzingKeys] = useState<Record<string, boolean>>({});
+  const [visionKeys, setVisionKeys] = useState<Record<string, boolean>>({});
+  const [visionPendingManualPdf, setVisionPendingManualPdf] = useState<{
+    filename: string;
+    bytes: Uint8Array;
+  } | null>(null);
+  const [visionManualBusy, setVisionManualBusy] = useState(false);
   const [analysisByKey, setAnalysisByKey] = useState<Record<string, EmailAnalysisState>>({});
   const [expandedEmailKey, setExpandedEmailKey] = useState<string | null>(null);
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
@@ -591,19 +602,230 @@ export function ManifestImportModal({
     }
   };
 
+  const handleAnalyzeEmailWithVision = async (
+    item: GmailManifestEmailItem,
+    overrides?: { ignoreTargetFilter?: boolean; communeOnly?: boolean },
+  ) => {
+    const key = emailItemKey(item);
+    const cachedBase64 = cachedBase64Map[key];
+    if (!cachedBase64) {
+      toast.warning('Analiza primero', 'Descarga y analiza este correo antes de leerlo con IA.');
+      return;
+    }
+    const communeWord = activeCommuneFilter || 'ANTOFAGASTA';
+    setVisionKeys((prev) => ({ ...prev, [key]: true }));
+    try {
+      const bytes = decodeBase64ToBytes(cachedBase64);
+      const res = await analyzeScannedManifestWithVision(bytes, {
+        filename: item.filename,
+        source: 'gmail',
+        gmailMessageId: item.messageId,
+        recipientFilter: config.manifestFilterRecipient,
+        communeFilter: config.manifestFilterCommune,
+        communeOnly: overrides?.communeOnly ?? communeOnlyMode,
+        ignoreTargetFilter: overrides?.ignoreTargetFilter ?? !filterLocalOnly,
+      });
+
+      const added = await store.importManifestEntries(res.entries);
+      const alreadyLoaded = Math.max(0, res.entries.length - added);
+      let syncedToSheets = false;
+      if (added > 0 && config.apiUrl && !config.demo && state.online) {
+        const cloud = await store.syncManifestsNow();
+        syncedToSheets = cloud.syncedToSheets;
+      }
+
+      const prevState = analysisByKey[key];
+      const barcodeNote =
+        res.decodedBarcodes.length > 0
+          ? ` (${res.decodedBarcodes.length} código(s) de barras confirmados localmente)`
+          : '';
+      let nextState: EmailAnalysisState;
+
+      if (added > 0) {
+        nextState = {
+          status: 'loaded',
+          label: `IA: ${added} nuevos`,
+          tone: 'success',
+          summary: `${res.documentType}: se importaron ${added} envío(s) del manifiesto ${res.manifestNumber}${barcodeNote}${syncedToSheets ? ' y se respaldaron en Sheets' : ''}. ${res.summary}`.trim(),
+          rowsDetected: res.totalEntriesDetected,
+          entriesAdded: added,
+          alreadyLoaded,
+          hasTargetCommuneInText: res.hasTargetCommune,
+          isLikelyScanned: false,
+          pageTextSample: prevState?.pageTextSample ?? '',
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: res.missingTrackingCount > 0 ? [`${res.missingTrackingCount} fila(s) sin número de seguimiento legible.`] : [],
+          pdfBlobUrl: prevState?.pdfBlobUrl,
+          usedVision: true,
+          documentType: res.documentType,
+          decodedBarcodesCount: res.decodedBarcodes.length,
+        };
+        toast.success('Escaneo leído con IA', `${added} envío(s) importados desde ${item.filename}`);
+      } else if (alreadyLoaded > 0) {
+        nextState = {
+          status: 'already_loaded',
+          label: 'IA: ya cargado',
+          tone: 'info',
+          summary: `${res.documentType}: se encontraron ${alreadyLoaded} envío(s) coincidentes (${res.manifestNumber}), pero ya estaban cargados.${barcodeNote}`,
+          rowsDetected: res.totalEntriesDetected,
+          entriesAdded: 0,
+          alreadyLoaded,
+          hasTargetCommuneInText: res.hasTargetCommune,
+          isLikelyScanned: false,
+          pageTextSample: prevState?.pageTextSample ?? '',
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: [],
+          pdfBlobUrl: prevState?.pdfBlobUrl,
+          usedVision: true,
+          documentType: res.documentType,
+          decodedBarcodesCount: res.decodedBarcodes.length,
+        };
+      } else if (res.communeOnlyMatches.length > 0) {
+        nextState = {
+          status: 'has_commune_only',
+          label: `IA: ${res.communeOnlyMatches.length} en ${communeWord}`,
+          tone: 'warning',
+          summary: `${res.documentType}: se encontraron ${res.communeOnlyMatches.length} fila(s) en ${communeWord} con otro nombre de destinatario.${barcodeNote} ${res.summary}`.trim(),
+          rowsDetected: res.totalEntriesDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: true,
+          isLikelyScanned: false,
+          pageTextSample: prevState?.pageTextSample ?? '',
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: [],
+          pdfBlobUrl: prevState?.pdfBlobUrl,
+          usedVision: true,
+          documentType: res.documentType,
+          decodedBarcodesCount: res.decodedBarcodes.length,
+        };
+      } else if (!res.isManifest) {
+        nextState = {
+          status: res.hasTargetCommune ? 'has_commune_unparsed' : 'unrecognized',
+          label: res.documentType.slice(0, 24) || 'Otro PDF',
+          tone: res.hasTargetCommune ? 'warning' : 'neutral',
+          summary: `${res.documentType}: ${res.summary}`,
+          rowsDetected: res.totalEntriesDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: res.hasTargetCommune,
+          isLikelyScanned: false,
+          pageTextSample: prevState?.pageTextSample ?? '',
+          communeOnlyMatches: [],
+          warnings: [],
+          pdfBlobUrl: prevState?.pdfBlobUrl,
+          usedVision: true,
+          documentType: res.documentType,
+          decodedBarcodesCount: res.decodedBarcodes.length,
+        };
+      } else {
+        nextState = {
+          status: res.missingTrackingCount > 0 ? 'has_commune_unparsed' : 'other_stores',
+          label: res.missingTrackingCount > 0 ? 'IA: sin seguimiento' : `IA: sin ${communeWord}`,
+          tone: res.missingTrackingCount > 0 ? 'warning' : 'neutral',
+          summary:
+            res.missingTrackingCount > 0
+              ? `${res.documentType}: se leyó la fila pero no se distinguió el número de seguimiento (${res.missingTrackingCount} ilegible/s). ${res.summary}`.trim()
+              : `${res.documentType}: se detectaron ${res.totalEntriesDetected} fila(s), ninguna corresponde a ${communeWord}.${barcodeNote} ${res.summary}`.trim(),
+          rowsDetected: res.totalEntriesDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: res.hasTargetCommune,
+          isLikelyScanned: false,
+          pageTextSample: prevState?.pageTextSample ?? '',
+          communeOnlyMatches: [],
+          warnings: [],
+          pdfBlobUrl: prevState?.pdfBlobUrl,
+          usedVision: true,
+          documentType: res.documentType,
+          decodedBarcodesCount: res.decodedBarcodes.length,
+        };
+      }
+
+      setAnalysisByKey((prev) => ({ ...prev, [key]: nextState }));
+      setExpandedEmailKey(key);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error('No se pudo leer con IA', msg);
+      setAnalysisByKey((prev) => {
+        const cur = prev[key];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [key]: {
+            ...cur,
+            warnings: [msg],
+          },
+        };
+      });
+    } finally {
+      setVisionKeys((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const handleAnalyzeManualWithVision = async () => {
+    if (!visionPendingManualPdf) return;
+    setVisionManualBusy(true);
+    setStatusMessage(null);
+    try {
+      const res = await analyzeScannedManifestWithVision(visionPendingManualPdf.bytes, {
+        filename: visionPendingManualPdf.filename,
+        source: 'pdf',
+        recipientFilter: config.manifestFilterRecipient,
+        communeFilter: config.manifestFilterCommune,
+        communeOnly: communeOnlyMode,
+        ignoreTargetFilter: !filterLocalOnly,
+      });
+      const added = await store.importManifestEntries(res.entries);
+      if (added > 0) {
+        const cloud = await store.syncManifestsNow();
+        const barcodeNote =
+          res.decodedBarcodes.length > 0
+            ? ` (${res.decodedBarcodes.length} código(s) confirmados localmente)`
+            : '';
+        setVisionPendingManualPdf(null);
+        const text = `Lectura IA completada (${res.documentType}): ${formatNumber(added)} envíos cargados${barcodeNote}${cloud.syncedToSheets ? ' y respaldados en Sheets.' : '.'}`;
+        setStatusMessage({ tone: 'ok', text });
+        toast.success('Escaneo importado con IA', text);
+      } else {
+        const communeWord = activeCommuneFilter || 'ANTOFAGASTA';
+        const extra =
+          res.communeOnlyMatches.length > 0
+            ? ` Hay ${res.communeOnlyMatches.length} fila(s) en ${communeWord} con otro destinatario (activa «Buscar solo por columna comuna» en Filtro).`
+            : res.missingTrackingCount > 0
+              ? ` Se encontraron ${res.missingTrackingCount} fila(s), pero el número de seguimiento no era legible.`
+              : '';
+        setStatusMessage({
+          tone: 'warn',
+          text: `${res.documentType}: ${res.summary}${extra}`,
+        });
+      }
+    } catch (err) {
+      setStatusMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo leer el PDF escaneado con IA.',
+      });
+    } finally {
+      setVisionManualBusy(false);
+    }
+  };
+
   const handleUploadPdf = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setStatusMessage(null);
+    setVisionPendingManualPdf(null);
     setParsingPdf(true);
     try {
       const allEntries: ManifestShipment[] = [];
       const warnings: string[] = [];
       let totalRowsDetected = 0;
+      let fallbackCandidate: { filename: string; bytes: Uint8Array } | null = null;
       const sampleUnmatched = new Set<string>();
       for (const file of Array.from(files)) {
         try {
           const bytes = await file.arrayBuffer();
-          const parsed = await parseCorreosManifestPdf(bytes, {
+          const uint8 = new Uint8Array(bytes);
+          const parsed = await parseCorreosManifestPdf(uint8, {
             source: 'pdf',
             filename: file.name,
             importedAt: Date.now(),
@@ -611,6 +833,12 @@ export function ManifestImportModal({
             communeFilter: filterLocalOnly ? config.manifestFilterCommune : '',
             communeOnly: communeOnlyMode,
           });
+          if (
+            !fallbackCandidate &&
+            (parsed.isLikelyScanned || parsed.rowsDetected === 0 || parsed.entries.length === 0)
+          ) {
+            fallbackCandidate = { filename: file.name, bytes: uint8 };
+          }
           totalRowsDetected += parsed.rowsDetected;
           for (const sample of parsed.sampleUnmatched) {
             if (sampleUnmatched.size < 3) {
@@ -630,6 +858,7 @@ export function ManifestImportModal({
 
       const added = await store.importManifestEntries(allEntries);
       if (added > 0) {
+        setVisionPendingManualPdf(null);
         const cloud = await store.syncManifestsNow();
         if (cloud.missingManifestsBackend) {
           const text = `${formatNumber(added)} envíos leídos en este equipo, pero Code.gs en Google Sheets debe actualizarse a v1.6.1 para compartirlos con otros dispositivos.`;
@@ -654,9 +883,14 @@ export function ManifestImportModal({
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin coincidencias para el local', text);
       } else {
+        if (fallbackCandidate && totalRowsDetected === 0) {
+          setVisionPendingManualPdf(fallbackCandidate);
+        }
         const text =
           warnings[0] ||
-          'Los envíos de ese PDF ya estaban registrados o no contenían códigos de barras válidos.';
+          (totalRowsDetected === 0
+            ? 'Este PDF parece ser un escaneo o tiene otro formato. Puedes probar «Leer con IA (Visión)».'
+            : 'Los envíos de ese PDF ya estaban registrados o no contenían códigos de barras válidos.');
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin cambios nuevos', text);
       }
@@ -979,8 +1213,19 @@ export function ManifestImportModal({
             )}
           >
             <p className="font-semibold">{statusMessage.text}</p>
-            {statusMessage.tone !== 'ok' && (
-              <div className="pt-0.5">
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
+              {visionPendingManualPdf ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={visionManualBusy}
+                  onClick={() => void handleAnalyzeManualWithVision()}
+                  icon={<Sparkles className="h-3.5 w-3.5" />}
+                >
+                  Leer con IA (Visión)
+                </Button>
+              ) : null}
+              {statusMessage.tone !== 'ok' && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -1001,8 +1246,8 @@ export function ManifestImportModal({
                 >
                   <RefreshCw className="h-3 w-3 inline" /> Forzar recarga limpia de la aplicación
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         ) : null}
 
@@ -1132,7 +1377,41 @@ export function ManifestImportModal({
                                 {analysis.hasTargetCommuneInText ? 'Sí' : 'No'}
                               </strong>
                             </span>
+                            {analysis.usedVision && analysis.decodedBarcodesCount ? (
+                              <span>
+                                Códigos verificados:{' '}
+                                <strong className="text-success">
+                                  {analysis.decodedBarcodesCount}
+                                </strong>
+                              </span>
+                            ) : null}
                           </div>
+                          {analysis.warnings.length > 0 ? (
+                            <p className="rounded-lg border border-danger/25 bg-danger-soft/60 px-2 py-1 text-danger">
+                              {analysis.warnings[0]}
+                            </p>
+                          ) : null}
+                          {(analysis.status === 'scanned' ||
+                            analysis.status === 'unrecognized' ||
+                            analysis.status === 'has_commune_unparsed' ||
+                            analysis.status === 'no_commune') &&
+                          cachedBase64Map[key] ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                loading={Boolean(visionKeys[key])}
+                                disabled={isAnalyzing || syncingGmail || parsingPdf}
+                                onClick={() => void handleAnalyzeEmailWithVision(item)}
+                                icon={<Sparkles className="h-3.5 w-3.5" />}
+                              >
+                                {analysis.usedVision ? 'Releer con IA (Visión)' : 'Leer con IA (Visión)'}
+                              </Button>
+                              <span className="text-[10px] text-muted">
+                                Lee fotos, escaneos y tablas no estándar + confirma códigos de barras.
+                              </span>
+                            </div>
+                          ) : null}
                           {analysis.communeOnlyMatches.length > 0 ? (
                             <div className="space-y-1.5 rounded-lg border border-warning/30 bg-warning-soft/50 p-2">
                               <p className="font-semibold text-warning">
@@ -1149,12 +1428,17 @@ export function ManifestImportModal({
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                loading={isAnalyzing}
+                                loading={analysis.usedVision ? Boolean(visionKeys[key]) : isAnalyzing}
                                 onClick={() =>
-                                  void handleAnalyzeEmail(item, {
-                                    ignoreTargetFilter: false,
-                                    communeOnly: true,
-                                  })
+                                  analysis.usedVision
+                                    ? void handleAnalyzeEmailWithVision(item, {
+                                        ignoreTargetFilter: false,
+                                        communeOnly: true,
+                                      })
+                                    : void handleAnalyzeEmail(item, {
+                                        ignoreTargetFilter: false,
+                                        communeOnly: true,
+                                      })
                                 }
                               >
                                 Importar filas de {activeCommuneFilter || 'ANTOFAGASTA'}

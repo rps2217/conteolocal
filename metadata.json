@@ -2,5 +2,5 @@
   "name": "ConteoPro",
   "description": "Conteo de inventario local-first con Google Sheets y Apps Script",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
