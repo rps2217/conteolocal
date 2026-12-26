@@ -27,7 +27,6 @@ import {
   matchesManifestTarget,
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
-import { readScannedManifestLocally } from '../lib/manifestLocalOcr';
 import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
@@ -80,7 +79,7 @@ interface EmailAnalysisState {
   communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string; shipment?: string }>;
   warnings: string[];
   pdfBlobUrl?: string;
-  usedLocalOcr?: boolean;
+  usedDriveOcr?: boolean;
   ocrMatchedLines?: string[];
   decodedBarcodesCount?: number;
   unreadableTrackingCount?: number;
@@ -310,7 +309,7 @@ export function ManifestImportModal({
 
       const ocrNote =
         result.ocrFilesScanned > 0
-          ? ` (${formatNumber(result.ocrFilesScanned)} foto/escaneo${result.ocrFilesScanned === 1 ? '' : 's'} leído${result.ocrFilesScanned === 1 ? '' : 's'} con OCR local)`
+          ? ` (${formatNumber(result.ocrFilesScanned)} foto/escaneo${result.ocrFilesScanned === 1 ? '' : 's'} leído${result.ocrFilesScanned === 1 ? '' : 's'} con OCR de Google Drive)`
           : '';
 
       if (result.entries > 0) {
@@ -426,7 +425,7 @@ export function ManifestImportModal({
         cachedBase64: cachedBase64Map[key],
         ignoreTargetFilter: overrides?.ignoreTargetFilter ?? !filterLocalOnly,
         communeOnly: overrides?.communeOnly ?? communeOnlyMode,
-        autoLocalOcr: true,
+        autoDriveOcr: true,
         onProgress: (status) => setOcrProgress(status),
       });
 
@@ -443,7 +442,7 @@ export function ManifestImportModal({
       }
 
       const communeWord = activeCommuneFilter || 'ANTOFAGASTA';
-      const ocrTag = res.usedLocalOcr ? 'OCR local: ' : '';
+      const ocrTag = res.usedDriveOcr ? 'Drive OCR: ' : '';
       const barcodeCount = res.decodedBarcodes?.length ?? 0;
       const barcodeNote =
         barcodeCount > 0 ? ` (${barcodeCount} código(s) de barras leídos)` : '';
@@ -480,7 +479,7 @@ export function ManifestImportModal({
           communeOnlyMatches: res.communeOnlyMatches,
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -501,7 +500,7 @@ export function ManifestImportModal({
           communeOnlyMatches: res.communeOnlyMatches,
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -521,7 +520,7 @@ export function ManifestImportModal({
           communeOnlyMatches: res.communeOnlyMatches,
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -529,9 +528,11 @@ export function ManifestImportModal({
       } else if (res.isLikelyScanned) {
         nextState = {
           status: 'scanned',
-          label: 'Escaneo ilegible',
+          label: res.needsDriveOcrSetup ? 'Falta Drive API' : 'PDF escaneado',
           tone: 'warning',
-          summary: 'No se pudo completar el OCR local en esta imagen. Puedes descargar el PDF para revisarlo.',
+          summary: res.needsDriveOcrSetup
+            ? 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos y escaneos con Google Drive.'
+            : 'Este PDF es una foto o escaneo sin texto seleccionable. Revisa la advertencia inferior o descárgalo para confirmarlo.',
           rowsDetected: 0,
           entriesAdded: 0,
           alreadyLoaded: 0,
@@ -541,7 +542,7 @@ export function ManifestImportModal({
           communeOnlyMatches: [],
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -551,8 +552,8 @@ export function ManifestImportModal({
           status: 'has_commune_unparsed',
           label: `Menciona ${communeWord}`,
           tone: 'warning',
-          summary: res.usedLocalOcr
-            ? `El OCR local detectó «${communeWord}»${barcodeNote}, pero no se distinguió el número de seguimiento en la foto. Descarga el PDF para confirmarlo.`
+          summary: res.usedDriveOcr
+            ? `El OCR de Google Drive detectó «${communeWord}»${barcodeNote}, pero no se distinguió el número de seguimiento. Descarga el PDF para confirmarlo.`
             : `El texto del PDF sí contiene «${communeWord}», pero el formato de tabla no coincide con el estándar de CorreosChile. Descárgalo para revisarlo.`,
           rowsDetected: 0,
           entriesAdded: 0,
@@ -563,7 +564,7 @@ export function ManifestImportModal({
           communeOnlyMatches: [],
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -573,8 +574,8 @@ export function ManifestImportModal({
           status: res.hasTargetCommuneInText ? 'has_commune_unparsed' : 'unrecognized',
           label: res.hasTargetCommuneInText ? `Menciona ${communeWord}` : `Sin ${communeWord}`,
           tone: 'neutral',
-          summary: res.usedLocalOcr
-            ? `Revisado con OCR local${barcodeNote}: no se encontró «${communeWord}» en las primeras páginas.`
+          summary: res.usedDriveOcr
+            ? `Revisado con OCR de Google Drive${barcodeNote}: no se encontró «${communeWord}» en este documento.`
             : `No es un manifiesto de CorreosChile o no menciona «${communeWord}».`,
           rowsDetected: 0,
           entriesAdded: 0,
@@ -585,7 +586,7 @@ export function ManifestImportModal({
           communeOnlyMatches: [],
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -609,7 +610,7 @@ export function ManifestImportModal({
           communeOnlyMatches: [],
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -639,7 +640,7 @@ export function ManifestImportModal({
           communeOnlyMatches: [],
           warnings: res.warnings,
           pdfBlobUrl,
-          usedLocalOcr: res.usedLocalOcr,
+          usedDriveOcr: res.usedDriveOcr,
           ocrMatchedLines: res.ocrMatchedLines,
           decodedBarcodesCount: barcodeCount,
           unreadableTrackingCount: res.unreadableTrackingCount,
@@ -663,8 +664,7 @@ export function ManifestImportModal({
       const allEntries: ManifestShipment[] = [];
       const warnings: string[] = [];
       let totalRowsDetected = 0;
-      let ocrUsedCount = 0;
-      let ocrFoundCommune = false;
+      let scannedCount = 0;
       const sampleUnmatched = new Set<string>();
       for (const file of Array.from(files)) {
         try {
@@ -690,28 +690,10 @@ export function ManifestImportModal({
           }
 
           if (parsed.isLikelyScanned || parsed.rowsDetected === 0) {
-            ocrUsedCount += 1;
-            const ocr = await readScannedManifestLocally(uint8, {
-              filename: file.name,
-              source: 'pdf',
-              recipientFilter,
-              communeFilter,
-              communeOnly: communeOnlyMode,
-              ignoreTargetFilter: !filterLocalOnly,
-              maxPages: 3,
-              onProgress: (status) => setOcrProgress(`${file.name}: ${status}`),
-            });
-            if (ocr.hasTargetCommune) ocrFoundCommune = true;
-            allEntries.push(...ocr.entries);
-            totalRowsDetected +=
-              ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount;
-            if (ocr.entries.length === 0 && ocr.hasTargetCommune) {
-              warnings.push(
-                ocr.communeOnlyMatches.length > 0
-                  ? `${file.name}: hay ${ocr.communeOnlyMatches.length} fila(s) en ${communeFilter || 'ANTOFAGASTA'} con otro destinatario (activa «Buscar solo por columna comuna» en Filtro).`
-                  : `${file.name}: se detectó «${communeFilter || 'ANTOFAGASTA'}» por OCR local, pero no se distinguió el código de seguimiento.`,
-              );
-            }
+            scannedCount += 1;
+            warnings.push(
+              `${file.name}: es una foto o escaneo sin texto seleccionable. El OCR local está desactivado; ábrelo desde «Bandeja Gmail» para leerlo con OCR de Google Drive.`,
+            );
           } else {
             allEntries.push(...parsed.entries);
             warnings.push(...parsed.warnings);
@@ -724,20 +706,18 @@ export function ManifestImportModal({
       }
 
       const added = await store.importManifestEntries(allEntries);
-      const ocrNote =
-        ocrUsedCount > 0 ? ' (leído automáticamente con OCR local)' : '';
       if (added > 0) {
         const cloud = await store.syncManifestsNow();
         if (cloud.missingManifestsBackend) {
-          const text = `${formatNumber(added)} envíos leídos en este equipo${ocrNote}, pero Code.gs en Google Sheets debe actualizarse a v1.6.1 para compartirlos con otros dispositivos.`;
+          const text = `${formatNumber(added)} envíos leídos en este equipo, pero Code.gs en Google Sheets debe actualizarse a v1.6.1 para compartirlos con otros dispositivos.`;
           setStatusMessage({ tone: 'warn', text });
           toast.warning('Falta actualizar Code.gs', text);
         } else if (cloud.syncedToSheets) {
-          const text = `${formatNumber(added)} envíos cargados desde ${files.length} PDF${files.length === 1 ? '' : 's'}${ocrNote} y guardados en CONTEO_MANIFIESTOS para todos los equipos.`;
+          const text = `${formatNumber(added)} envíos cargados desde ${files.length} PDF${files.length === 1 ? '' : 's'} y guardados en CONTEO_MANIFIESTOS para todos los equipos.`;
           setStatusMessage({ tone: 'ok', text });
           toast.success('PDF leído y compartido', text);
         } else {
-          const text = `${formatNumber(added)} envíos cargados en este equipo${ocrNote} (se subirán a Google Sheets al sincronizar).`;
+          const text = `${formatNumber(added)} envíos cargados en este equipo (se subirán a Google Sheets al sincronizar).`;
           setStatusMessage({ tone: 'warn', text });
           toast.info('PDF leído localmente', text);
         }
@@ -749,14 +729,14 @@ export function ManifestImportModal({
             : '';
         const text =
           warnings[0] ||
-          `El PDF se leyó${ocrNote} (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.${sampleText}`;
+          `El PDF se leyó (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.${sampleText}`;
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin coincidencias para el local', text);
       } else {
         const text =
           warnings[0] ||
-          (ocrUsedCount > 0 && !ocrFoundCommune
-            ? `Se revisó la foto/escaneo con OCR local, pero no se encontró «${activeCommuneFilter || 'ANTOFAGASTA'}» ni envíos legibles.`
+          (scannedCount > 0
+            ? 'Este PDF parece ser una foto o escaneo. Ábrelo desde «Bandeja Gmail» para procesarlo con OCR de Google Drive.'
             : 'Los envíos de ese PDF ya estaban registrados o no contenían códigos de barras válidos.');
         setStatusMessage({ tone: 'warn', text });
         toast.info('Sin cambios nuevos', text);
@@ -923,7 +903,7 @@ export function ManifestImportModal({
               </div>
               <p className="text-xs leading-relaxed text-muted">
                 {gmailEnabled && hasBridgeUrl
-                  ? 'Lee automáticamente PDFs digitales y fotos escaneadas (OCR local en tu navegador, sin servidores externos).'
+                  ? 'Lee PDFs digitales y fotos escaneadas automáticamente usando el OCR integrado de Google Drive (GmailBridge.gs v1.1.0).'
                   : 'Activa y configura Manifiestos en Gmail desde Ajustes → Configuración avanzada y administrador.'}
               </p>
             </div>
@@ -1241,9 +1221,9 @@ export function ManifestImportModal({
                                 {analysis.hasTargetCommuneInText ? 'Sí' : 'No'}
                               </strong>
                             </span>
-                            {analysis.usedLocalOcr ? (
+                            {analysis.usedDriveOcr ? (
                               <span>
-                                Lectura: <strong className="text-ink">OCR local</strong>
+                                Lectura: <strong className="text-ink">OCR Google Drive</strong>
                               </span>
                             ) : null}
                             {analysis.decodedBarcodesCount ? (

@@ -460,6 +460,7 @@ export async function ping(connection: ApiConnection): Promise<{
   supportsManifests: boolean;
   supportsGmailManifests: boolean;
   supportsGmailList: boolean;
+  supportsDriveOcr: boolean;
 }> {
   const json = await request(connection, 'GET', 'ping');
   return {
@@ -473,6 +474,7 @@ export async function ping(connection: ApiConnection): Promise<{
     supportsManifests: asBoolean(json.supportsManifests, false),
     supportsGmailManifests: asBoolean(json.supportsGmailManifests, false),
     supportsGmailList: asBoolean(json.supportsGmailList, false),
+    supportsDriveOcr: asBoolean(json.supportsDriveOcr, false),
   };
 }
 
@@ -794,6 +796,51 @@ export async function fetchGmailAttachment(
     attachmentIndex: asNumber(rec.attachmentIndex, target.attachmentIndex ?? 0),
     size: asNumber(rec.size, 0),
     base64,
+  };
+}
+
+export interface GmailDriveOcrResult {
+  ocrText: string;
+  ocrLines: string[];
+  driveVersion?: string;
+  filename: string;
+  subject: string;
+  dateMs: number;
+  messageId: string;
+  attachmentIndex: number;
+}
+
+export async function runGmailDriveOcr(
+  connection: ApiConnection,
+  target: {
+    messageId: string;
+    attachmentIndex?: number;
+    filename?: string;
+  },
+): Promise<GmailDriveOcrResult> {
+  const body: Record<string, unknown> = {
+    messageId: target.messageId,
+    attachmentIndex: target.attachmentIndex ?? 0,
+    filename: target.filename ?? '',
+  };
+  const json = await request(connection, 'POST', 'gmail_ocr', {}, body, 90_000);
+  const rec = (json.attachment && typeof json.attachment === 'object'
+    ? json.attachment
+    : {}) as RawRecord;
+  const rawLines = Array.isArray(json.ocrLines) ? json.ocrLines : [];
+  const ocrLines = rawLines
+    .map((line) => asString(line).trim())
+    .filter((line) => line.length > 0);
+  const ocrText = asString(json.ocrText).trim() || ocrLines.join('\n');
+  return {
+    ocrText,
+    ocrLines: ocrLines.length > 0 ? ocrLines : ocrText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+    driveVersion: asString(json.driveVersion) || undefined,
+    filename: asString(rec.filename, target.filename || 'manifiesto.pdf').trim(),
+    subject: asString(rec.subject).trim(),
+    dateMs: asNumber(rec.dateMs, Date.now()),
+    messageId: asString(rec.messageId, target.messageId).trim(),
+    attachmentIndex: asNumber(rec.attachmentIndex, target.attachmentIndex ?? 0),
   };
 }
 

@@ -505,7 +505,10 @@ export function SettingsScreen() {
       if (!info.supportsGmailManifests) {
         throw new Error('Esa URL no corresponde a GmailBridge.gs.');
       }
-      const msg = `${info.name} v${info.version} conectado correctamente.`;
+      const ocrSuffix = info.supportsDriveOcr
+        ? ' · OCR de Google Drive activo.'
+        : ' · Falta activar Drive API (Servicios +) para leer fotos escaneadas.';
+      const msg = `${info.name} v${info.version} conectado correctamente${ocrSuffix}`;
       setBridgeStatus({ tone: 'ok', text: msg });
       toast.success('Puente Gmail verificado', msg);
     } catch (caught) {
@@ -1337,8 +1340,9 @@ export function SettingsScreen() {
                     <div>
                       <p className="font-bold text-ink">Script independiente: GmailBridge.gs</p>
                       <p className="mt-0.5 text-[11px] text-muted">
-                        No se pega en tu planilla principal; se crea como proyecto aparte en{' '}
-                        <span className="font-mono text-ink">script.google.com</span> con la cuenta de Google donde llegan los correos de CorreosChile.
+                        Se crea como proyecto aparte en{' '}
+                        <span className="font-mono text-ink">script.google.com</span> en la cuenta donde llegan los correos. Activa{' '}
+                        <span className="font-semibold text-ink">Servicios (+) → Drive API</span> para leer fotos y escaneos con OCR de Google Drive.
                       </p>
                     </div>
                     <Badge tone="neutral">Lector opcional</Badge>

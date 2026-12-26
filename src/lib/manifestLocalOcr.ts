@@ -1,23 +1,5 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import * as zxingNs from '@zxing/library';
-import { createWorker, type Worker } from 'tesseract.js';
 import { matchesManifestTarget, normalizeManifestMatchText } from './manifestPdf';
 import type { ManifestShipment } from '../types';
-
-const zxing = (
-  'BinaryBitmap' in zxingNs
-    ? zxingNs
-    : ((Reflect.get(zxingNs, 'default') as typeof zxingNs | undefined) ?? zxingNs)
-) as typeof zxingNs;
-
-const {
-  BinaryBitmap,
-  Code128Reader,
-  DecodeHintType,
-  HybridBinarizer,
-  MultiFormatOneDReader,
-  RGBLuminanceSource,
-} = zxing;
 
 export interface OcrLineInput {
   text: string;
@@ -46,31 +28,6 @@ export interface LocalOcrResult {
   }>;
   unreadableTrackingCount: number;
   pagesScanned: number;
-}
-
-let sharedWorkerPromise: Promise<Worker> | null = null;
-let progressListener: ((status: string) => void) | null = null;
-
-async function getOcrWorker(onProgress?: (status: string) => void): Promise<Worker> {
-  progressListener = onProgress ?? null;
-  if (!sharedWorkerPromise) {
-    sharedWorkerPromise = createWorker('spa', 1, {
-      logger: (msg) => {
-        if (!progressListener) return;
-        if (msg.status === 'loading language traineddata') {
-          const pct = Math.round((msg.progress || 0) * 100);
-          progressListener(`Cargando idioma español (${pct}%)…`);
-        } else if (msg.status === 'recognizing text') {
-          const pct = Math.round((msg.progress || 0) * 100);
-          progressListener(`Leyendo texto de la foto (${pct}%)…`);
-        }
-      },
-    }).catch((err) => {
-      sharedWorkerPromise = null;
-      throw err;
-    });
-  }
-  return sharedWorkerPromise;
 }
 
 /**
@@ -126,7 +83,7 @@ function looksLikeCommune(text: string, communeFilter: string): boolean {
   const fuzzyText = ocrFuzzyNormalize(text);
   if (fuzzyText.includes(fuzzyTarget)) return true;
 
-  // Tolerar recorte leve en OCR para ANTOFAGASTA (ej. "antofagast", "antofag", "tofagasta")
+  // Tolerar recorte leve en OCR para ANTOFAGASTA
   if (fuzzyTarget === 'antofagasta') {
     return (
       fuzzyText.includes('antofagast') ||
@@ -145,7 +102,10 @@ function looksLikeRecipientNumber(text: string, recipientFilter?: string): boole
   const storeNum = normRec.match(/\b(\d{2,4})\b/)?.[1];
   if (!storeNum) return false;
   const normText = normalizeManifestMatchText(text);
-  return new RegExp(`\\b${storeNum}\\b`).test(normText) && /knop|local|farmac/i.test(ocrFuzzyNormalize(text));
+  return (
+    new RegExp(`\\b${storeNum}\\b`).test(normText) &&
+    /knop|local|farmac/i.test(ocrFuzzyNormalize(text))
+  );
 }
 
 function extractTrackingCandidates(text: string): string[] {
@@ -158,7 +118,7 @@ function extractTrackingCandidates(text: string): string[] {
   for (const m of withoutRefs.matchAll(/\b(\d{10,16})\b/g)) {
     candidates.add(m[1]);
   }
-  // Secuencias con un espacio en medio por error de OCR (ej. "7700 0390 1851" o "770003 901851")
+  // Secuencias con un espacio en medio por error de OCR (ej. "7700 0390 1851")
   const collapsed = withoutRefs.replace(/(\d)\s+(?=\d)/g, '$1');
   for (const m of collapsed.matchAll(/\b(\d{10,16})\b/g)) {
     candidates.add(m[1]);
@@ -196,7 +156,7 @@ function extractPackagesCount(text: string, shipment: string): number {
 }
 
 /**
- * Analiza las líneas devueltas por Tesseract + códigos de barras Code-128 detectados
+ * Analiza las líneas devueltas por el OCR de Google Drive (o texto estructurado)
  * y extrae los envíos coincidentes con la comuna / destinatario objetivo.
  */
 export function parseOcrLinesToShipments(
@@ -248,7 +208,7 @@ export function parseOcrLinesToShipments(
     const isCommuneHere = looksLikeCommune(current.text, communeTarget);
     if (isCommuneHere) {
       hasTargetCommune = true;
-      if (matchedLines.length < 6 && !matchedLines.includes(current.text)) {
+      if (matchedLines.length < 8 && !matchedLines.includes(current.text)) {
         matchedLines.push(current.text);
       }
     }
@@ -257,7 +217,11 @@ export function parseOcrLinesToShipments(
       continue;
     }
 
-    if (options.ignoreTargetFilter && !looksLikeCommune(current.text, communeTarget) && extractTrackingCandidates(current.text).length === 0) {
+    if (
+      options.ignoreTargetFilter &&
+      !looksLikeCommune(current.text, communeTarget) &&
+      extractTrackingCandidates(current.text).length === 0
+    ) {
       continue;
     }
 
@@ -267,7 +231,7 @@ export function parseOcrLinesToShipments(
       !options.recipientFilter ||
       looksLikeRecipientNumber(windowText, options.recipientFilter);
 
-    // Buscar código de barras cercano verticalmente
+    // Buscar código de barras cercano verticalmente si se entregó alguno
     let matchedShipment = '';
     if (typeof current.yCenter === 'number' && barcodes.length > 0) {
       let best: DecodedBarcodeBox | null = null;
@@ -287,7 +251,7 @@ export function parseOcrLinesToShipments(
       }
     }
 
-    // Fallback: leer el número de seguimiento impreso en la misma fila/ventana OCR
+    // Leer el número de seguimiento impreso en la misma fila/ventana OCR
     if (!matchedShipment) {
       const textNums = extractTrackingCandidates(current.text);
       const windowNums = textNums.length > 0 ? textNums : extractTrackingCandidates(windowText);
@@ -296,10 +260,9 @@ export function parseOcrLinesToShipments(
     }
 
     const reference = extractReference(current.text) || extractReference(windowText);
-    const recipientLabel =
-      /knop|local|farmac/i.test(ocrFuzzyNormalize(windowText))
-        ? options.recipientFilter || 'FARMACIAS KNOP LOCAL 121'
-        : current.text.slice(0, 70);
+    const recipientLabel = /knop|local|farmac/i.test(ocrFuzzyNormalize(windowText))
+      ? options.recipientFilter || 'FARMACIAS KNOP LOCAL 121'
+      : current.text.slice(0, 70);
 
     if (!recipientMatches) {
       if (communeOnlyMatches.length < 10) {
@@ -339,8 +302,6 @@ export function parseOcrLinesToShipments(
     });
   }
 
-  // Si no se encontró ninguna fila de texto con ANTOFAGASTA pero SÍ hay 1+ códigos de barras
-  // y el asunto/texto confirma el manifiesto, guardar aviso útil sin inventar filas.
   return {
     entries,
     matchedLines,
@@ -350,86 +311,11 @@ export function parseOcrLinesToShipments(
   };
 }
 
-function decodeBarcodesInLuminance(
-  lum: Uint8ClampedArray,
-  width: number,
-  height: number,
-): DecodedBarcodeBox[] {
-  const hints = new Map();
-  hints.set(DecodeHintType.TRY_HARDER, true);
-  const code128 = new Code128Reader();
-  const oneD = new MultiFormatOneDReader(hints);
-  const found = new Map<string, DecodedBarcodeBox>();
-
-  const bandHeight = Math.max(90, Math.floor(height / 9));
-  const step = Math.max(45, Math.floor(bandHeight * 0.6));
-
-  for (let y = 0; y < height; y += step) {
-    const h = Math.min(bandHeight, height - y);
-    if (h < 45) break;
-    const slice = lum.subarray(y * width, (y + h) * width);
-    const source = new RGBLuminanceSource(slice, width, h);
-    const bitmap = new BinaryBitmap(new HybridBinarizer(source));
-    let decoded = '';
-    try {
-      decoded = code128.decode(bitmap, hints).getText().replace(/\D+/g, '');
-    } catch {
-      try {
-        decoded = oneD.decode(bitmap, hints).getText().replace(/\D+/g, '');
-      } catch {
-        decoded = '';
-      }
-    }
-    if (decoded.length >= 8 && decoded.length <= 28 && !found.has(decoded)) {
-      found.set(decoded, { code: decoded, yCenter: y + h / 2 });
-    }
-  }
-
-  return [...found.values()];
-}
-
-function enhanceGrayscaleCanvas(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-): Uint8ClampedArray {
-  const img = ctx.getImageData(0, 0, width, height);
-  const data = img.data;
-  const lum = new Uint8ClampedArray(width * height);
-
-  let minL = 255;
-  let maxL = 0;
-  for (let i = 0, p = 0; i < lum.length; i += 1, p += 4) {
-    const v = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
-    lum[i] = v;
-    if (i % 16 === 0) {
-      if (v < minL) minL = v;
-      if (v > maxL) maxL = v;
-    }
-  }
-
-  // Estirar contraste para que fotos oscuras o con papel gris se lean mucho mejor
-  const range = Math.max(40, maxL - minL);
-  const inv = 255 / range;
-  for (let i = 0, p = 0; i < lum.length; i += 1, p += 4) {
-    const stretched = Math.max(0, Math.min(255, Math.round((lum[i] - minL) * inv)));
-    lum[i] = stretched;
-    data[p] = stretched;
-    data[p + 1] = stretched;
-    data[p + 2] = stretched;
-    data[p + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return lum;
-}
-
 /**
- * Ejecuta OCR 100 % local en el navegador (Tesseract.js en español) combinado con
- * lectura local de códigos de barras Code-128 (@zxing/library).
- * No requiere servidor, API keys ni permisos externos.
+ * Procesa las líneas devueltas por el OCR integrado de Google Drive (GmailBridge.gs v1.1.0).
  */
-export async function readScannedManifestLocally(
-  bytes: Uint8Array,
+export function parseDriveOcrResponse(
+  ocrLines: string[],
   options: {
     filename: string;
     subject?: string;
@@ -440,138 +326,50 @@ export async function readScannedManifestLocally(
     communeFilter?: string;
     communeOnly?: boolean;
     ignoreTargetFilter?: boolean;
-    maxPages?: number;
-    onProgress?: (status: string) => void;
   },
-): Promise<LocalOcrResult> {
-  if (typeof document === 'undefined') {
-    throw new Error('El OCR local solo se ejecuta en el navegador.');
-  }
-
+): LocalOcrResult {
   const subjectInfo = extractSubjectManifestInfo(options.subject, options.emailDateMs);
-  const fallbackNumber =
+  const fullText = ocrLines.join(' ');
+  const headerMatch =
+    fullText.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
+    fullText.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i);
+  const manifestNumber =
     subjectInfo.manifestNumber ||
+    (headerMatch ? headerMatch[1].trim() : '') ||
     options.filename.replace(/\.pdf$/i, '').trim() ||
-    `ESC-${Date.now()}`;
+    `DRV-${Date.now()}`;
   const manifestDate = subjectInfo.manifestDate;
 
-  const loadingTask = pdfjsLib.getDocument({
-    data: bytes.slice(),
-    verbosity: 0,
-    useWorkerFetch: false,
-    isOffscreenCanvasSupported: false,
-    isImageDecoderSupported: false,
-  });
+  const parsed = parseOcrLinesToShipments(
+    ocrLines.map((text) => ({ text })),
+    [],
+    {
+      pageHeight: 1600,
+      manifestNumber,
+      manifestDate,
+      filename: options.filename,
+      source: options.source,
+      gmailMessageId: options.gmailMessageId,
+      recipientFilter: options.recipientFilter,
+      communeFilter: options.communeFilter,
+      communeOnly: options.communeOnly,
+      ignoreTargetFilter: options.ignoreTargetFilter,
+    },
+  );
 
-  const allEntries: ManifestShipment[] = [];
-  const allMatchedLines: string[] = [];
-  const allBarcodes = new Set<string>();
-  const allCommuneOnly: LocalOcrResult['communeOnlyMatches'] = [];
-  let hasTargetCommune = false;
-  let unreadableTrackingCount = 0;
-  let ocrTextSample = '';
-  let pagesScanned = 0;
-
-  try {
-    const doc = await loadingTask.promise;
-    const pageLimit = Math.min(doc.numPages, Math.max(1, options.maxPages ?? 3));
-    const worker = await getOcrWorker(options.onProgress);
-
-    for (let pageIndex = 1; pageIndex <= pageLimit; pageIndex += 1) {
-      options.onProgress?.(`Analizando escaneo (página ${pageIndex}/${pageLimit})…`);
-      const page = await doc.getPage(pageIndex);
-      const baseViewport = page.getViewport({ scale: 1 });
-      const targetScale = Math.min(2.4, Math.max(1.4, 1750 / Math.max(1, baseViewport.width)));
-      const viewport = page.getViewport({ scale: targetScale });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-
-      const lum = enhanceGrayscaleCanvas(ctx, canvas.width, canvas.height);
-      const barcodes = decodeBarcodesInLuminance(lum, canvas.width, canvas.height);
-      for (const bc of barcodes) allBarcodes.add(bc.code);
-
-      const recognizeRes = await worker.recognize(canvas, {}, { text: true, blocks: true });
-      const pageText = (recognizeRes.data.text ?? '').replace(/\s+/g, ' ').trim();
-      if (!ocrTextSample && pageText) {
-        ocrTextSample = pageText.slice(0, 260);
-      }
-
-      // Extraer líneas con su coordenada Y si Tesseract devolvió bloques
-      const ocrLines: OcrLineInput[] = [];
-      const blocks = (recognizeRes.data as { blocks?: Array<{ paragraphs?: Array<{ lines?: Array<{ text?: string; bbox?: { y0: number; y1: number } }> }> }> }).blocks ?? [];
-      for (const block of blocks) {
-        for (const para of block.paragraphs ?? []) {
-          for (const line of para.lines ?? []) {
-            const t = (line.text ?? '').trim();
-            if (!t) continue;
-            const yCenter = line.bbox ? (line.bbox.y0 + line.bbox.y1) / 2 : undefined;
-            ocrLines.push({ text: t, yCenter });
-          }
-        }
-      }
-      if (ocrLines.length === 0 && recognizeRes.data.text) {
-        for (const rawLine of recognizeRes.data.text.split('\n')) {
-          const t = rawLine.trim();
-          if (t) ocrLines.push({ text: t });
-        }
-      }
-
-      const parsed = parseOcrLinesToShipments(ocrLines, barcodes, {
-        pageHeight: canvas.height,
-        manifestNumber: fallbackNumber,
-        manifestDate,
-        filename: options.filename,
-        source: options.source,
-        gmailMessageId: options.gmailMessageId,
-        recipientFilter: options.recipientFilter,
-        communeFilter: options.communeFilter,
-        communeOnly: options.communeOnly,
-        ignoreTargetFilter: options.ignoreTargetFilter,
-      });
-
-      if (parsed.hasTargetCommune || looksLikeCommune(pageText, options.communeFilter || 'ANTOFAGASTA')) {
-        hasTargetCommune = true;
-      }
-      for (const ln of parsed.matchedLines) {
-        if (allMatchedLines.length < 6 && !allMatchedLines.includes(ln)) {
-          allMatchedLines.push(ln);
-        }
-      }
-      for (const entry of parsed.entries) {
-        if (!allEntries.some((existing) => existing.shipment === entry.shipment)) {
-          allEntries.push(entry);
-        }
-      }
-      allCommuneOnly.push(...parsed.communeOnlyMatches);
-      unreadableTrackingCount += parsed.unreadableTrackingCount;
-      pagesScanned += 1;
-
-      canvas.width = 0;
-      canvas.height = 0;
-    }
-  } finally {
-    progressListener = null;
-    await loadingTask.destroy?.();
-  }
+  const hasTargetCommune =
+    parsed.hasTargetCommune || looksLikeCommune(fullText, options.communeFilter || 'ANTOFAGASTA');
 
   return {
-    manifestNumber: fallbackNumber,
+    manifestNumber,
     manifestDate,
     hasTargetCommune,
-    ocrTextSample,
-    matchedLines: allMatchedLines,
-    decodedBarcodes: [...allBarcodes],
-    entries: allEntries,
-    communeOnlyMatches: allCommuneOnly.slice(0, 10),
-    unreadableTrackingCount,
-    pagesScanned,
+    ocrTextSample: fullText.replace(/\s+/g, ' ').trim().slice(0, 280),
+    matchedLines: parsed.matchedLines,
+    decodedBarcodes: [],
+    entries: parsed.entries,
+    communeOnlyMatches: parsed.communeOnlyMatches,
+    unreadableTrackingCount: parsed.unreadableTrackingCount,
+    pagesScanned: 1,
   };
 }

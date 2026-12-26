@@ -31,6 +31,7 @@ import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import { matchesManifestTarget, parseCorreosManifestPdf } from '../src/lib/manifestPdf';
 import {
   extractSubjectManifestInfo,
+  parseDriveOcrResponse,
   parseOcrLinesToShipments,
 } from '../src/lib/manifestLocalOcr';
 import {
@@ -1111,6 +1112,30 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(byCommune.entries.length, 1);
     assert.equal(byCommune.entries[0].shipment, '770003901999');
     assert.equal(byCommune.entries[0].reference, 'F2316/1299599');
+  });
+
+  test('parseDriveOcrResponse procesa líneas de tabla devueltas por Google Drive OCR', () => {
+    const driveLines = [
+      'CORREOSCHILE MANIFIESTO DE CARGA',
+      'N° Envío Destinatario Comuna Referencia Seguimiento Bultos',
+      '1 FARMACIAS KNOP LOCAL 10 SANTIAGO F2384/1299531 770003901853 1',
+      '10 FARMACIAS KNOP LOCAL 121 ANTOFAGASTA F2316/1299528 770003901851 2',
+    ];
+    const parsed = parseDriveOcrResponse(driveLines, {
+      filename: '20261221_170943.pdf',
+      subject: 'MANIFIESTO N°26119836 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      gmailMessageId: 'msg-drive-1',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(parsed.manifestNumber, '26119836');
+    assert.equal(parsed.manifestDate, '21-12-2026');
+    assert.equal(parsed.hasTargetCommune, true);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '770003901851');
+    assert.equal(parsed.entries[0].reference, 'F2316/1299528');
+    assert.equal(parsed.entries[0].expectedPackages, 2);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

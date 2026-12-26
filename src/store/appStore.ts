@@ -37,6 +37,7 @@ import {
   listGmailManifestEmails,
   pullChanges,
   pushChanges,
+  runGmailDriveOcr,
   type GmailManifestEmailItem,
   type PushPayload,
 } from '../lib/api';
@@ -49,7 +50,7 @@ import {
   normalizeManifestMatchText,
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
-import { readScannedManifestLocally } from '../lib/manifestLocalOcr';
+import { parseDriveOcrResponse } from '../lib/manifestLocalOcr';
 import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
 import {
   DEFAULT_CONFIG,
@@ -1293,7 +1294,7 @@ class AppStore {
     const recipientFilter = options.ignoreTargetFilter ? '' : config.manifestFilterRecipient;
     const communeFilter = options.ignoreTargetFilter ? '' : config.manifestFilterCommune;
     const communeOnly = Boolean(options.communeOnly) && !options.ignoreTargetFilter;
-    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${communeOnly ? 'C' : 'R'}|${effectiveQuery}|v5`;
+    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${communeOnly ? 'C' : 'R'}|${effectiveQuery}|v6`;
     const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
       'gmailProcessedMessageIds',
       { filterSig, ids: [] },
@@ -1335,6 +1336,8 @@ class AppStore {
       const reviewedFiles: string[] = [];
       const warnings: string[] = [];
 
+      let driveOcrUnavailable = false;
+      let driveOcrErrorMsg = '';
       for (let batchIdx = 0; batchIdx < maxBatches; batchIdx += 1) {
         options.onProgress?.(
           batchIdx === 0
@@ -1398,50 +1401,74 @@ class AppStore {
             }
 
             if (parsed.rowsDetected === 0 || parsed.isLikelyScanned) {
-              try {
-                ocrFilesScanned += 1;
-                const ocr = await readScannedManifestLocally(bytes, {
-                  filename: att.filename,
-                  subject: att.subject,
-                  emailDateMs: att.dateMs,
-                  source: 'gmail',
-                  gmailMessageId: att.messageId,
-                  recipientFilter,
-                  communeFilter,
-                  communeOnly,
-                  ignoreTargetFilter: options.ignoreTargetFilter,
-                  maxPages: 3,
-                  onProgress: (status) => options.onProgress?.(`${att.filename}: ${status}`),
-                });
-                parsedEntries.push(...ocr.entries);
-                const ocrRows =
-                  ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount;
-                totalRowsDetected += ocrRows;
-                matchedRows += ocr.entries.length;
-                if (ocr.entries.length === 0 && ocr.hasTargetCommune) {
-                  if (ocr.unreadableTrackingCount > 0) {
-                    warnings.push(
-                      `${att.filename}: se detectó ${communeFilter || 'ANTOFAGASTA'} por OCR local, pero ${ocr.unreadableTrackingCount} fila(s) no tuvieron seguimiento legible.`,
-                    );
-                  } else if (ocr.communeOnlyMatches.length > 0) {
-                    warnings.push(
-                      `${att.filename}: se detectaron ${ocr.communeOnlyMatches.length} fila(s) en ${communeFilter || 'ANTOFAGASTA'} con otro destinatario.`,
-                    );
-                  } else {
-                    warnings.push(
-                      `${att.filename}: el OCR local leyó «${communeFilter || 'ANTOFAGASTA'}», pero no se distinguió el código de seguimiento.`,
-                    );
-                  }
-                } else if (ocr.entries.length === 0 && !ocr.hasTargetCommune) {
-                  if (att.filename && unrecognizedFiles.length < 5) {
-                    unrecognizedFiles.push(att.filename);
-                  }
-                }
-              } catch (ocrErr) {
+              if (driveOcrUnavailable) {
+                if (att.messageId) failedIds.add(att.messageId);
                 if (att.filename && unrecognizedFiles.length < 5) {
                   unrecognizedFiles.push(att.filename);
                 }
-                warnings.push(`${att.filename} (OCR local): ${getErrorMessage(ocrErr)}`);
+              } else {
+                try {
+                  options.onProgress?.(`Leyendo escaneo ${att.filename} con Google Drive…`);
+                  const driveRes = await runGmailDriveOcr(
+                    { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
+                    {
+                      messageId: att.messageId,
+                      attachmentIndex: att.attachmentIndex ?? 0,
+                      filename: att.filename,
+                    },
+                  );
+                  ocrFilesScanned += 1;
+                  const ocr = parseDriveOcrResponse(driveRes.ocrLines, {
+                    filename: att.filename,
+                    subject: driveRes.subject || att.subject,
+                    emailDateMs: driveRes.dateMs || att.dateMs,
+                    source: 'gmail',
+                    gmailMessageId: att.messageId,
+                    recipientFilter,
+                    communeFilter,
+                    communeOnly,
+                    ignoreTargetFilter: options.ignoreTargetFilter,
+                  });
+                  parsedEntries.push(...ocr.entries);
+                  const ocrRows =
+                    ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount;
+                  totalRowsDetected += ocrRows;
+                  matchedRows += ocr.entries.length;
+                  if (ocr.entries.length === 0 && ocr.hasTargetCommune) {
+                    if (ocr.unreadableTrackingCount > 0) {
+                      warnings.push(
+                        `${att.filename}: Drive OCR detectó ${communeFilter || 'ANTOFAGASTA'}, pero ${ocr.unreadableTrackingCount} fila(s) no tuvieron seguimiento legible.`,
+                      );
+                    } else if (ocr.communeOnlyMatches.length > 0) {
+                      warnings.push(
+                        `${att.filename}: Drive OCR detectó ${ocr.communeOnlyMatches.length} fila(s) en ${communeFilter || 'ANTOFAGASTA'} con otro destinatario.`,
+                      );
+                    } else {
+                      warnings.push(
+                        `${att.filename}: Drive OCR leyó «${communeFilter || 'ANTOFAGASTA'}», pero no se distinguió el código de seguimiento.`,
+                      );
+                    }
+                  } else if (ocr.entries.length === 0 && !ocr.hasTargetCommune) {
+                    if (att.filename && unrecognizedFiles.length < 5) {
+                      unrecognizedFiles.push(att.filename);
+                    }
+                  }
+                } catch (ocrErr) {
+                  const errMsg = getErrorMessage(ocrErr);
+                  if (att.messageId) failedIds.add(att.messageId);
+                  if (att.filename && unrecognizedFiles.length < 5) {
+                    unrecognizedFiles.push(att.filename);
+                  }
+                  if (/no soportada|unsupported|gmail_ocr|Drive API/i.test(errMsg)) {
+                    driveOcrUnavailable = true;
+                    driveOcrErrorMsg = /Drive API/i.test(errMsg)
+                      ? errMsg
+                      : 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.';
+                    warnings.push(driveOcrErrorMsg);
+                  } else {
+                    warnings.push(`${att.filename} (OCR Drive): ${errMsg}`);
+                  }
+                }
               }
             } else {
               parsedEntries.push(...parsed.entries);
@@ -1642,7 +1669,7 @@ class AppStore {
             hasMore,
             usedFallback: true,
             message:
-              'Mostrando correos usando el modo compatible (actualiza GmailBridge.gs a v1.0.4 para listar hasta 100 correos al instante).',
+              'Mostrando correos usando el modo compatible (actualiza GmailBridge.gs a v1.1.0 para listar correos al instante y activar OCR de Google Drive).',
           };
         } catch (fallbackErr) {
           return {
@@ -1672,7 +1699,7 @@ class AppStore {
       cachedBase64?: string;
       ignoreTargetFilter?: boolean;
       communeOnly?: boolean;
-      autoLocalOcr?: boolean;
+      autoDriveOcr?: boolean;
       onProgress?: (status: string) => void;
     } = {},
   ): Promise<{
@@ -1693,7 +1720,8 @@ class AppStore {
     warnings: string[];
     syncedToSheets: boolean;
     missingManifestsBackend: boolean;
-    usedLocalOcr?: boolean;
+    usedDriveOcr?: boolean;
+    needsDriveOcrSetup?: boolean;
     ocrMatchedLines?: string[];
     decodedBarcodes?: string[];
     unreadableTrackingCount?: number;
@@ -1764,61 +1792,83 @@ class AppStore {
       let communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string; shipment?: string }> =
         [...parsed.communeOnlyMatches];
       const warnings = [...parsed.warnings];
-      let usedLocalOcr = false;
+      let usedDriveOcr = false;
+      let needsDriveOcrSetup = false;
       let ocrMatchedLines: string[] = [];
       let decodedBarcodes: string[] = [];
       let unreadableTrackingCount = 0;
 
       if (
-        options.autoLocalOcr !== false &&
+        options.autoDriveOcr !== false &&
         (parsed.isLikelyScanned || parsed.rowsDetected === 0)
       ) {
-        try {
-          const ocr = await readScannedManifestLocally(bytes, {
-            filename: item.filename,
-            subject: item.subject,
-            emailDateMs: item.dateMs,
-            source: 'gmail',
-            gmailMessageId: item.messageId,
-            recipientFilter,
-            communeFilter,
-            communeOnly,
-            ignoreTargetFilter: options.ignoreTargetFilter,
-            maxPages: 3,
-            onProgress: options.onProgress,
-          });
-          usedLocalOcr = true;
-          isLikelyScanned = false;
-          ocrMatchedLines = ocr.matchedLines;
-          decodedBarcodes = ocr.decodedBarcodes;
-          unreadableTrackingCount = ocr.unreadableTrackingCount;
-          hasTargetCommuneInText = hasTargetCommuneInText || ocr.hasTargetCommune;
-          if (!pageTextSample && ocr.ocrTextSample) pageTextSample = ocr.ocrTextSample;
-          if (!manifestNumber && ocr.manifestNumber) manifestNumber = ocr.manifestNumber;
-          if (!manifestDate && ocr.manifestDate) manifestDate = ocr.manifestDate;
-          if (ocr.entries.length > 0) {
-            finalEntries = ocr.entries;
-            matchedRows = Math.max(matchedRows, ocr.entries.length);
-            rowsDetected = Math.max(
-              rowsDetected,
-              ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
+        if (!bridgeUrl || !online || config.demo) {
+          warnings.push('Conecta GmailBridge.gs con internet para leer este PDF escaneado mediante OCR de Google Drive.');
+        } else {
+          try {
+            options.onProgress?.(`Leyendo ${item.filename} con OCR de Google Drive…`);
+            const driveRes = await runGmailDriveOcr(
+              { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
+              {
+                messageId: item.messageId,
+                attachmentIndex: item.attachmentIndex,
+                filename: item.filename,
+              },
             );
-          } else {
-            rowsDetected = Math.max(
-              rowsDetected,
-              ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
-            );
+            const ocr = parseDriveOcrResponse(driveRes.ocrLines, {
+              filename: item.filename,
+              subject: driveRes.subject || item.subject,
+              emailDateMs: driveRes.dateMs || item.dateMs,
+              source: 'gmail',
+              gmailMessageId: item.messageId,
+              recipientFilter,
+              communeFilter,
+              communeOnly,
+              ignoreTargetFilter: options.ignoreTargetFilter,
+            });
+            usedDriveOcr = true;
+            isLikelyScanned = false;
+            ocrMatchedLines = ocr.matchedLines;
+            decodedBarcodes = ocr.decodedBarcodes;
+            unreadableTrackingCount = ocr.unreadableTrackingCount;
+            hasTargetCommuneInText = hasTargetCommuneInText || ocr.hasTargetCommune;
+            if (!pageTextSample && ocr.ocrTextSample) pageTextSample = ocr.ocrTextSample;
+            if (!manifestNumber && ocr.manifestNumber) manifestNumber = ocr.manifestNumber;
+            if (!manifestDate && ocr.manifestDate) manifestDate = ocr.manifestDate;
+            if (ocr.entries.length > 0) {
+              finalEntries = ocr.entries;
+              matchedRows = Math.max(matchedRows, ocr.entries.length);
+              rowsDetected = Math.max(
+                rowsDetected,
+                ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
+              );
+            } else {
+              rowsDetected = Math.max(
+                rowsDetected,
+                ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
+              );
+            }
+            if (ocr.communeOnlyMatches.length > 0) {
+              communeOnlyMatches = [...communeOnlyMatches, ...ocr.communeOnlyMatches].slice(0, 12);
+            }
+            if (ocr.unreadableTrackingCount > 0 && ocr.entries.length === 0) {
+              warnings.push(
+                `Drive OCR detectó ${ocr.unreadableTrackingCount} fila(s) con ${communeFilter || 'ANTOFAGASTA'}, pero no se distinguió el número de seguimiento.`,
+              );
+            }
+          } catch (ocrErr) {
+            const errMsg = getErrorMessage(ocrErr);
+            if (/no soportada|unsupported|gmail_ocr|Drive API/i.test(errMsg)) {
+              needsDriveOcrSetup = true;
+              warnings.push(
+                /Drive API/i.test(errMsg)
+                  ? errMsg
+                  : 'Actualiza GmailBridge.gs a v1.1.0 y activa el servicio Drive API en Apps Script para leer fotos/escaneos.',
+              );
+            } else {
+              warnings.push(`OCR Google Drive: ${errMsg}`);
+            }
           }
-          if (ocr.communeOnlyMatches.length > 0) {
-            communeOnlyMatches = [...communeOnlyMatches, ...ocr.communeOnlyMatches].slice(0, 12);
-          }
-          if (ocr.unreadableTrackingCount > 0 && ocr.entries.length === 0) {
-            warnings.push(
-              `Se detectaron ${ocr.unreadableTrackingCount} fila(s) con ${communeFilter || 'ANTOFAGASTA'}, pero no se distinguió el número de seguimiento.`,
-            );
-          }
-        } catch (ocrErr) {
-          warnings.push(`OCR local: ${getErrorMessage(ocrErr)}`);
         }
       }
 
@@ -1855,7 +1905,8 @@ class AppStore {
         warnings,
         syncedToSheets,
         missingManifestsBackend,
-        usedLocalOcr,
+        usedDriveOcr,
+        needsDriveOcrSetup,
         ocrMatchedLines,
         decodedBarcodes,
         unreadableTrackingCount,

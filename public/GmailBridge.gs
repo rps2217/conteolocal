@@ -8,16 +8,19 @@
  * 1. Entra a https://script.google.com con la cuenta donde llegan los manifiestos.
  * 2. Crea un "Nuevo proyecto" (ej. ConteoPro Gmail).
  * 3. Pega este código completo.
- * 4. Ejecuta la función `configurarGmail` una vez y autoriza el permiso de lectura de Gmail.
+ * 4. (Recomendado para PDFs escaneados / fotos) En el menú izquierdo de Apps Script:
+ *    Servicios (+) → Drive API → Agregar.
+ * 5. Ejecuta la función `configurarGmail` una vez y autoriza Gmail (y Drive si lo activaste).
  *    Revisa el registro de ejecución para copiar el TOKEN generado.
- * 5. Implementar → Nueva implementación → Aplicación web:
+ * 6. Implementar → Nueva implementación (o Administrar implementaciones → Editar → Nueva versión):
+ *      - Tipo: Aplicación web
  *      - Ejecutar como: yo
  *      - Quién tiene acceso: Cualquier persona
- * 6. Copia la URL /exec y el TOKEN en ConteoPro → Ajustes → Manifiestos Gmail.
+ * 7. Copia la URL /exec y el TOKEN en ConteoPro → Ajustes → Configuración avanzada y administrador.
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.0.4';
+var GMAIL_BRIDGE_VERSION = '1.1.0';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -29,10 +32,12 @@ function configurarGmail() {
   }
   // Fuerza el diálogo de autorización de solo lectura para buscar PDFs.
   var threads = GmailApp.search('has:attachment filename:pdf', 0, 1);
+  var driveReady = hasDriveOcr_();
   Logger.log('========================================');
-  Logger.log('  ConteoPro Gmail Bridge listo');
+  Logger.log('  ConteoPro Gmail Bridge v' + GMAIL_BRIDGE_VERSION + ' listo');
   Logger.log('  TOKEN: ' + token);
   Logger.log('  Hilos PDF detectados en prueba: ' + threads.length);
+  Logger.log('  OCR Google Drive (Drive API): ' + (driveReady ? 'ACTIVO' : 'NO ACTIVADO (agrega Servicio Drive API)'));
   Logger.log('========================================');
   return token;
 }
@@ -83,6 +88,7 @@ function handleGmailRequest_(action, params, body) {
         tokenRequired: Boolean(expectedToken),
         supportsGmailManifests: true,
         supportsGmailList: true,
+        supportsDriveOcr: hasDriveOcr_(),
       });
     }
 
@@ -96,6 +102,10 @@ function handleGmailRequest_(action, params, body) {
 
     if (action === 'gmail_attachment') {
       return jsonGmail_(getSingleManifestAttachment_(params, body || {}));
+    }
+
+    if (action === 'gmail_ocr') {
+      return jsonGmail_(ocrManifestAttachmentWithDrive_(params, body || {}));
     }
 
     return jsonGmail_({ ok: false, error: 'Acción no soportada por GmailBridge: ' + action });
@@ -343,6 +353,224 @@ function getSingleManifestAttachment_(params, body) {
       base64: Utilities.base64Encode(bytes),
     },
   };
+}
+
+function hasDriveOcr_() {
+  try {
+    return (
+      typeof Drive !== 'undefined' &&
+      Boolean(Drive.Files) &&
+      (typeof Drive.Files.create === 'function' || typeof Drive.Files.insert === 'function')
+    );
+  } catch (ignoreDriveCheck) {
+    return false;
+  }
+}
+
+function ocrManifestAttachmentWithDrive_(params, body) {
+  if (!hasDriveOcr_()) {
+    return {
+      ok: false,
+      needsDriveApi: true,
+      error:
+        'Drive API no está activado en Apps Script. En GmailBridge.gs haz clic en Servicios (+) → Drive API → Agregar, y vuelve a implementar una nueva versión.',
+    };
+  }
+
+  var messageId = String((body && body.messageId) || params.messageId || '').trim();
+  var targetIndex = Number(
+    (body && body.attachmentIndex) !== undefined ? body.attachmentIndex : params.attachmentIndex,
+  );
+  var targetFilename = String((body && body.filename) || params.filename || '')
+    .trim()
+    .toLowerCase();
+
+  if (!messageId) {
+    return { ok: false, error: 'Falta messageId.' };
+  }
+
+  var message = GmailApp.getMessageById(messageId);
+  if (!message) {
+    return { ok: false, error: 'No se encontró el correo en Gmail.' };
+  }
+
+  var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
+  var chosen = null;
+  var chosenIndex = -1;
+
+  if (isFinite(targetIndex) && targetIndex >= 0 && targetIndex < files.length) {
+    var candidate = files[targetIndex];
+    var candName = String(candidate.getName() || '');
+    var candType = String(candidate.getContentType() || '').toLowerCase();
+    if (candType.indexOf('pdf') !== -1 || /\.pdf$/i.test(candName)) {
+      chosen = candidate;
+      chosenIndex = targetIndex;
+    }
+  }
+
+  if (!chosen) {
+    for (var f = 0; f < files.length; f += 1) {
+      var file = files[f];
+      var name = String(file.getName() || '');
+      var contentType = String(file.getContentType() || '').toLowerCase();
+      var isPdf = contentType.indexOf('pdf') !== -1 || /\.pdf$/i.test(name);
+      if (!isPdf) continue;
+      if (targetFilename && name.toLowerCase() === targetFilename) {
+        chosen = file;
+        chosenIndex = f;
+        break;
+      }
+      if (!chosen) {
+        chosen = file;
+        chosenIndex = f;
+      }
+    }
+  }
+
+  if (!chosen) {
+    return { ok: false, error: 'No se encontró el PDF adjunto en ese correo.' };
+  }
+
+  var bytes = chosen.getBytes();
+  if (!bytes || bytes.length === 0) {
+    return { ok: false, error: 'El PDF adjunto está vacío.' };
+  }
+  if (bytes.length > 8 * 1024 * 1024) {
+    return { ok: false, error: 'El PDF adjunto supera el límite de 8 MB para OCR.' };
+  }
+
+  var tempTitle = '_tmp_ocr_' + Date.now() + '_' + String(chosen.getName() || 'manifiesto');
+  var blob = Utilities.newBlob(bytes, 'application/pdf', chosen.getName() || 'manifiesto.pdf');
+  var ocrResult = extractTextWithDriveOcr_(blob, tempTitle);
+
+  return {
+    ok: true,
+    version: GMAIL_BRIDGE_VERSION,
+    driveVersion: ocrResult.driveVersion,
+    ocrText: ocrResult.text,
+    ocrLines: ocrResult.lines,
+    attachment: {
+      messageId: messageId,
+      threadId: String(message.getThread() ? message.getThread().getId() : ''),
+      subject: String(message.getSubject() || ''),
+      from: String(message.getFrom() || ''),
+      dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
+      filename: String(chosen.getName() || 'manifiesto.pdf'),
+      attachmentIndex: chosenIndex,
+      size: bytes.length,
+    },
+  };
+}
+
+function extractTextWithDriveOcr_(blob, tempTitle) {
+  var tempFileId = '';
+  var driveVersion = 'unknown';
+
+  try {
+    if (typeof Drive.Files.create === 'function') {
+      // Drive API v3 (predeterminado en proyectos nuevos de Apps Script)
+      driveVersion = 'v3';
+      var created = Drive.Files.create(
+        {
+          name: tempTitle,
+          mimeType: 'application/vnd.google-apps.document',
+        },
+        blob,
+        { fields: 'id' },
+      );
+      tempFileId = created && created.id ? String(created.id) : '';
+    } else if (typeof Drive.Files.insert === 'function') {
+      // Drive API v2 (compatibilidad con proyectos antiguos)
+      driveVersion = 'v2';
+      var inserted = Drive.Files.insert(
+        {
+          title: tempTitle,
+          mimeType: 'application/vnd.google-apps.document',
+        },
+        blob,
+        { ocr: true, ocrLanguage: 'es' },
+      );
+      tempFileId = inserted && inserted.id ? String(inserted.id) : '';
+    } else {
+      throw new Error('Drive API no expone Files.create ni Files.insert.');
+    }
+
+    if (!tempFileId) {
+      throw new Error('Google Drive no devolvió un ID de documento temporal para OCR.');
+    }
+
+    var doc = DocumentApp.openById(tempFileId);
+    var body = doc.getBody();
+    var lines = [];
+    var numChildren = body.getNumChildren();
+
+    for (var i = 0; i < numChildren; i += 1) {
+      var child = body.getChild(i);
+      var type = child.getType();
+
+      if (type === DocumentApp.ElementType.TABLE) {
+        var table = child.asTable();
+        var numRows = table.getNumRows();
+        for (var r = 0; r < numRows; r += 1) {
+          var row = table.getRow(r);
+          var numCells = row.getNumCells();
+          var rowParts = [];
+          for (var c = 0; c < numCells; c += 1) {
+            var cellText = String(row.getCell(c).getText() || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (cellText) rowParts.push(cellText);
+          }
+          var joinedRow = rowParts.join(' ');
+          if (joinedRow) lines.push(joinedRow);
+        }
+      } else if (
+        type === DocumentApp.ElementType.PARAGRAPH ||
+        type === DocumentApp.ElementType.LIST_ITEM
+      ) {
+        var rawText = String(child.asText ? child.asText().getText() : '');
+        var splitLines = rawText.split(/\r?\n/);
+        for (var s = 0; s < splitLines.length; s += 1) {
+          var cleaned = splitLines[s].replace(/\s+/g, ' ').trim();
+          if (cleaned) lines.push(cleaned);
+        }
+      }
+    }
+
+    // Respaldo por si algún bloque quedó fuera de párrafos/tablas
+    if (!lines.length) {
+      var fullText = String(body.getText() || '');
+      var fallbackSplit = fullText.split(/\r?\n/);
+      for (var k = 0; k < fallbackSplit.length; k += 1) {
+        var fb = fallbackSplit[k].replace(/\s+/g, ' ').trim();
+        if (fb) lines.push(fb);
+      }
+    }
+
+    return {
+      driveVersion: driveVersion,
+      text: lines.join('\n'),
+      lines: lines,
+    };
+  } finally {
+    if (tempFileId) {
+      try {
+        if (typeof Drive.Files.remove === 'function') {
+          Drive.Files.remove(tempFileId);
+        } else if (typeof Drive.Files.update === 'function') {
+          Drive.Files.update({ trashed: true }, tempFileId);
+        } else {
+          DriveApp.getFileById(tempFileId).setTrashed(true);
+        }
+      } catch (ignoreDelete) {
+        try {
+          DriveApp.getFileById(tempFileId).setTrashed(true);
+        } catch (ignoreTrash) {
+          // Nada más que hacer; el usuario puede limpiar manualmente si falla el borrado.
+        }
+      }
+    }
+  }
 }
 
 function jsonGmail_(payload) {
