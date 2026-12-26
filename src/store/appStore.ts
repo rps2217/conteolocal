@@ -1730,7 +1730,7 @@ class AppStore {
     ocrMatchedRowCells?: string[][];
     ocrCandidateTrackingNumbers?: string[];
     ocrCandidateReferences?: string[];
-    importedShipments?: Array<{ shipment: string; reference?: string }>;
+    importedShipments?: Array<{ shipment: string; reference?: string; expectedPackages?: number }>;
     decodedBarcodes?: string[];
     unreadableTrackingCount?: number;
     message?: string;
@@ -1853,8 +1853,8 @@ class AppStore {
             unreadableTrackingCount = ocr.unreadableTrackingCount;
             hasTargetCommuneInText = hasTargetCommuneInText || ocr.hasTargetCommune;
             if (!pageTextSample && ocr.ocrTextSample) pageTextSample = ocr.ocrTextSample;
-            if (!manifestNumber && ocr.manifestNumber) manifestNumber = ocr.manifestNumber;
-            if (!manifestDate && ocr.manifestDate) manifestDate = ocr.manifestDate;
+            if (ocr.manifestNumber) manifestNumber = ocr.manifestNumber;
+            if (ocr.manifestDate) manifestDate = ocr.manifestDate;
             if (ocr.entries.length > 0) {
               finalEntries = ocr.entries;
               matchedRows = Math.max(matchedRows, ocr.entries.length);
@@ -1936,6 +1936,7 @@ class AppStore {
         importedShipments: finalEntries.map((entry) => ({
           shipment: entry.shipment,
           ...(entry.reference ? { reference: entry.reference } : {}),
+          expectedPackages: Math.max(1, entry.expectedPackages || 1),
         })),
         decodedBarcodes,
         unreadableTrackingCount,

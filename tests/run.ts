@@ -1264,6 +1264,41 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.communeOnlyMatches[0].shipment, '770003901851');
   });
 
+  test('parseDriveOcrResponse captura referencia 597871-599980/2, 7 bultos, seguimiento y N° de manifiesto real', () => {
+    const driveLines = [
+      'MANIFIESTO RESUMEN Rut: 79781370-2 Número 26113566 Razón FARMACIAS KNOP Fecha Creación: 18/12/2026 Cuenta 530968 Comuna: VINA DEL MAR CORREOSCHILE Usuario: _GTS037756',
+      'REFERENCIA SEGUIMIENTO N° PRODUCTO DESTINATARIO Comuna:',
+      '1 DISTRIBUCION EXPRESA FARMA',
+      'FARMACIAS KNOP LOCAL 10',
+      'SANTIAGO',
+      '597800/1',
+      '2',
+      '777003947001',
+      '34 DISTRIBUCION EXPRESA FARMA',
+      'FKNOP LOCAL121',
+      'ANTOFAGASTA',
+      '597871-599980/2',
+      '7',
+      '777003947317',
+    ];
+    const parsed = parseDriveOcrResponse(driveLines, {
+      filename: '20261218_155107.pdf',
+      subject: 'MANIFIESTO CORREOS 18/12',
+      source: 'gmail',
+      gmailMessageId: 'msg-real-1',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(parsed.manifestNumber, '26113566');
+    assert.equal(parsed.manifestDate, '18-12-2026');
+    assert.equal(parsed.hasTargetCommune, true);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '777003947317');
+    assert.equal(parsed.entries[0].reference, '597871-599980/2');
+    assert.equal(parsed.entries[0].expectedPackages, 7);
+    assert.ok(!parsed.candidateReferences.includes('79781370-2'));
+  });
+
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);
 }

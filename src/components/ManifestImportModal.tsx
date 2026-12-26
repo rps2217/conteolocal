@@ -89,7 +89,7 @@ interface EmailAnalysisState {
   ocrMatchedRowCells?: string[][];
   ocrCandidateTrackingNumbers?: string[];
   ocrCandidateReferences?: string[];
-  importedShipments?: Array<{ shipment: string; reference?: string }>;
+  importedShipments?: Array<{ shipment: string; reference?: string; expectedPackages?: number }>;
   decodedBarcodesCount?: number;
   unreadableTrackingCount?: number;
 }
@@ -703,7 +703,9 @@ export function ManifestImportModal({
       return;
     }
     const key = emailItemKey(item);
-    const subjectFallbackNum = item.subject.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i)?.[1]?.trim();
+    const subjectFallbackNum = item.subject
+      .match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?((?=[A-Z0-9_-]*\d)[A-Z0-9_-]{5,28})/i)?.[1]
+      ?.trim();
     const manifestNumber =
       analysis.manifestNumber ||
       subjectFallbackNum ||
@@ -1448,6 +1450,10 @@ export function ManifestImportModal({
                                       <span className="text-ink">
                                         <span className="text-muted">Ref:</span>{' '}
                                         <strong>{row.reference || '—'}</strong>
+                                      </span>
+                                      <span className="text-ink">
+                                        <span className="text-muted">Bultos:</span>{' '}
+                                        <strong>{row.expectedPackages ?? 1}</strong>
                                       </span>
                                     </div>
                                     {row.reference ? (

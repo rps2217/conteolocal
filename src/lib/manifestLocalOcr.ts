@@ -102,7 +102,7 @@ export function extractSubjectManifestInfo(
 ): { manifestNumber: string; manifestDate: string } {
   const s = (subject ?? '').trim();
   const numMatch =
-    s.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i) ||
+    s.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?((?=[A-Z0-9_-]*\d)[A-Z0-9_-]{5,28})/i) ||
     s.match(/N[uú]mero\s*:?\s*(\d{5,15})/i) ||
     s.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
     s.match(/N[°º]\s*(\d{5,15})/i);
@@ -181,8 +181,8 @@ function looksLikeRecipientNumber(text: string, recipientFilter?: string): boole
   if (!storeNum) return false;
   const normText = normalizeManifestMatchText(text);
   return (
-    new RegExp(`\\b${storeNum}\\b`).test(normText) &&
-    /knop|local|farmac/i.test(ocrFuzzyNormalize(text))
+    new RegExp(`(?:\\b|local|loc|l[-\\s]?)${storeNum}\\b`, 'i').test(normText) &&
+    /knop|fknop|local|farmac/i.test(ocrFuzzyNormalize(text))
   );
 }
 
@@ -198,8 +198,9 @@ function fixOcrDigitsInToken(token: string): string {
 function extractTrackingCandidates(text: string): string[] {
   const candidates = new Set<string>();
   const withoutRefs = text
-    .replace(/\b[A-Z]{1,3}\s?\d{2,7}\s?[/-]\s?\d{3,10}\b/gi, ' ')
-    .replace(/\b\d{3,9}\s?\/\s?\d{4,10}\b/g, ' ')
+    .replace(/\b\d{4,10}\s*-\s*\d{4,10}(?:\s*\/\s*\d{1,6})?\b/g, ' ')
+    .replace(/\b[A-Z]{1,3}\s?\d{2,7}\s?[/-]\s?\d{1,10}\b/gi, ' ')
+    .replace(/\b\d{3,10}\s?\/\s?\d{1,10}\b/g, ' ')
     .replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ')
     .replace(/\b\d{1,2}\.\d{3}\.\d{3}[-][0-9kK]\b/g, ' ')
     .replace(/\b\d{7,8}[-][0-9kK]\b/g, ' ');
@@ -255,14 +256,23 @@ function normalizeRefToken(raw: string): string {
   return raw.replace(/\s+/g, '').toUpperCase();
 }
 
+function stripDatesRutsAndTracking(text: string): string {
+  return text
+    .replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}\.\d{3}\.\d{3}[-][0-9kK]\b/g, ' ')
+    .replace(/\b\d{7,8}[-][0-9kK]\b/g, ' ')
+    .replace(/\b\d{10,16}\b/g, ' ');
+}
+
 function extractReference(text: string): string {
-  // Evitar fechas tipo 21/12/2026 o 21-12-2026 antes de evaluar patrones de referencia
-  const withoutDates = text.replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ');
+  // Evitar fechas (21/12/2026), RUTs (79781370-2) y números de seguimiento (777003947317)
+  const clean = stripDatesRutsAndTracking(text);
   const m =
-    withoutDates.match(/\b([A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{3,10})\b/i) ||
-    withoutDates.match(/\b(\d{3,9}\s?\/\s?\d{4,10})\b/) ||
-    withoutDates.match(/\b([A-Z]\d{3,6}\s?-\s?\d{4,10})\b/i) ||
-    withoutDates.match(/\b(?:GU[IÍ]A|REF(?:ERENCIA)?|FACT(?:URA)?)\s*[:.#-]?\s*([A-Z0-9][A-Z0-9/-]{4,20})\b/i);
+    clean.match(/\b(\d{4,10}\s?-\s?\d{4,10}(?:\s?\/\s?\d{1,4})?)\b/) ||
+    clean.match(/\b([A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{1,10})\b/i) ||
+    clean.match(/\b(\d{4,10}\s?\/\s?\d{1,10})\b/) ||
+    clean.match(/\b([A-Z]\d{3,6}\s?-\s?\d{2,10})\b/i) ||
+    clean.match(/\b(?:GU[IÍ]A|REF(?:ERENCIA)?|FACT(?:URA)?)\s*[:.#-]?\s*([A-Z0-9][A-Z0-9/-]{4,24})\b/i);
   if (!m) return '';
   const cleaned = normalizeRefToken(m[1]);
   // No devolver encabezados ni palabras sueltas sin dígitos
@@ -275,10 +285,11 @@ function extractAllReferences(lines: Array<{ text: string }>): string[] {
   const out: string[] = [];
   for (const line of lines) {
     if (isHeaderLine(line.text)) continue;
-    const withoutDates = line.text.replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ');
-    const pattern = /\b([A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{3,10}|\d{3,9}\s?\/\s?\d{4,10}|[A-Z]\d{3,6}\s?-\s?\d{4,10})\b/gi;
+    const clean = stripDatesRutsAndTracking(line.text);
+    const pattern =
+      /\b(\d{4,10}\s?-\s?\d{4,10}(?:\s?\/\s?\d{1,4})?|[A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{1,10}|\d{4,10}\s?\/\s?\d{1,10}|[A-Z]\d{3,6}\s?-\s?\d{2,10})\b/gi;
     let found = false;
-    for (const match of withoutDates.matchAll(pattern)) {
+    for (const match of clean.matchAll(pattern)) {
       const ref = normalizeRefToken(match[1]);
       if (/\d/.test(ref) && !seen.has(ref)) {
         seen.add(ref);
@@ -297,17 +308,55 @@ function extractAllReferences(lines: Array<{ text: string }>): string[] {
   return out;
 }
 
-function extractPackagesCount(text: string, shipment: string): number {
-  const cleaned = shipment ? text.replace(shipment, ' ') : text;
+function extractPackagesCount(text: string, shipment: string, reference = ''): number {
+  let cleaned = text;
+  if (shipment) cleaned = cleaned.replace(shipment, ' ');
+  if (reference) cleaned = cleaned.replace(reference, ' ');
+  // Quitar referencias tipo 597871-599980/2 o F2316/1299528 para no leer "/2" como 2 bultos
+  cleaned = cleaned
+    .replace(/\b\d{4,10}\s*-\s*\d{4,10}(?:\s*\/\s*\d{1,4})?\b/g, ' ')
+    .replace(/\b[A-Z]{1,3}\s?\d{2,7}\s?[/-]\s?\d{1,10}\b/gi, ' ')
+    .replace(/\b\d{3,10}\s?\/\s?\d{1,10}\b/g, ' ');
+
   const bultosMatch = cleaned.match(/(?:bultos?|piezas?|cant\.?)\s*[:.]?\s*(\d{1,3})\b/i);
   if (bultosMatch) {
     const n = Number.parseInt(bultosMatch[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 200) return n;
+  }
+  const standalone = cleaned.trim().match(/^([1-9]\d{0,2})$/);
+  if (standalone) {
+    const n = Number.parseInt(standalone[1], 10);
     if (Number.isFinite(n) && n >= 1 && n <= 200) return n;
   }
   const trailing = cleaned.trim().match(/\s([1-9]\d?)$/);
   if (trailing) {
     const n = Number.parseInt(trailing[1], 10);
     if (Number.isFinite(n) && n >= 1 && n <= 30) return n;
+  }
+  return 1;
+}
+
+function extractRowPackagesFromContext(
+  currentText: string,
+  forwardLines: Array<{ text: string }>,
+  shipment: string,
+  reference: string,
+): number {
+  // 1. Priorizar celda numérica aislada (1..200) en las líneas posteriores a la comuna
+  // (en CorreosChile la columna BULTOS viene entre REFERENCIA y SEGUIMIENTO, o justo después).
+  for (const line of forwardLines) {
+    const raw = line.text.trim();
+    if (/^[1-9]\d{0,2}$/.test(raw)) {
+      const n = Number.parseInt(raw, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 200) return n;
+    }
+  }
+  // 2. Buscar "bultos: N" o entero suelto dentro de la misma línea (quitando ref y tracking)
+  const fromCurrent = extractPackagesCount(currentText, shipment, reference);
+  if (fromCurrent > 1) return fromCurrent;
+  for (const line of forwardLines) {
+    const n = extractPackagesCount(line.text, shipment, reference);
+    if (n > 1) return n;
   }
   return 1;
 }
@@ -576,7 +625,9 @@ export function parseOcrLinesToShipments(
     if (seenShipments.has(matchedShipment)) continue;
     seenShipments.add(matchedShipment);
 
-    const expectedPackages = extractPackagesCount(current.text, matchedShipment);
+    const expectedPackages = rowCtx
+      ? extractRowPackagesFromContext(current.text, rowCtx.forward, matchedShipment, reference)
+      : extractPackagesCount(current.text, matchedShipment, reference);
     entries.push({
       id: `mf_${options.manifestNumber}_${matchedShipment}`,
       manifestNumber: options.manifestNumber,
@@ -806,10 +857,22 @@ export function parseTableRowsToShipments(
         const n = Number.parseInt(pkgText, 10);
         if (Number.isFinite(n) && n >= 1 && n <= 200) expectedPackages = n;
       } else {
-        expectedPackages = extractPackagesCount(pkgText, matchedShipment);
+        expectedPackages = extractPackagesCount(pkgText, matchedShipment, reference);
       }
     } else {
-      expectedPackages = extractPackagesCount(rowText, matchedShipment);
+      const standaloneCell = nonEmptyCells.find(
+        (c) =>
+          c !== matchedShipment &&
+          c !== reference &&
+          /^[1-9]\d{0,2}$/.test(c.trim()) &&
+          // Evitar confundir el número de fila (primera celda) con los bultos
+          c !== nonEmptyCells[0],
+      );
+      if (standaloneCell) {
+        expectedPackages = Number.parseInt(standaloneCell.trim(), 10);
+      } else {
+        expectedPackages = extractPackagesCount(rowText, matchedShipment, reference);
+      }
     }
 
     const recipientLabel =
@@ -909,10 +972,10 @@ export function parseDriveOcrResponse(
   const headerMatch =
     fullText.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
     fullText.match(/N[uú]mero\s*:?\s*(\d{5,15})/i) ||
-    fullText.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i);
+    fullText.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?((?=[A-Z0-9_-]*\d)[A-Z0-9_-]{5,28})/i);
   const manifestNumber =
-    subjectInfo.manifestNumber ||
     (headerMatch ? headerMatch[1].trim() : '') ||
+    subjectInfo.manifestNumber ||
     options.filename.replace(/\.pdf$/i, '').trim() ||
     `DRV-${Date.now()}`;
   const headerDateMatch = fullText.match(/Fecha\s*Creaci[oó]n\s*:?\s*(\d{1,2})[/-](\d{1,2})[/-](20\d{2})/i);
