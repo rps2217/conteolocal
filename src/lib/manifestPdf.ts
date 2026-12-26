@@ -284,6 +284,31 @@ export function decodeBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+export function normalizeManifestMatchText(value?: string): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchesManifestTarget(
+  entry: { recipient?: string; commune?: string },
+  recipientFilter?: string,
+  communeFilter?: string,
+): boolean {
+  const normRecipFilter = normalizeManifestMatchText(recipientFilter);
+  const normCommFilter = normalizeManifestMatchText(communeFilter);
+  if (normRecipFilter && !normalizeManifestMatchText(entry.recipient).includes(normRecipFilter)) {
+    return false;
+  }
+  if (normCommFilter && !normalizeManifestMatchText(entry.commune).includes(normCommFilter)) {
+    return false;
+  }
+  return true;
+}
+
 export async function parseCorreosManifestPdf(
   input: Uint8Array | ArrayBuffer,
   options: {
@@ -291,6 +316,8 @@ export async function parseCorreosManifestPdf(
     gmailMessageId?: string;
     filename?: string;
     importedAt?: number;
+    recipientFilter?: string;
+    communeFilter?: string;
   } = {},
 ): Promise<ParsedManifestPdf> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -306,6 +333,10 @@ export async function parseCorreosManifestPdf(
   const entries: ManifestShipment[] = [];
   const importedAt = options.importedAt ?? Date.now();
   const source = options.source ?? 'pdf';
+  const hasTargetFilter = Boolean(
+    normalizeManifestMatchText(options.recipientFilter) ||
+      normalizeManifestMatchText(options.communeFilter),
+  );
 
   let meta: ManifestPdfMeta = {
     manifestNumber: options.filename?.replace(/\.pdf$/i, '').trim() || `MAN-${importedAt}`,
@@ -381,69 +412,6 @@ export async function parseCorreosManifestPdf(
       if (rowAnchors.length === 0) continue;
       rowsDetected += rowAnchors.length;
 
-      // Extraer y decodificar códigos de barra desde imágenes incrustadas bajo la cabecera
-      const ops = await page.getOperatorList();
-      const ctmStack: number[][] = [];
-      let ctm = [1, 0, 0, 1, 0, 0];
-      const barcodeCandidates: PdfBarcodeCandidate[] = [];
-
-      for (let i = 0; i < ops.fnArray.length; i += 1) {
-        const fn = ops.fnArray[i];
-        const args = ops.argsArray[i];
-        if (fn === pdfjsLib.OPS.save) {
-          ctmStack.push([...ctm]);
-        } else if (fn === pdfjsLib.OPS.restore) {
-          ctm = ctmStack.pop() ?? [1, 0, 0, 1, 0, 0];
-        } else if (fn === pdfjsLib.OPS.transform && Array.isArray(args)) {
-          ctm = mulMatrix(ctm, args as number[]);
-        } else if (
-          (fn === pdfjsLib.OPS.paintImageXObject || fn === pdfjsLib.OPS.paintInlineImageXObject) &&
-          Array.isArray(args)
-        ) {
-          let img: PdfImageLike | null = null;
-          if (fn === pdfjsLib.OPS.paintInlineImageXObject) {
-            img = (args[0] as PdfImageLike | undefined) ?? null;
-          } else {
-            const imgId = String(args[0] ?? '');
-            img = await new Promise<PdfImageLike | null>((resolve) => {
-              const timer = setTimeout(() => resolve(null), 1000);
-              try {
-                const targetPool =
-                  imgId.startsWith('g_') &&
-                  (page as unknown as { commonObjs?: typeof page.objs }).commonObjs
-                    ? (page as unknown as { commonObjs: typeof page.objs }).commonObjs
-                    : page.objs;
-                targetPool.get(
-                  imgId,
-                  (val: unknown) => {
-                    clearTimeout(timer);
-                    resolve((val as PdfImageLike | null) ?? null);
-                  },
-                  () => {
-                    clearTimeout(timer);
-                    resolve(null);
-                  },
-                );
-              } catch {
-                clearTimeout(timer);
-                resolve(null);
-              }
-            });
-          }
-          if (!img || img.width < 200 || img.height < 80) continue;
-          const centerX = ctm[4] + Math.abs(ctm[0]) / 2;
-          const centerY = ctm[5] + Math.abs(ctm[3]) / 2;
-          if (centerY >= headerY) continue;
-          if (centerX < (colPos.reference + colPos.tracking) / 2 - 40) continue;
-
-          const decoded = decodeBarcodeImage(img);
-          if (decoded) {
-            decodedBarcodes += 1;
-            barcodeCandidates.push({ code: decoded, centerX, centerY });
-          }
-        }
-      }
-
       // Límites horizontales de columnas usando puntos medios con margen seguro
       const bProdLeft = colPos.rowNum + 18;
       const bRecipLeft = Math.min(colPos.recipient - 35, (colPos.product + colPos.recipient) / 2);
@@ -464,8 +432,18 @@ export async function parseCorreosManifestPdf(
             )
           : 44;
 
-      const usedBarcodes = new Set<number>();
+      interface ParsedPageRow {
+        anchor: PdfTextBox;
+        rowNumber: number;
+        product: string;
+        recipient: string;
+        commune: string;
+        reference: string;
+        textTracking: string;
+        expectedPackages: number;
+      }
 
+      const parsedRows: ParsedPageRow[] = [];
       for (let r = 0; r < rowAnchors.length; r += 1) {
         const anchor = rowAnchors[r];
         const prevAnchor = rowAnchors[r - 1];
@@ -501,15 +479,120 @@ export async function parseCorreosManifestPdf(
           Number.parseInt(bultosRaw.replace(/\D+/g, ''), 10) || 1,
         );
 
+        if (
+          hasTargetFilter &&
+          !matchesManifestTarget(
+            { recipient, commune },
+            options.recipientFilter,
+            options.communeFilter,
+          )
+        ) {
+          continue;
+        }
+
+        parsedRows.push({
+          anchor,
+          rowNumber: Number.parseInt(anchor.str.trim(), 10) || r + 1,
+          product,
+          recipient,
+          commune,
+          reference,
+          textTracking,
+          expectedPackages,
+        });
+      }
+
+      if (parsedRows.length === 0) continue;
+
+      const rowsNeedingBarcode = parsedRows.filter((row) => row.textTracking.length < 8);
+      const barcodeCandidates: PdfBarcodeCandidate[] = [];
+
+      if (rowsNeedingBarcode.length > 0) {
+        // Extraer y decodificar solo las imágenes de códigos de barra cercanas a filas objetivo
+        const ops = await page.getOperatorList();
+        const ctmStack: number[][] = [];
+        let ctm = [1, 0, 0, 1, 0, 0];
+
+        for (let i = 0; i < ops.fnArray.length; i += 1) {
+          const fn = ops.fnArray[i];
+          const args = ops.argsArray[i];
+          if (fn === pdfjsLib.OPS.save) {
+            ctmStack.push([...ctm]);
+          } else if (fn === pdfjsLib.OPS.restore) {
+            ctm = ctmStack.pop() ?? [1, 0, 0, 1, 0, 0];
+          } else if (fn === pdfjsLib.OPS.transform && Array.isArray(args)) {
+            ctm = mulMatrix(ctm, args as number[]);
+          } else if (
+            (fn === pdfjsLib.OPS.paintImageXObject || fn === pdfjsLib.OPS.paintInlineImageXObject) &&
+            Array.isArray(args)
+          ) {
+            const centerX = ctm[4] + Math.abs(ctm[0]) / 2;
+            const centerY = ctm[5] + Math.abs(ctm[3]) / 2;
+            if (centerY >= headerY) continue;
+            if (centerX < (colPos.reference + colPos.tracking) / 2 - 40) continue;
+
+            if (
+              hasTargetFilter &&
+              !rowsNeedingBarcode.some(
+                (row) => Math.abs(centerY - row.anchor.y) <= avgRowGap * 0.85,
+              )
+            ) {
+              continue;
+            }
+
+            let img: PdfImageLike | null = null;
+            if (fn === pdfjsLib.OPS.paintInlineImageXObject) {
+              img = (args[0] as PdfImageLike | undefined) ?? null;
+            } else {
+              const imgId = String(args[0] ?? '');
+              img = await new Promise<PdfImageLike | null>((resolve) => {
+                const timer = setTimeout(() => resolve(null), 1000);
+                try {
+                  const targetPool =
+                    imgId.startsWith('g_') &&
+                    (page as unknown as { commonObjs?: typeof page.objs }).commonObjs
+                      ? (page as unknown as { commonObjs: typeof page.objs }).commonObjs
+                      : page.objs;
+                  targetPool.get(
+                    imgId,
+                    (val: unknown) => {
+                      clearTimeout(timer);
+                      resolve((val as PdfImageLike | null) ?? null);
+                    },
+                    () => {
+                      clearTimeout(timer);
+                      resolve(null);
+                    },
+                  );
+                } catch {
+                  clearTimeout(timer);
+                  resolve(null);
+                }
+              });
+            }
+            if (!img || img.width < 200 || img.height < 80) continue;
+
+            const decoded = decodeBarcodeImage(img);
+            if (decoded) {
+              decodedBarcodes += 1;
+              barcodeCandidates.push({ code: decoded, centerX, centerY });
+            }
+          }
+        }
+      }
+
+      const usedBarcodes = new Set<number>();
+
+      for (const row of parsedRows) {
         // Emparejar código de barras decodificado más cercano a esta fila
-        let matchedBarcode = textTracking.length >= 8 ? textTracking : '';
+        let matchedBarcode = row.textTracking.length >= 8 ? row.textTracking : '';
         if (!matchedBarcode) {
           let bestIdx = -1;
           let bestDist = Infinity;
           for (let bi = 0; bi < barcodeCandidates.length; bi += 1) {
             if (usedBarcodes.has(bi)) continue;
             const candidate = barcodeCandidates[bi];
-            const dist = Math.abs(candidate.centerY - anchor.y);
+            const dist = Math.abs(candidate.centerY - row.anchor.y);
             if (dist <= avgRowGap * 0.75 && dist < bestDist) {
               bestDist = dist;
               bestIdx = bi;
@@ -522,24 +605,25 @@ export async function parseCorreosManifestPdf(
         }
 
         if (!matchedBarcode) {
-          warnings.push(`Fila ${anchor.str.trim()} (${recipient || 'sin destinatario'}): no se pudo leer el código de barras.`);
+          warnings.push(
+            `Fila ${row.anchor.str.trim()} (${row.recipient || 'sin destinatario'}): no se pudo leer el código de barras.`,
+          );
           continue;
         }
 
-        const rowNumber = Number.parseInt(anchor.str.trim(), 10) || r + 1;
         entries.push({
           id: `mf_${meta.manifestNumber}_${matchedBarcode}`,
           manifestNumber: meta.manifestNumber,
           manifestDate: meta.manifestDate,
           ...(meta.account ? { account: meta.account } : {}),
           ...(meta.communeOrigin ? { communeOrigin: meta.communeOrigin } : {}),
-          rowNumber,
-          ...(product ? { product } : {}),
-          recipient: recipient || `Envío ${matchedBarcode}`,
-          ...(commune ? { commune } : {}),
-          ...(reference ? { reference } : {}),
+          rowNumber: row.rowNumber,
+          ...(row.product ? { product: row.product } : {}),
+          recipient: row.recipient || `Envío ${matchedBarcode}`,
+          ...(row.commune ? { commune: row.commune } : {}),
+          ...(row.reference ? { reference: row.reference } : {}),
           shipment: matchedBarcode,
-          expectedPackages,
+          expectedPackages: row.expectedPackages,
           source,
           ...(options.gmailMessageId ? { gmailMessageId: options.gmailMessageId } : {}),
           importedAt,

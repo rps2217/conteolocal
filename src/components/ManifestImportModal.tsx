@@ -16,7 +16,7 @@ import { Badge } from './ui/Badge';
 import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
 import { useApp, store } from '../store/appStore';
-import { parseCorreosManifestPdf } from '../lib/manifestPdf';
+import { matchesManifestTarget, parseCorreosManifestPdf } from '../lib/manifestPdf';
 import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
 import { formatDateTime, formatNumber } from '../lib/format';
@@ -71,10 +71,22 @@ export function ManifestImportModal({
   const hasBridgeUrl = Boolean((config.gmailBridgeUrl ?? '').trim());
   const isGmailReady = gmailEnabled && hasBridgeUrl && !config.demo && state.online;
 
+  const activeRecipientFilter = (config.manifestFilterRecipient ?? '').trim();
+  const activeCommuneFilter = (config.manifestFilterCommune ?? '').trim();
+
   const groupedManifests = useMemo<ManifestGroup[]>(() => {
     const byManifest = new Map<string, ManifestShipment[]>();
     for (const item of state.manifests) {
       if (item.deletedAt) continue;
+      if (
+        !matchesManifestTarget(
+          item,
+          config.manifestFilterRecipient,
+          config.manifestFilterCommune,
+        )
+      ) {
+        continue;
+      }
       const key = item.manifestNumber || 'Sin número';
       const list = byManifest.get(key) ?? [];
       list.push(item);
@@ -109,7 +121,12 @@ export function ManifestImportModal({
     }
 
     return groups.sort((a, b) => b.importedAt - a.importedAt);
-  }, [state.manifests, scannedShipments]);
+  }, [
+    state.manifests,
+    scannedShipments,
+    config.manifestFilterRecipient,
+    config.manifestFilterCommune,
+  ]);
 
   const totalLiveShipments = useMemo(
     () => groupedManifests.reduce((sum, g) => sum + g.items.length, 0),
@@ -176,6 +193,7 @@ export function ManifestImportModal({
     try {
       const allEntries: ManifestShipment[] = [];
       const warnings: string[] = [];
+      let totalRowsDetected = 0;
       for (const file of Array.from(files)) {
         try {
           const bytes = await file.arrayBuffer();
@@ -183,7 +201,10 @@ export function ManifestImportModal({
             source: 'pdf',
             filename: file.name,
             importedAt: Date.now(),
+            recipientFilter: config.manifestFilterRecipient,
+            communeFilter: config.manifestFilterCommune,
           });
+          totalRowsDetected += parsed.rowsDetected;
           allEntries.push(...parsed.entries);
           warnings.push(...parsed.warnings);
         } catch (err) {
@@ -198,6 +219,11 @@ export function ManifestImportModal({
         const text = `${formatNumber(added)} envíos cargados desde ${files.length} PDF${files.length === 1 ? '' : 's'} y listos para compartir con todos los equipos.`;
         setStatusMessage({ tone: 'ok', text });
         toast.success('PDF leído correctamente', text);
+      } else if (allEntries.length === 0 && totalRowsDetected > 0 && (activeRecipientFilter || activeCommuneFilter)) {
+        const filterLabel = [activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ');
+        const text = `El PDF se leyó (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.`;
+        setStatusMessage({ tone: 'warn', text });
+        toast.info('Sin coincidencias para el local', text);
       } else {
         const text =
           warnings[0] ||
@@ -431,10 +457,15 @@ export function ManifestImportModal({
 
         {/* Listado de manifiestos cargados */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between px-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
               Manifiestos cargados ({formatNumber(groupedManifests.length)})
             </h3>
+            {activeRecipientFilter || activeCommuneFilter ? (
+              <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
+                Solo: {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
+              </span>
+            ) : null}
           </div>
 
           {groupedManifests.length === 0 ? (

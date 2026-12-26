@@ -41,7 +41,11 @@ import { buildReconciliation } from '../lib/aggregation';
 import { normalizeCode } from '../lib/barcode';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
-import { decodeBase64ToBytes, parseCorreosManifestPdf } from '../lib/manifestPdf';
+import {
+  decodeBase64ToBytes,
+  normalizeManifestMatchText,
+  parseCorreosManifestPdf,
+} from '../lib/manifestPdf';
 import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
 import { loadConfig, saveConfig } from '../lib/storage';
 import { toast } from '../lib/toast';
@@ -1177,12 +1181,24 @@ class AppStore {
       };
     }
 
+    const filterSig = `${normalizeManifestMatchText(config.manifestFilterRecipient)}|${normalizeManifestMatchText(config.manifestFilterCommune)}`;
+    const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
+      'gmailProcessedMessageIds',
+      { filterSig, ids: [] },
+    );
+    const cachedProcessedIds = Array.isArray(storedProcessed)
+      ? storedProcessed
+      : storedProcessed.filterSig === filterSig
+        ? (storedProcessed.ids ?? [])
+        : [];
+
     const excludeMessageIds = [
-      ...new Set(
-        this.state.manifests
+      ...new Set([
+        ...cachedProcessedIds,
+        ...this.state.manifests
           .filter((item) => !item.deletedAt && item.gmailMessageId)
           .map((item) => item.gmailMessageId as string),
-      ),
+      ]),
     ];
 
     try {
@@ -1198,6 +1214,7 @@ class AppStore {
       );
       const parsedEntries: ManifestShipment[] = [];
       const warnings: string[] = [];
+      const inspectedIds: string[] = [];
       for (const att of batch.attachments) {
         try {
           const bytes = decodeBase64ToBytes(att.base64);
@@ -1206,14 +1223,21 @@ class AppStore {
             gmailMessageId: att.messageId,
             filename: att.filename,
             importedAt: Date.now(),
+            recipientFilter: config.manifestFilterRecipient,
+            communeFilter: config.manifestFilterCommune,
           });
           parsedEntries.push(...parsed.entries);
           warnings.push(...parsed.warnings);
+          if (att.messageId) inspectedIds.push(att.messageId);
         } catch (err) {
           warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
         }
       }
       const importedCount = await this.importManifestEntries(parsedEntries);
+      if (inspectedIds.length > 0) {
+        const mergedIds = [...new Set([...cachedProcessedIds, ...inspectedIds])].slice(-200);
+        await metaSet('gmailProcessedMessageIds', { filterSig, ids: mergedIds });
+      }
       if (importedCount > 0 && !this.syncing) {
         await this.flushOutbox();
       }

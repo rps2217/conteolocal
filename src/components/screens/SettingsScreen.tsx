@@ -93,6 +93,8 @@ export function SettingsScreen() {
     catalogSheet: config.catalogSheet,
     gmailBridgeUrl: config.gmailBridgeUrl ?? '',
     gmailBridgeToken: config.gmailBridgeToken ?? '',
+    manifestFilterRecipient: config.manifestFilterRecipient ?? '',
+    manifestFilterCommune: config.manifestFilterCommune ?? '',
   });
   const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
   const [catalogHistory, setCatalogHistory] = useState<CatalogHistoryEntry[]>([]);
@@ -188,7 +190,9 @@ export function SettingsScreen() {
     draft.catalogSheet !== config.catalogSheet;
   const bridgeDirty =
     draft.gmailBridgeUrl.trim() !== (config.gmailBridgeUrl ?? '').trim() ||
-    draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim();
+    draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim() ||
+    draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
+    draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
 
   const persist = (patch: Partial<typeof draft> = {}) => {
     const next = { ...draft, ...patch };
@@ -206,6 +210,8 @@ export function SettingsScreen() {
       catalogSheet: next.catalogSheet,
       gmailBridgeUrl: cleanBridgeUrl,
       gmailBridgeToken: cleanBridgeToken,
+      manifestFilterRecipient: next.manifestFilterRecipient.trim(),
+      manifestFilterCommune: next.manifestFilterCommune.trim(),
     });
   };
 
@@ -1352,6 +1358,37 @@ export function SettingsScreen() {
                       />
                     </div>
 
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        label="Destinatario a extraer en manifiestos"
+                        value={draft.manifestFilterRecipient}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            manifestFilterRecipient: event.target.value,
+                          }))
+                        }
+                        disabled={!canManageConnection(config.role)}
+                        placeholder="Ej. FARMACIAS KNOP LOCAL 121 (vacío = todos)"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                      />
+                      <Input
+                        label="Comuna a extraer en manifiestos"
+                        value={draft.manifestFilterCommune}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            manifestFilterCommune: event.target.value,
+                          }))
+                        }
+                        disabled={!canManageConnection(config.role)}
+                        placeholder="Ej. ANTOFAGASTA (vacío = todas)"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                      />
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
@@ -1369,7 +1406,7 @@ export function SettingsScreen() {
                         disabled={!bridgeDirty || !canManageConnection(config.role)}
                         onClick={() => {
                           persist();
-                          toast.success('Conector Gmail guardado');
+                          toast.success('Configuración de manifiestos guardada');
                         }}
                         icon={<Save className="h-4 w-4" />}
                       >
@@ -1395,7 +1432,52 @@ export function SettingsScreen() {
                       </div>
                     ) : null}
                   </div>
-                ) : null}
+                ) : (
+                  <div className="space-y-3 rounded-2xl border border-line bg-surface-2/60 p-4">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        label="Destinatario a extraer en PDFs"
+                        value={draft.manifestFilterRecipient}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            manifestFilterRecipient: event.target.value,
+                          }))
+                        }
+                        disabled={!canManageConnection(config.role)}
+                        placeholder="Ej. FARMACIAS KNOP LOCAL 121 (vacío = todos)"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                      />
+                      <Input
+                        label="Comuna a extraer en PDFs"
+                        value={draft.manifestFilterCommune}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            manifestFilterCommune: event.target.value,
+                          }))
+                        }
+                        disabled={!canManageConnection(config.role)}
+                        placeholder="Ej. ANTOFAGASTA (vacío = todas)"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!bridgeDirty || !canManageConnection(config.role)}
+                      onClick={() => {
+                        persist();
+                        toast.success('Filtro de manifiestos guardado');
+                      }}
+                      icon={<Save className="h-4 w-4" />}
+                    >
+                      Guardar
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* Catálogo Excel */}

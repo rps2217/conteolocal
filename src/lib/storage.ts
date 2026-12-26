@@ -7,6 +7,8 @@ export const DEFAULT_APPS_SCRIPT_URL =
 export const DEFAULT_GMAIL_BRIDGE_URL =
   'https://script.google.com/macros/s/AKfycbxGcTS_tJdolxKBSo3W-ooQqI0wbzecl-KCvzolKgeTGDMMqTd4Z62rec3dC7sOxrQ/exec';
 export const DEFAULT_GMAIL_BRIDGE_TOKEN = 'DBFNFCQAHHJHEDPKJLBPPCQFGGAKCCRK';
+export const DEFAULT_MANIFEST_FILTER_RECIPIENT = 'FARMACIAS KNOP LOCAL 121';
+export const DEFAULT_MANIFEST_FILTER_COMMUNE = 'ANTOFAGASTA';
 
 export const DEFAULT_ADMIN_PIN = '2410';
 export const DEFAULT_OPERATOR_PIN = '4321';
@@ -50,6 +52,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   gmailBridgeUrl: DEFAULT_GMAIL_BRIDGE_URL,
   gmailBridgeToken: DEFAULT_GMAIL_BRIDGE_TOKEN,
   autoImportGmailManifests: false,
+  manifestFilterRecipient: DEFAULT_MANIFEST_FILTER_RECIPIENT,
+  manifestFilterCommune: DEFAULT_MANIFEST_FILTER_COMMUNE,
 };
 
 export function loadConfig(): AppConfig {
@@ -67,6 +71,14 @@ export function loadConfig(): AppConfig {
       apiUrl: parsed.apiUrl?.trim() || DEFAULT_APPS_SCRIPT_URL,
       gmailBridgeUrl: parsed.gmailBridgeUrl?.trim() || DEFAULT_GMAIL_BRIDGE_URL,
       gmailBridgeToken: parsed.gmailBridgeToken?.trim() || DEFAULT_GMAIL_BRIDGE_TOKEN,
+      manifestFilterRecipient:
+        parsed.manifestFilterRecipient !== undefined
+          ? parsed.manifestFilterRecipient
+          : DEFAULT_MANIFEST_FILTER_RECIPIENT,
+      manifestFilterCommune:
+        parsed.manifestFilterCommune !== undefined
+          ? parsed.manifestFilterCommune
+          : DEFAULT_MANIFEST_FILTER_COMMUNE,
     };
   } catch {
     return { ...DEFAULT_CONFIG };

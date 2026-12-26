@@ -28,7 +28,7 @@ import {
 } from '../src/lib/api';
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
-import { parseCorreosManifestPdf } from '../src/lib/manifestPdf';
+import { matchesManifestTarget, parseCorreosManifestPdf } from '../src/lib/manifestPdf';
 import {
   buildShipmentPrintDetails,
   formatMissingPackageRanges,
@@ -726,6 +726,8 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.theme, 'system');
   assert.equal(DEFAULT_CONFIG.cameraFacing, 'environment');
   assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
+  assert.equal(DEFAULT_CONFIG.manifestFilterRecipient, 'FARMACIAS KNOP LOCAL 121');
+  assert.equal(DEFAULT_CONFIG.manifestFilterCommune, 'ANTOFAGASTA');
 });
 
 test('resolveAccessPins y permisos por rol distinguen admin y operador', () => {
@@ -831,6 +833,43 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.entries[12].shipment, '770003901848');
     assert.equal(parsed.entries[12].recipient, 'FARMACIAS KNOP LOCAL 150');
     assert.equal(parsed.entries[12].commune, 'ARICA');
+  });
+
+  await testAsync('parseCorreosManifestPdf filtra por FARMACIAS KNOP LOCAL 121 · ANTOFAGASTA y decodifica solo su fila', async () => {
+    const bytes = readFileSync('public/assets/aistudio/Manifiesto_17.12.26_e6e0ca79.pdf');
+    const parsed = await parseCorreosManifestPdf(new Uint8Array(bytes), {
+      source: 'pdf',
+      importedAt: 1_700_000_000_000,
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(parsed.rowsDetected, 13);
+    assert.equal(parsed.decodedBarcodes, 1);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.warnings.length, 0);
+    assert.equal(parsed.entries[0].rowNumber, 10);
+    assert.equal(parsed.entries[0].recipient, 'FARMACIAS KNOP LOCAL 121');
+    assert.equal(parsed.entries[0].commune, 'ANTOFAGASTA');
+    assert.equal(parsed.entries[0].reference, 'F2316/1299528');
+    assert.equal(parsed.entries[0].shipment, '770003901851');
+    assert.equal(parsed.entries[0].expectedPackages, 1);
+
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'farmacias knop local 121', commune: 'Antofágasta' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP LOCAL 10', commune: 'SANTIAGO' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      false,
+    );
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
