@@ -210,6 +210,40 @@ export function buildManifestByShipmentMap(
   return byShipment;
 }
 
+/**
+ * Desglosa un número de referencia quitando guiones, slash y separadores
+ * para obtener términos limpios de búsqueda en Gmail.
+ * Ejemplos:
+ * - "RT2496/1299991"  -> ["RT2496", "1299991"]
+ * - "597871-599980/2" -> ["597871", "599980"]  (omite sufijo "/2")
+ * - "600083"          -> ["600083"]
+ */
+export function extractReferenceSearchTokens(reference?: string): string[] {
+  if (!reference) return [];
+  const rawParts = reference
+    .trim()
+    .split(/[\/\\,;|\-\s]+/)
+    .map((part) => part.replace(/[^A-Za-z0-9]/g, '').toUpperCase())
+    .filter(Boolean);
+
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const part of rawParts) {
+    // Exigir al menos 4 caracteres y algún dígito para no buscar sufijos como "/2" ni palabras sueltas.
+    if (part.length < 4 || !/\d/.test(part)) continue;
+    if (!seen.has(part)) {
+      seen.add(part);
+      tokens.push(part);
+    }
+  }
+  return tokens;
+}
+
+/** URL directa de búsqueda en Gmail para un término o consulta (sin window.open). */
+export function buildGmailSearchUrl(term: string): string {
+  return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(term.trim())}`;
+}
+
 export function formatPackageNumber(num: number): string {
   return String(Math.max(0, Math.floor(num))).padStart(3, '0');
 }

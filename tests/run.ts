@@ -35,7 +35,9 @@ import {
   parseOcrLinesToShipments,
 } from '../src/lib/manifestLocalOcr';
 import {
+  buildGmailSearchUrl,
   buildShipmentPrintDetails,
+  extractReferenceSearchTokens,
   formatMissingPackageRanges,
   formatPackageDateParts,
   isValidSscc18,
@@ -691,6 +693,19 @@ test('normalizeManifestShipment y cruce de manifiestos en summarizePackageShipme
   const csv = packageReportCsv([scan], [mf as ManifestShipment]);
   assert.match(csv, /Destinatario,Comuna,Referencia,Manifiesto/);
   assert.match(csv, /FARMACIAS KNOP LOCAL 10,SANTIAGO,F2384\/1299531,17-12-2026_514130_0013/);
+});
+
+test('extractReferenceSearchTokens y buildGmailSearchUrl desglosan referencias limpias para Gmail', () => {
+  assert.deepEqual(extractReferenceSearchTokens('RT2496/1299991'), ['RT2496', '1299991']);
+  assert.deepEqual(extractReferenceSearchTokens('597871-599980/2'), ['597871', '599980']);
+  assert.deepEqual(extractReferenceSearchTokens('F2316 / 1299528'), ['F2316', '1299528']);
+  assert.deepEqual(extractReferenceSearchTokens('600083'), ['600083']);
+  assert.deepEqual(extractReferenceSearchTokens('597871-597871/1'), ['597871']);
+  assert.deepEqual(extractReferenceSearchTokens(''), []);
+  assert.equal(
+    buildGmailSearchUrl('597871 OR 599980'),
+    'https://mail.google.com/mail/u/0/#search/597871%20OR%20599980',
+  );
 });
 
 /* ------------------------------------------------------------------ */

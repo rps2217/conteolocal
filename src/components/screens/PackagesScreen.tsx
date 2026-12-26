@@ -34,6 +34,7 @@ import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { ManifestImportModal } from '../ManifestImportModal';
+import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
 import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
 import { useApp, store } from '../../store/appStore';
 import { cn } from '../../lib/cn';
@@ -1141,6 +1142,7 @@ export function PackagesScreen() {
                               <Check className="h-3.5 w-3.5 stroke-[3]" />
                             </span>
                           </button>
+                          <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -1156,7 +1158,7 @@ export function PackagesScreen() {
                                 setDateFilter('all');
                               }
                             }}
-                            className="min-w-0 flex-1 text-left"
+                            className="w-full text-left"
                             title={
                               isFiltered
                                 ? 'Quitar filtro de este envío'
@@ -1226,6 +1228,13 @@ export function PackagesScreen() {
                               </p>
                             )}
                           </button>
+                          {entry.manifestReference ? (
+                            <ReferenceGmailLinks
+                              reference={entry.manifestReference}
+                              className="mt-1.5"
+                            />
+                          ) : null}
+                          </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
@@ -1355,14 +1364,17 @@ export function PackagesScreen() {
                       const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
                       if (!mf) return null;
                       return (
-                        <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
-                          <MapPin className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        </p>
+                        <div className="mt-0.5 space-y-1">
+                          <p className="flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
+                            <MapPin className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </p>
+                          {mf.reference ? <ReferenceGmailLinks reference={mf.reference} /> : null}
+                        </div>
                       );
                     })()}
                     {parts.containerCode && !isContainerOnly ? (
@@ -1694,14 +1706,17 @@ export function PackagesScreen() {
                           const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
                           if (!mf) return null;
                           return (
-                            <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
-                              <MapPin className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">
-                                {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
-                            </p>
+                            <div className="mt-0.5 space-y-1">
+                              <p className="flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
+                                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              </p>
+                              {mf.reference ? <ReferenceGmailLinks reference={mf.reference} /> : null}
+                            </div>
                           );
                         })()}
                         {parts.containerCode && !isContainerOnly ? (

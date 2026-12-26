@@ -21,6 +21,7 @@ import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
+import { ReferenceGmailLinks } from './ReferenceGmailLinks';
 import { useApp, store } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
 import {
@@ -1440,32 +1441,37 @@ export function ManifestImportModal({
                                 {analysis.importedShipments.slice(0, 6).map((row) => (
                                   <div
                                     key={`${key}-imp-${row.shipment}`}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/70 bg-surface px-2.5 py-1.5"
+                                    className="space-y-1.5 rounded-lg border border-line/70 bg-surface px-2.5 py-1.5"
                                   >
-                                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-                                      <span className="text-ink">
-                                        <span className="text-muted">Seg:</span>{' '}
-                                        <strong>{row.shipment}</strong>
-                                      </span>
-                                      <span className="text-ink">
-                                        <span className="text-muted">Ref:</span>{' '}
-                                        <strong>{row.reference || '—'}</strong>
-                                      </span>
-                                      <span className="text-ink">
-                                        <span className="text-muted">Bultos:</span>{' '}
-                                        <strong>{row.expectedPackages ?? 1}</strong>
-                                      </span>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                                        <span className="text-ink">
+                                          <span className="text-muted">Seg:</span>{' '}
+                                          <strong>{row.shipment}</strong>
+                                        </span>
+                                        <span className="text-ink">
+                                          <span className="text-muted">Ref:</span>{' '}
+                                          <strong>{row.reference || '—'}</strong>
+                                        </span>
+                                        <span className="text-ink">
+                                          <span className="text-muted">Bultos:</span>{' '}
+                                          <strong>{row.expectedPackages ?? 1}</strong>
+                                        </span>
+                                      </div>
+                                      {row.reference ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void copyReferenceText(row.reference!)}
+                                          className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:border-brand/50 hover:text-brand"
+                                          title="Copiar referencia para buscar la guía en Gmail"
+                                        >
+                                          <Copy className="h-3 w-3" />
+                                          Copiar ref
+                                        </button>
+                                      ) : null}
                                     </div>
                                     {row.reference ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => void copyReferenceText(row.reference!)}
-                                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:border-brand/50 hover:text-brand"
-                                        title="Copiar referencia para buscar la guía en Gmail"
-                                      >
-                                        <Copy className="h-3 w-3" />
-                                        Copiar ref
-                                      </button>
+                                      <ReferenceGmailLinks reference={row.reference} />
                                     ) : null}
                                   </div>
                                 ))}
