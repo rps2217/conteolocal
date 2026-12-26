@@ -19,6 +19,7 @@ import { useApp, store } from '../store/appStore';
 import { go, type Route } from '../lib/router';
 import { cn } from '../lib/cn';
 import { relativeTime } from '../lib/format';
+import { APP_BUILD_STAMP } from '../lib/version';
 import { lockDevice } from '../lib/authLock';
 import { ROLE_LABEL } from '../lib/permissions';
 
@@ -388,6 +389,12 @@ export function AppShell({
                 <h1 className="truncate text-base font-bold tracking-tight text-ink sm:text-lg lg:text-2xl">
                   {title}
                 </h1>
+                <span
+                  className="shrink-0 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-muted sm:text-[11px]"
+                  title={`Última actualización: ${APP_BUILD_STAMP}`}
+                >
+                  {APP_BUILD_STAMP}
+                </span>
               </div>
               {subtitle ? (
                 <p className="hidden truncate text-xs text-muted sm:block lg:text-sm">{subtitle}</p>

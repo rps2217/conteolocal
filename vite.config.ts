@@ -7,8 +7,25 @@ import { VitePWA } from 'vite-plugin-pwa';
 // (por ejemplo GitHub Pages). En Vercel/Netlify se deja en '/'.
 const base = process.env.BASE_PATH || '/';
 
+function formatBuildStamp(): string {
+  const parts = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${pick('day')}/${pick('month')} ${pick('hour')}:${pick('minute')}`;
+}
+
 export default defineConfig({
   base,
+  define: {
+    __APP_BUILD_STAMP__: JSON.stringify(formatBuildStamp()),
+  },
   plugins: [
     react(),
     tailwindcss(),

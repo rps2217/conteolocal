@@ -121,12 +121,70 @@ function toLuminanceBand(
   return { lum, width: w, height: cropH };
 }
 
-function decodeBarcodeImage(img: {
+interface PdfImageLike {
+  width: number;
+  height: number;
+  kind?: number;
+  data?: Uint8ClampedArray | Uint8Array | null;
+  bitmap?: ImageBitmap | null;
+}
+
+function normalizePdfImage(img: PdfImageLike | null): {
   width: number;
   height: number;
   kind?: number;
   data: Uint8ClampedArray | Uint8Array;
-}): string | null {
+} | null {
+  if (!img || !img.width || !img.height) return null;
+  if (img.data && img.data.length > 0) {
+    return {
+      width: img.width,
+      height: img.height,
+      kind: img.kind,
+      data: img.data,
+    };
+  }
+  if (img.bitmap) {
+    try {
+      if (typeof OffscreenCanvas !== 'undefined') {
+        const canvas = new OffscreenCanvas(img.width, img.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img.bitmap, 0, 0);
+          const imageData = ctx.getImageData(0, 0, img.width, img.height);
+          return {
+            width: img.width,
+            height: img.height,
+            kind: 3,
+            data: imageData.data,
+          };
+        }
+      } else if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img.bitmap, 0, 0);
+          const imageData = ctx.getImageData(0, 0, img.width, img.height);
+          return {
+            width: img.width,
+            height: img.height,
+            kind: 3,
+            data: imageData.data,
+          };
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function decodeBarcodeImage(rawImg: PdfImageLike | null): string | null {
+  const img = normalizePdfImage(rawImg);
+  if (!img) return null;
   const hints = new Map();
   hints.set(DecodeHintType.TRY_HARDER, true);
   const code128 = new Code128Reader();
@@ -240,6 +298,8 @@ export async function parseCorreosManifestPdf(
     data: bytes,
     verbosity: 0,
     useWorkerFetch: false,
+    isOffscreenCanvasSupported: false,
+    isImageDecoderSupported: false,
   });
   const doc = await loadingTask.promise;
   const warnings: string[] = [];
@@ -336,37 +396,40 @@ export async function parseCorreosManifestPdf(
           ctm = ctmStack.pop() ?? [1, 0, 0, 1, 0, 0];
         } else if (fn === pdfjsLib.OPS.transform && Array.isArray(args)) {
           ctm = mulMatrix(ctm, args as number[]);
-        } else if (fn === pdfjsLib.OPS.paintImageXObject && Array.isArray(args)) {
-          const imgId = String(args[0] ?? '');
-          const img = await new Promise<{
-            width: number;
-            height: number;
-            kind?: number;
-            data: Uint8ClampedArray | Uint8Array;
-          } | null>((resolve) => {
-            const timer = setTimeout(() => resolve(null), 1000);
-            try {
-              const targetPool =
-                imgId.startsWith('g_') &&
-                (page as unknown as { commonObjs?: typeof page.objs }).commonObjs
-                  ? (page as unknown as { commonObjs: typeof page.objs }).commonObjs
-                  : page.objs;
-              targetPool.get(
-                imgId,
-                (val: unknown) => {
-                  clearTimeout(timer);
-                  resolve(val as never);
-                },
-                () => {
-                  clearTimeout(timer);
-                  resolve(null);
-                },
-              );
-            } catch {
-              clearTimeout(timer);
-              resolve(null);
-            }
-          });
+        } else if (
+          (fn === pdfjsLib.OPS.paintImageXObject || fn === pdfjsLib.OPS.paintInlineImageXObject) &&
+          Array.isArray(args)
+        ) {
+          let img: PdfImageLike | null = null;
+          if (fn === pdfjsLib.OPS.paintInlineImageXObject) {
+            img = (args[0] as PdfImageLike | undefined) ?? null;
+          } else {
+            const imgId = String(args[0] ?? '');
+            img = await new Promise<PdfImageLike | null>((resolve) => {
+              const timer = setTimeout(() => resolve(null), 1000);
+              try {
+                const targetPool =
+                  imgId.startsWith('g_') &&
+                  (page as unknown as { commonObjs?: typeof page.objs }).commonObjs
+                    ? (page as unknown as { commonObjs: typeof page.objs }).commonObjs
+                    : page.objs;
+                targetPool.get(
+                  imgId,
+                  (val: unknown) => {
+                    clearTimeout(timer);
+                    resolve((val as PdfImageLike | null) ?? null);
+                  },
+                  () => {
+                    clearTimeout(timer);
+                    resolve(null);
+                  },
+                );
+              } catch {
+                clearTimeout(timer);
+                resolve(null);
+              }
+            });
+          }
           if (!img || img.width < 200 || img.height < 80) continue;
           const centerX = ctm[4] + Math.abs(ctm[0]) / 2;
           const centerY = ctm[5] + Math.abs(ctm[3]) / 2;

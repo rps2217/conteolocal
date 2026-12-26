@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { cn } from '../../lib/cn';
+import { APP_BUILD_STAMP } from '../../lib/version';
 
 export function Logo({
   size = 40,
@@ -89,9 +90,17 @@ export function Logo({
         />
       </svg>
       {withWordmark ? (
-        <span className="text-[17px] font-bold tracking-tight text-ink">
-          Conteo<span className="text-brand">Pro</span>
-        </span>
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[17px] font-bold tracking-tight text-ink">
+            Conteo<span className="text-brand">Pro</span>
+          </span>
+          <span
+            className="font-mono text-[10px] font-semibold tabular-nums text-muted"
+            title={`Versión: ${APP_BUILD_STAMP}`}
+          >
+            {APP_BUILD_STAMP}
+          </span>
+        </div>
       ) : null}
     </div>
   );

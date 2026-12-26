@@ -1150,7 +1150,8 @@ class AppStore {
         skippedProcessed: 0,
         hasMore: false,
         warnings: [],
-        message: 'Falta pegar la URL del lector opcional GmailBridge.gs en Ajustes o en Manifiestos.',
+        message:
+          'Falta pegar la URL de GmailBridge.gs en Ajustes → Configuración avanzada y administrador.',
       };
     }
     if (config.demo) {

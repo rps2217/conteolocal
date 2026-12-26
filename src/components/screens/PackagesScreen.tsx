@@ -871,15 +871,12 @@ export function PackagesScreen() {
             variant="secondary"
             onClick={openThermalPrint}
             disabled={allShipmentSummaries.length === 0}
-            className="whitespace-nowrap shrink-0"
+            className="hidden md:inline-flex whitespace-nowrap shrink-0"
             icon={<Printer className="h-4 w-4" />}
           >
-            <span className="hidden sm:inline">
+            <span>
               Ticket 80 mm
               {validSelectedShipments.length > 0 ? ` (${validSelectedShipments.length})` : ''}
-            </span>
-            <span className="sm:hidden">
-              80 mm{validSelectedShipments.length > 0 ? ` (${validSelectedShipments.length})` : ''}
             </span>
           </Button>
           <Button
@@ -1073,7 +1070,7 @@ export function PackagesScreen() {
 
               <div className="divide-y divide-line">
                 {validSelectedShipments.length > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-soft/45 px-3.5 py-2 text-xs">
+                  <div className="hidden md:flex flex-wrap items-center justify-between gap-2 bg-brand-soft/45 px-3.5 py-2 text-xs">
                     <span className="font-semibold text-brand-strong dark:text-brand">
                       {formatNumber(validSelectedShipments.length)}{' '}
                       {validSelectedShipments.length === 1
@@ -1131,7 +1128,7 @@ export function PackagesScreen() {
                                 ? 'Quitar de la impresión 80 mm'
                                 : 'Seleccionar para imprimir en ticket 80 mm'
                             }
-                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface-2"
+                            className="hidden md:flex mt-0.5 h-7 w-7 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface-2"
                           >
                             <span
                               className={cn(
