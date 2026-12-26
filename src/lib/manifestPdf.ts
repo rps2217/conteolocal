@@ -39,6 +39,10 @@ export interface ParsedManifestPdf {
   matchedRows: number;
   filteredOutRows: number;
   sampleUnmatched: Array<{ recipient: string; commune?: string }>;
+  communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }>;
+  hasTargetCommuneInText: boolean;
+  isLikelyScanned: boolean;
+  pageTextSample: string;
   decodedBarcodes: number;
   warnings: string[];
 }
@@ -356,6 +360,7 @@ export async function parseCorreosManifestPdf(
     importedAt?: number;
     recipientFilter?: string;
     communeFilter?: string;
+    communeOnly?: boolean;
   } = {},
 ): Promise<ParsedManifestPdf> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -371,9 +376,12 @@ export async function parseCorreosManifestPdf(
   const entries: ManifestShipment[] = [];
   const importedAt = options.importedAt ?? Date.now();
   const source = options.source ?? 'pdf';
+  const effectiveRecipientFilter = options.communeOnly ? '' : options.recipientFilter;
+  const effectiveCommuneFilter = options.communeFilter;
+  const normCommuneCheck = normalizeManifestMatchText(options.communeFilter || 'ANTOFAGASTA');
   const hasTargetFilter = Boolean(
-    normalizeManifestMatchText(options.recipientFilter) ||
-      normalizeManifestMatchText(options.communeFilter),
+    normalizeManifestMatchText(effectiveRecipientFilter) ||
+      normalizeManifestMatchText(effectiveCommuneFilter),
   );
 
   let meta: ManifestPdfMeta = {
@@ -385,6 +393,11 @@ export async function parseCorreosManifestPdf(
   let filteredOutRows = 0;
   const sampleUnmatched: Array<{ recipient: string; commune?: string }> = [];
   const sampleUnmatchedKeys = new Set<string>();
+  const communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }> = [];
+  let hasTargetCommuneInText = false;
+  let totalExtractedChars = 0;
+  let page1HasImages = false;
+  let pageTextSample = '';
   let decodedBarcodes = 0;
 
   try {
@@ -403,13 +416,33 @@ export async function parseCorreosManifestPdf(
         }
       }
 
+      const pageJoinedText = boxes.map((b) => b.str.trim()).join(' ').replace(/\s+/g, ' ').trim();
+      totalExtractedChars += pageJoinedText.length;
+      if (pageIndex === 1 && pageJoinedText) {
+        pageTextSample = pageJoinedText.slice(0, 220);
+      }
+      if (normCommuneCheck && normalizeManifestMatchText(pageJoinedText).includes(normCommuneCheck)) {
+        hasTargetCommuneInText = true;
+      }
+
+      if (pageIndex === 1 && pageJoinedText.length < 40) {
+        try {
+          const opsCheck = await page.getOperatorList();
+          page1HasImages = opsCheck.fnArray.some(
+            (fn) => fn === pdfjsLib.OPS.paintImageXObject || fn === pdfjsLib.OPS.paintInlineImageXObject,
+          );
+        } catch {
+          // ignore operator check failure
+        }
+      }
+
       // Buscar encabezados de tabla en esta página
       const hdrRecipient =
         boxes.find((b) => /^DESTINATARIO:?$/i.test(b.str.trim())) ||
-        boxes.find((b) => /\bDESTINATARIO\b/i.test(b.str.trim()));
+        boxes.find((b) => /\b(DESTINATARIO|DESTINO)\b/i.test(b.str.trim()));
       const hdrTracking =
         boxes.find((b) => /^SEGUIMIENTO:?$/i.test(b.str.trim())) ||
-        boxes.find((b) => /\bSEGUIMIENTO\b/i.test(b.str.trim()));
+        boxes.find((b) => /\b(SEGUIMIENTO|TRACKING|N[°º]?\s*ENV[IÍ]O)\b/i.test(b.str.trim()));
       const hdrAnchor = hdrRecipient || hdrTracking;
       if (!hdrAnchor) continue;
 
@@ -430,11 +463,12 @@ export async function parseCorreosManifestPdf(
         product:
           headerRowItems.find((b) => /^(PRODUCTO|SERVICIO)\b/i.test(b.str.trim()))?.x ?? 90,
         recipient:
-          headerRowItems.find((b) => /\bDESTINATARIO\b/i.test(b.str.trim()))?.x ?? 203,
-        commune: headerRowItems.find((b) => /\bCOMUNA\b/i.test(b.str.trim()))?.x ?? 350,
-        reference: headerRowItems.find((b) => /\bREFERENCIA\b/i.test(b.str.trim()))?.x ?? 461,
-        tracking: headerRowItems.find((b) => /\bSEGUIMIENTO\b/i.test(b.str.trim()))?.x ?? 583,
-        packages: headerRowItems.find((b) => /\bBULTOS?\b/i.test(b.str.trim()))?.x ?? 704,
+          headerRowItems.find((b) => /\b(DESTINATARIO|DESTINO)\b/i.test(b.str.trim()))?.x ?? 203,
+        commune: headerRowItems.find((b) => /\b(COMUNA|CIUDAD)\b/i.test(b.str.trim()))?.x ?? 350,
+        reference: headerRowItems.find((b) => /\b(REFERENCIA|ORDEN|REF)\b/i.test(b.str.trim()))?.x ?? 461,
+        tracking:
+          headerRowItems.find((b) => /\b(SEGUIMIENTO|TRACKING|ENV[IÍ]O)\b/i.test(b.str.trim()))?.x ?? 583,
+        packages: headerRowItems.find((b) => /\b(BULTOS?|PIEZAS?|CANT)\b/i.test(b.str.trim()))?.x ?? 704,
       };
 
       const footerTopY = boxes
@@ -534,15 +568,37 @@ export async function parseCorreosManifestPdf(
           Number.parseInt(bultosRaw.replace(/\D+/g, ''), 10) || 1,
         );
 
+        const rowNumberParsed = Number.parseInt(anchor.str.trim(), 10) || r + 1;
+        const rawRowJoined = joinColumnLines(rowItems);
+        const matchesCommuneColumnOrRow =
+          Boolean(normCommuneCheck) &&
+          (matchesFilterField(commune, options.communeFilter || 'ANTOFAGASTA') ||
+            normalizeManifestMatchText(rawRowJoined).includes(normCommuneCheck));
+
         if (
           hasTargetFilter &&
           !matchesManifestTarget(
-            { recipient, commune },
-            options.recipientFilter,
-            options.communeFilter,
-          )
+            {
+              recipient,
+              commune:
+                !commune && matchesCommuneColumnOrRow
+                  ? options.communeFilter || 'ANTOFAGASTA'
+                  : commune,
+            },
+            effectiveRecipientFilter,
+            effectiveCommuneFilter,
+          ) &&
+          !(options.communeOnly && matchesCommuneColumnOrRow)
         ) {
           filteredOutRows += 1;
+          if (matchesCommuneColumnOrRow && communeOnlyMatches.length < 10) {
+            communeOnlyMatches.push({
+              rowNumber: rowNumberParsed,
+              recipient: recipient || 'Sin destinatario',
+              commune: commune || options.communeFilter || 'ANTOFAGASTA',
+              ...(reference ? { reference } : {}),
+            });
+          }
           if (recipient && sampleUnmatched.length < 4) {
             const key = `${recipient}|${commune}`;
             if (!sampleUnmatchedKeys.has(key)) {
@@ -719,6 +775,10 @@ export async function parseCorreosManifestPdf(
     matchedRows,
     filteredOutRows,
     sampleUnmatched,
+    communeOnlyMatches,
+    hasTargetCommuneInText,
+    isLikelyScanned: totalExtractedChars < 30 && page1HasImages,
+    pageTextSample,
     decodedBarcodes,
     warnings,
   };

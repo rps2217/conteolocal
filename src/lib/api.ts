@@ -83,8 +83,27 @@ export interface GmailManifestAttachment {
   from: string;
   dateMs: number;
   filename: string;
+  attachmentIndex?: number;
   size: number;
   base64: string;
+}
+
+export interface GmailManifestEmailItem {
+  messageId: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  dateMs: number;
+  filename: string;
+  attachmentIndex: number;
+  size: number;
+}
+
+export interface GmailManifestListResult {
+  query: string;
+  version?: string;
+  items: GmailManifestEmailItem[];
+  hasMore: boolean;
 }
 
 export interface GmailManifestBatchResult {
@@ -440,6 +459,7 @@ export async function ping(connection: ApiConnection): Promise<{
   supportsPackages: boolean;
   supportsManifests: boolean;
   supportsGmailManifests: boolean;
+  supportsGmailList: boolean;
 }> {
   const json = await request(connection, 'GET', 'ping');
   return {
@@ -452,6 +472,7 @@ export async function ping(connection: ApiConnection): Promise<{
     supportsPackages: asBoolean(json.supportsPackages, false),
     supportsManifests: asBoolean(json.supportsManifests, false),
     supportsGmailManifests: asBoolean(json.supportsGmailManifests, false),
+    supportsGmailList: asBoolean(json.supportsGmailList, false),
   };
 }
 
@@ -699,6 +720,80 @@ export async function fetchGmailManifests(
     attachments,
     skippedProcessed: asNumber(json.skippedProcessed, 0),
     hasMore: asBoolean(json.hasMore, false),
+  };
+}
+
+export async function listGmailManifestEmails(
+  connection: ApiConnection,
+  options: {
+    q?: string;
+    days?: number;
+    limit?: number;
+  } = {},
+): Promise<GmailManifestListResult> {
+  const body: Record<string, unknown> = {
+    days: options.days ?? 60,
+    limit: options.limit ?? 60,
+  };
+  if (options.q?.trim()) body.q = options.q.trim();
+  const json = await request(connection, 'POST', 'gmail_list', {}, body, 45_000);
+  const rawList = Array.isArray(json.items) ? json.items : [];
+  const items: GmailManifestEmailItem[] = rawList
+    .map((item) => {
+      const rec = item as RawRecord;
+      const messageId = asString(rec.messageId).trim();
+      if (!messageId) return null;
+      return {
+        messageId,
+        threadId: asString(rec.threadId).trim(),
+        subject: asString(rec.subject).trim(),
+        from: asString(rec.from).trim(),
+        dateMs: asNumber(rec.dateMs, Date.now()),
+        filename: asString(rec.filename, 'manifiesto.pdf').trim(),
+        attachmentIndex: asNumber(rec.attachmentIndex, 0),
+        size: asNumber(rec.size, 0),
+      };
+    })
+    .filter((item): item is GmailManifestEmailItem => item !== null)
+    .sort((a, b) => b.dateMs - a.dateMs);
+  return {
+    query: asString(json.query),
+    version: asString(json.version) || undefined,
+    items,
+    hasMore: asBoolean(json.hasMore, false),
+  };
+}
+
+export async function fetchGmailAttachment(
+  connection: ApiConnection,
+  target: {
+    messageId: string;
+    attachmentIndex?: number;
+    filename?: string;
+  },
+): Promise<GmailManifestAttachment> {
+  const body: Record<string, unknown> = {
+    messageId: target.messageId,
+    attachmentIndex: target.attachmentIndex ?? 0,
+    filename: target.filename ?? '',
+  };
+  const json = await request(connection, 'POST', 'gmail_attachment', {}, body, 60_000);
+  const rec = (json.attachment && typeof json.attachment === 'object' ? json.attachment : {}) as RawRecord;
+  const base64 = asString(rec.base64).trim();
+  const messageId = asString(rec.messageId, target.messageId).trim();
+  if (!base64 || !messageId) {
+    throw new Error('No se recibió el archivo PDF desde Gmail.');
+  }
+  return {
+    messageId,
+    threadId: asString(rec.threadId).trim(),
+    subject: asString(rec.subject).trim(),
+    from: asString(rec.from).trim(),
+    dateMs: asNumber(rec.dateMs, Date.now()),
+    filename: asString(rec.filename, target.filename || 'manifiesto.pdf').trim(),
+    attachmentIndex: asNumber(rec.attachmentIndex, target.attachmentIndex ?? 0),
+    size: asNumber(rec.size, 0),
+    base64,
   };
 }
 

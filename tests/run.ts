@@ -929,6 +929,9 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.rowsDetected, 13);
     assert.equal(parsed.matchedRows, 1);
     assert.equal(parsed.filteredOutRows, 12);
+    assert.equal(parsed.hasTargetCommuneInText, true);
+    assert.equal(parsed.isLikelyScanned, false);
+    assert.ok(parsed.pageTextSample.length > 10);
     assert.ok(parsed.sampleUnmatched.length > 0);
     assert.equal(parsed.decodedBarcodes, 1);
     assert.equal(parsed.entries.length, 1);
@@ -939,6 +942,27 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.entries[0].reference, 'F2316/1299528');
     assert.equal(parsed.entries[0].shipment, '770003901851');
     assert.equal(parsed.entries[0].expectedPackages, 1);
+
+    // Si el destinatario no coincide, communeOnlyMatches avisa de la fila de ANTOFAGASTA y communeOnly la importa
+    const mismatchRecipient = await parseCorreosManifestPdf(new Uint8Array(bytes), {
+      source: 'pdf',
+      importedAt: 1_700_000_000_000,
+      recipientFilter: 'OTRO DESTINATARIO',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(mismatchRecipient.entries.length, 0);
+    assert.equal(mismatchRecipient.communeOnlyMatches.length, 1);
+    assert.equal(mismatchRecipient.communeOnlyMatches[0].commune, 'ANTOFAGASTA');
+
+    const byCommuneOnly = await parseCorreosManifestPdf(new Uint8Array(bytes), {
+      source: 'pdf',
+      importedAt: 1_700_000_000_000,
+      recipientFilter: 'OTRO DESTINATARIO',
+      communeFilter: 'ANTOFAGASTA',
+      communeOnly: true,
+    });
+    assert.equal(byCommuneOnly.entries.length, 1);
+    assert.equal(byCommuneOnly.entries[0].shipment, '770003901851');
 
     assert.equal(
       matchesManifestTarget(

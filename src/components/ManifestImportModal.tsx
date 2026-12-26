@@ -4,10 +4,13 @@ import {
   ChevronDown,
   ChevronUp,
   Cloud,
+  Download,
   FileText,
   FileUp,
+  List,
   Mail,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -18,7 +21,11 @@ import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
 import { useApp, store } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
-import { matchesManifestTarget, parseCorreosManifestPdf } from '../lib/manifestPdf';
+import {
+  decodeBase64ToBytes,
+  matchesManifestTarget,
+  parseCorreosManifestPdf,
+} from '../lib/manifestPdf';
 import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
@@ -28,6 +35,7 @@ import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
 import { formatDateTime, formatNumber } from '../lib/format';
 import { toast } from '../lib/toast';
+import type { GmailManifestEmailItem } from '../lib/api';
 import type { ManifestShipment, OutboxItem } from '../types';
 
 interface ManifestImportModalProps {
@@ -47,6 +55,47 @@ interface ManifestGroup {
   matchedCount: number;
 }
 
+interface EmailAnalysisState {
+  status:
+    | 'loaded'
+    | 'already_loaded'
+    | 'has_commune_only'
+    | 'has_commune_unparsed'
+    | 'other_stores'
+    | 'no_commune'
+    | 'scanned'
+    | 'unrecognized'
+    | 'error';
+  label: string;
+  tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral';
+  summary: string;
+  rowsDetected: number;
+  entriesAdded: number;
+  alreadyLoaded: number;
+  hasTargetCommuneInText: boolean;
+  isLikelyScanned: boolean;
+  pageTextSample: string;
+  communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }>;
+  warnings: string[];
+  pdfBlobUrl?: string;
+}
+
+function emailItemKey(item: GmailManifestEmailItem): string {
+  return `${item.messageId}:${item.attachmentIndex}:${item.filename}`;
+}
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function cleanSenderName(from: string): string {
+  const angle = from.match(/<([^>]+)>/);
+  return angle ? angle[1].trim() : from.trim();
+}
+
 export function ManifestImportModal({
   open,
   onClose,
@@ -57,8 +106,10 @@ export function ManifestImportModal({
   const confirm = useConfirm();
   const { config } = state;
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const blobUrlsRef = useRef<string[]>([]);
 
   const [syncingGmail, setSyncingGmail] = useState(false);
+  const [listingEmails, setListingEmails] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [savingSenders, setSavingSenders] = useState(false);
@@ -70,6 +121,15 @@ export function ManifestImportModal({
   );
   const [requireWordDraft, setRequireWordDraft] = useState(() => Boolean(config.manifestRequireWord));
   const [filterLocalOnly, setFilterLocalOnly] = useState(true);
+  const [communeOnlyMode, setCommuneOnlyMode] = useState(false);
+  const [candidateEmails, setCandidateEmails] = useState<GmailManifestEmailItem[]>([]);
+  const [candidateListOpen, setCandidateListOpen] = useState(false);
+  const [candidateHasMore, setCandidateHasMore] = useState(false);
+  const [candidateNotice, setCandidateNotice] = useState<string | null>(null);
+  const [cachedBase64Map, setCachedBase64Map] = useState<Record<string, string>>({});
+  const [analyzingKeys, setAnalyzingKeys] = useState<Record<string, boolean>>({});
+  const [analysisByKey, setAnalysisByKey] = useState<Record<string, EmailAnalysisState>>({});
+  const [expandedEmailKey, setExpandedEmailKey] = useState<string | null>(null);
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'ok' | 'warn' | 'error';
@@ -83,6 +143,15 @@ export function ManifestImportModal({
   useEffect(() => {
     setRequireWordDraft(Boolean(config.manifestRequireWord));
   }, [config.manifestRequireWord]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of blobUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      blobUrlsRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -218,6 +287,7 @@ export function ManifestImportModal({
         days: Number(days) || 60,
         includeProcessed,
         ignoreTargetFilter: !filterLocalOnly,
+        communeOnly: communeOnlyMode,
         silent: false,
       });
 
@@ -290,6 +360,237 @@ export function ManifestImportModal({
     }
   };
 
+  const handleListEmails = async () => {
+    const activeSenders =
+      parsedDraftSenders.length > 0 ? parsedDraftSenders : savedSenders;
+    if (sendersDirty && activeSenders.length > 0) {
+      await store.saveManifestSenders(activeSenders, requireWordDraft);
+    }
+    const cleanQuery = buildGmailManifestQuery(activeSenders, requireWordDraft);
+    setStatusMessage(null);
+    setCandidateNotice(null);
+    setListingEmails(true);
+    try {
+      const res = await store.listGmailCandidateEmails({
+        q: cleanQuery,
+        days: Number(days) || 60,
+        limit: 80,
+      });
+      if (!res.ok) {
+        setStatusMessage({
+          tone: 'error',
+          text: res.message || 'No se pudo listar los correos de Gmail.',
+        });
+        return;
+      }
+      setCandidateEmails(res.items);
+      setCachedBase64Map((prev) => ({ ...prev, ...res.cachedBase64ByKey }));
+      setCandidateHasMore(res.hasMore);
+      setCandidateNotice(res.message ?? null);
+      setCandidateListOpen(true);
+      if (res.items.length === 0) {
+        setStatusMessage({
+          tone: 'warn',
+          text: 'No se encontraron correos con adjuntos PDF en ese rango y remitentes.',
+        });
+      }
+    } finally {
+      setListingEmails(false);
+    }
+  };
+
+  const handleAnalyzeEmail = async (
+    item: GmailManifestEmailItem,
+    overrides?: { ignoreTargetFilter?: boolean; communeOnly?: boolean },
+  ) => {
+    const key = emailItemKey(item);
+    setAnalyzingKeys((prev) => ({ ...prev, [key]: true }));
+    try {
+      const res = await store.analyzeSingleGmailAttachment(item, {
+        cachedBase64: cachedBase64Map[key],
+        ignoreTargetFilter: overrides?.ignoreTargetFilter ?? !filterLocalOnly,
+        communeOnly: overrides?.communeOnly ?? communeOnlyMode,
+      });
+
+      let pdfBlobUrl = analysisByKey[key]?.pdfBlobUrl;
+      if (res.base64) {
+        setCachedBase64Map((prev) => (prev[key] ? prev : { ...prev, [key]: res.base64! }));
+        if (!pdfBlobUrl) {
+          const bytes = decodeBase64ToBytes(res.base64);
+          const safeBytes = new Uint8Array(bytes);
+          const blob = new Blob([safeBytes], { type: 'application/pdf' });
+          pdfBlobUrl = URL.createObjectURL(blob);
+          blobUrlsRef.current.push(pdfBlobUrl);
+        }
+      }
+
+      const communeWord = activeCommuneFilter || 'ANTOFAGASTA';
+      let nextState: EmailAnalysisState;
+
+      if (!res.ok) {
+        nextState = {
+          status: 'error',
+          label: 'Error',
+          tone: 'danger',
+          summary: res.message || 'No se pudo descargar o leer este PDF.',
+          rowsDetected: 0,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: false,
+          isLikelyScanned: false,
+          pageTextSample: '',
+          communeOnlyMatches: [],
+          warnings: [],
+          pdfBlobUrl,
+        };
+      } else if (res.entriesAdded > 0) {
+        nextState = {
+          status: 'loaded',
+          label: `Cargados ${res.entriesAdded}`,
+          tone: 'success',
+          summary: `Se importaron ${res.entriesAdded} envío(s) del manifiesto ${res.manifestNumber || item.filename}${res.syncedToSheets ? ' y se respaldaron en Sheets' : ''}.`,
+          rowsDetected: res.rowsDetected,
+          entriesAdded: res.entriesAdded,
+          alreadyLoaded: res.alreadyLoaded,
+          hasTargetCommuneInText: res.hasTargetCommuneInText,
+          isLikelyScanned: res.isLikelyScanned,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+        toast.success('Envíos cargados', `${res.entriesAdded} envío(s) desde ${item.filename}`);
+      } else if (res.alreadyLoaded > 0) {
+        nextState = {
+          status: 'already_loaded',
+          label: 'Ya cargado',
+          tone: 'info',
+          summary: `Se encontraron ${res.alreadyLoaded} envío(s) coincidentes (${res.manifestNumber || item.filename}), pero ya estaban cargados.`,
+          rowsDetected: res.rowsDetected,
+          entriesAdded: 0,
+          alreadyLoaded: res.alreadyLoaded,
+          hasTargetCommuneInText: res.hasTargetCommuneInText,
+          isLikelyScanned: res.isLikelyScanned,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else if (res.communeOnlyMatches.length > 0) {
+        nextState = {
+          status: 'has_commune_only',
+          label: `Hay ${res.communeOnlyMatches.length} en ${communeWord}`,
+          tone: 'warning',
+          summary: `Se detectaron ${res.communeOnlyMatches.length} fila(s) con comuna ${communeWord}, pero el destinatario no coincidió exactamente con «${activeRecipientFilter}».`,
+          rowsDetected: res.rowsDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: true,
+          isLikelyScanned: res.isLikelyScanned,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: res.communeOnlyMatches,
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else if (res.isLikelyScanned) {
+        nextState = {
+          status: 'scanned',
+          label: 'PDF escaneado',
+          tone: 'warning',
+          summary: 'Este PDF parece ser una foto o escaneo sin texto seleccionable; no se puede leer automáticamente. Puedes descargarlo para revisarlo.',
+          rowsDetected: 0,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: false,
+          isLikelyScanned: true,
+          pageTextSample: '',
+          communeOnlyMatches: [],
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else if (res.rowsDetected === 0 && res.hasTargetCommuneInText) {
+        nextState = {
+          status: 'has_commune_unparsed',
+          label: `Menciona ${communeWord}`,
+          tone: 'warning',
+          summary: `El texto del PDF sí contiene «${communeWord}», pero el formato de tabla no coincide con el estándar de CorreosChile. Descárgalo para revisarlo.`,
+          rowsDetected: 0,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: true,
+          isLikelyScanned: false,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: [],
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else if (res.rowsDetected === 0) {
+        nextState = {
+          status: res.hasTargetCommuneInText ? 'has_commune_unparsed' : 'unrecognized',
+          label: res.hasTargetCommuneInText ? `Menciona ${communeWord}` : `Sin ${communeWord}`,
+          tone: 'neutral',
+          summary: res.hasTargetCommuneInText
+            ? `El PDF contiene «${communeWord}», pero no tiene formato de tabla de CorreosChile.`
+            : `No es un manifiesto de CorreosChile o no menciona «${communeWord}».`,
+          rowsDetected: 0,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: res.hasTargetCommuneInText,
+          isLikelyScanned: false,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: [],
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else if (res.filteredOutRows > 0 && !res.hasTargetCommuneInText) {
+        const samples = res.sampleUnmatched
+          .slice(0, 3)
+          .map((s) => (s.commune ? `${s.recipient} (${s.commune})` : s.recipient))
+          .join(', ');
+        nextState = {
+          status: 'other_stores',
+          label: `Sin ${communeWord}`,
+          tone: 'neutral',
+          summary: `Se leyeron ${res.rowsDetected} fila(s), pero ninguna corresponde a ${communeWord}.${samples ? ` Ejemplos: ${samples}.` : ''}`,
+          rowsDetected: res.rowsDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: false,
+          isLikelyScanned: false,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: [],
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      } else {
+        const warnText = res.warnings[0] ? ` ${res.warnings[0]}` : '';
+        nextState = {
+          status: res.hasTargetCommuneInText ? 'has_commune_unparsed' : 'no_commune',
+          label: res.matchedRows > 0 ? 'Sin código legible' : `Sin ${communeWord}`,
+          tone: res.matchedRows > 0 ? 'warning' : 'neutral',
+          summary:
+            res.matchedRows > 0
+              ? `Se detectó la fila de tu local, pero no se pudo leer su código de barras Code-128.${warnText}`
+              : `No se encontraron filas coincidentes en las ${res.rowsDetected} filas leídas.${warnText}`,
+          rowsDetected: res.rowsDetected,
+          entriesAdded: 0,
+          alreadyLoaded: 0,
+          hasTargetCommuneInText: res.hasTargetCommuneInText,
+          isLikelyScanned: false,
+          pageTextSample: res.pageTextSample,
+          communeOnlyMatches: [],
+          warnings: res.warnings,
+          pdfBlobUrl,
+        };
+      }
+
+      setAnalysisByKey((prev) => ({ ...prev, [key]: nextState }));
+      setExpandedEmailKey(key);
+    } finally {
+      setAnalyzingKeys((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
   const handleUploadPdf = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setStatusMessage(null);
@@ -308,6 +609,7 @@ export function ManifestImportModal({
             importedAt: Date.now(),
             recipientFilter: filterLocalOnly ? config.manifestFilterRecipient : '',
             communeFilter: filterLocalOnly ? config.manifestFilterCommune : '',
+            communeOnly: communeOnlyMode,
           });
           totalRowsDetected += parsed.rowsDetected;
           for (const sample of parsed.sampleUnmatched) {
@@ -531,16 +833,26 @@ export function ManifestImportModal({
                     size="sm"
                     variant="primary"
                     loading={syncingGmail}
-                    disabled={!isGmailReady || parsingPdf}
+                    disabled={!isGmailReady || parsingPdf || listingEmails}
                     onClick={() => void runGmailSync(false)}
                     icon={<RefreshCw className="h-4 w-4" />}
                   >
-                    Traer nuevos de Gmail
+                    Traer nuevos
                   </Button>
                   <Button
                     size="sm"
                     variant="secondary"
+                    loading={listingEmails}
                     disabled={!isGmailReady || syncingGmail || parsingPdf}
+                    onClick={() => void handleListEmails()}
+                    icon={<List className="h-4 w-4" />}
+                  >
+                    Listar correos
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!isGmailReady || syncingGmail || parsingPdf || listingEmails}
                     onClick={() => void runGmailSync(true)}
                   >
                     Releer últimos
@@ -556,8 +868,8 @@ export function ManifestImportModal({
                 </div>
 
                 {optionsOpen ? (
-                  <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
-                    <div className="grid gap-2.5 sm:grid-cols-[135px_1fr]">
+                  <div className="space-y-3 rounded-xl border border-line bg-surface p-3">
+                    <div className="space-y-2.5">
                       <Select
                         label="Antigüedad"
                         value={days}
@@ -579,14 +891,14 @@ export function ManifestImportModal({
                         spellCheck={false}
                       />
                     </div>
-                    <div className="space-y-1.5 border-t border-line/70 pt-2">
+                    <div className="space-y-2 border-t border-line/70 pt-2.5">
                       {activeRecipientFilter || activeCommuneFilter ? (
                         <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
                           <input
                             type="checkbox"
                             checked={filterLocalOnly}
                             onChange={(event) => setFilterLocalOnly(event.target.checked)}
-                            className="mt-0.5 h-3.5 w-3.5 accent-brand"
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
                           />
                           <span>
                             Filtrar solo{' '}
@@ -594,7 +906,24 @@ export function ManifestImportModal({
                               {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
                             </strong>{' '}
                             <span className="text-muted">
-                              (desmarca para traer todos los locales del PDF)
+                              (desmarca para traer todos los locales)
+                            </span>
+                          </span>
+                        </label>
+                      ) : null}
+                      {filterLocalOnly && activeCommuneFilter ? (
+                        <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
+                          <input
+                            type="checkbox"
+                            checked={communeOnlyMode}
+                            onChange={(event) => setCommuneOnlyMode(event.target.checked)}
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
+                          />
+                          <span>
+                            Buscar solo por columna comuna{' '}
+                            <strong>{activeCommuneFilter}</strong>{' '}
+                            <span className="text-muted">
+                              (ignora diferencias en el nombre del destinatario)
                             </span>
                           </span>
                         </label>
@@ -604,12 +933,12 @@ export function ManifestImportModal({
                           type="checkbox"
                           checked={requireWordDraft}
                           onChange={(event) => setRequireWordDraft(event.target.checked)}
-                          className="mt-0.5 h-3.5 w-3.5 accent-brand"
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
                         />
                         <span>
-                          Exigir palabra «manifiesto» en asunto o texto del correo{' '}
+                          Exigir palabra «manifiesto» en asunto o texto{' '}
                           <span className="text-muted">
-                            (déjalo desmarcado para incluir correos con adjuntos tipo Manifiesto_fecha.pdf)
+                            (desmarcado incluye adjuntos tipo Manifiesto_fecha.pdf)
                           </span>
                         </span>
                       </label>
@@ -617,8 +946,8 @@ export function ManifestImportModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-muted">
                         {sendersDirty
-                          ? `${parsedDraftSenders.length} correo(s) o regla listos para guardar en este equipo`
-                          : `Guardado en este equipo (${savedSenders.length} remitentes activos)`}
+                          ? `${parsedDraftSenders.length} correo(s) o regla listos para guardar`
+                          : `Guardado (${savedSenders.length} remitentes activos)`}
                       </span>
                       <Button
                         size="sm"
@@ -672,6 +1001,176 @@ export function ManifestImportModal({
                 >
                   <RefreshCw className="h-3 w-3 inline" /> Forzar recarga limpia de la aplicación
                 </button>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* Listado interactivo de correos detectados en Gmail (más reciente a más antiguo) */}
+        {candidateListOpen ? (
+          <div className="space-y-2 rounded-2xl border border-brand/25 bg-surface-2/40 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink">
+                  <Mail className="h-3.5 w-3.5 text-brand" />
+                  Correos detectados ({formatNumber(candidateEmails.length)})
+                </h3>
+                <span className="text-[11px] text-muted">
+                  Más reciente primero ·{' '}
+                  {formatNumber(
+                    candidateEmails.filter((item) => Boolean(analysisByKey[emailItemKey(item)])).length,
+                  )}{' '}
+                  analizados
+                  {candidateHasMore ? ' · Hay más correos antiguos' : ''}
+                </span>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setCandidateListOpen(false)}
+              >
+                Ocultar lista
+              </Button>
+            </div>
+
+            {candidateNotice ? (
+              <p className="rounded-xl border border-warning/30 bg-warning-soft/70 px-3 py-2 text-[11px] leading-relaxed text-warning">
+                {candidateNotice}
+              </p>
+            ) : null}
+
+            {candidateEmails.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted">
+                No hay correos con archivos PDF adjuntos en el rango seleccionado.
+              </p>
+            ) : (
+              <div className="max-h-[340px] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
+                {candidateEmails.map((item) => {
+                  const key = emailItemKey(item);
+                  const isAnalyzing = Boolean(analyzingKeys[key]);
+                  const analysis = analysisByKey[key];
+                  const isExpanded = expandedEmailKey === key;
+                  const sizeLabel = formatFileSize(item.size);
+                  return (
+                    <div key={key} className="p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-mono text-xs font-bold text-ink">
+                              {item.filename}
+                            </span>
+                            {sizeLabel ? (
+                              <span className="text-[11px] text-muted">{sizeLabel}</span>
+                            ) : null}
+                            {analysis ? (
+                              <Badge tone={analysis.tone}>{analysis.label}</Badge>
+                            ) : (
+                              <Badge tone="neutral">Sin analizar</Badge>
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-ink/90">
+                            {item.subject || '(Sin asunto)'}
+                          </p>
+                          <p className="text-[11px] text-muted">
+                            {formatDateTime(item.dateMs)} · {cleanSenderName(item.from)}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant={analysis ? 'secondary' : 'primary'}
+                            loading={isAnalyzing}
+                            disabled={syncingGmail || parsingPdf}
+                            onClick={() => void handleAnalyzeEmail(item)}
+                            icon={<Search className="h-3.5 w-3.5" />}
+                          >
+                            {analysis ? 'Reanalizar' : 'Analizar'}
+                          </Button>
+                          {analysis?.pdfBlobUrl ? (
+                            <a
+                              href={analysis.pdfBlobUrl}
+                              download={item.filename}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:bg-surface"
+                              title="Descargar este PDF para revisarlo"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">PDF</span>
+                            </a>
+                          ) : null}
+                          {analysis ? (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedEmailKey(isExpanded ? null : key)}
+                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:text-ink"
+                              aria-label="Ver detalle del análisis"
+                            >
+                              {isExpanded ? (
+                                <ChevronUp className="h-4 w-4" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4" />
+                              )}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {analysis && isExpanded ? (
+                        <div className="mt-2.5 space-y-2 rounded-xl border border-line/80 bg-surface-2/60 p-2.5 text-[11px] leading-relaxed">
+                          <p className="font-medium text-ink">{analysis.summary}</p>
+                          <div className="flex flex-wrap gap-2 text-muted">
+                            <span>
+                              Filas tabla: <strong className="text-ink">{analysis.rowsDetected}</strong>
+                            </span>
+                            <span>
+                              ¿Contiene «{activeCommuneFilter || 'ANTOFAGASTA'}»?:{' '}
+                              <strong
+                                className={
+                                  analysis.hasTargetCommuneInText ? 'text-success' : 'text-muted'
+                                }
+                              >
+                                {analysis.hasTargetCommuneInText ? 'Sí' : 'No'}
+                              </strong>
+                            </span>
+                          </div>
+                          {analysis.communeOnlyMatches.length > 0 ? (
+                            <div className="space-y-1.5 rounded-lg border border-warning/30 bg-warning-soft/50 p-2">
+                              <p className="font-semibold text-warning">
+                                Filas encontradas en {activeCommuneFilter || 'ANTOFAGASTA'}:
+                              </p>
+                              <ul className="space-y-0.5 text-ink">
+                                {analysis.communeOnlyMatches.slice(0, 5).map((m, idx) => (
+                                  <li key={`${key}-cm-${idx}`}>
+                                    Fila {m.rowNumber ?? '?'}: <strong>{m.recipient}</strong>
+                                    {m.reference ? ` · Ref ${m.reference}` : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={isAnalyzing}
+                                onClick={() =>
+                                  void handleAnalyzeEmail(item, {
+                                    ignoreTargetFilter: false,
+                                    communeOnly: true,
+                                  })
+                                }
+                              >
+                                Importar filas de {activeCommuneFilter || 'ANTOFAGASTA'}
+                              </Button>
+                            </div>
+                          ) : null}
+                          {analysis.pageTextSample ? (
+                            <p className="line-clamp-2 font-mono text-[10px] text-muted">
+                              Vista previa: {analysis.pageTextSample}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

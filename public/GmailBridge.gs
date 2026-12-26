@@ -17,7 +17,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.0.3';
+var GMAIL_BRIDGE_VERSION = '1.0.4';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -82,11 +82,20 @@ function handleGmailRequest_(action, params, body) {
         serverTime: Date.now(),
         tokenRequired: Boolean(expectedToken),
         supportsGmailManifests: true,
+        supportsGmailList: true,
       });
     }
 
     if (action === 'gmail_manifests') {
       return jsonGmail_(searchManifestAttachments_(params, body || {}));
+    }
+
+    if (action === 'gmail_list') {
+      return jsonGmail_(listManifestEmails_(params, body || {}));
+    }
+
+    if (action === 'gmail_attachment') {
+      return jsonGmail_(getSingleManifestAttachment_(params, body || {}));
     }
 
     return jsonGmail_({ ok: false, error: 'Acción no soportada por GmailBridge: ' + action });
@@ -183,6 +192,156 @@ function searchManifestAttachments_(params, body) {
     attachments: attachments,
     skippedProcessed: skippedProcessed,
     hasMore: hasMore,
+  };
+}
+
+function listManifestEmails_(params, body) {
+  var rawQuery = String((body && body.q) || params.q || '').trim();
+  var daysNum = Number((body && body.days) || params.days || 60);
+  var days = isFinite(daysNum) ? Math.min(365, Math.max(1, Math.floor(daysNum))) : 60;
+  var limitNum = Number((body && body.limit) || params.limit || 60);
+  var limit = isFinite(limitNum) ? Math.min(100, Math.max(1, Math.floor(limitNum))) : 60;
+
+  var baseQuery =
+    rawQuery ||
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) has:attachment filename:pdf';
+  var query = /\bnewer_than:/i.test(baseQuery) ? baseQuery : baseQuery + ' newer_than:' + days + 'd';
+
+  var items = [];
+  var hasMore = false;
+  var threadPageSize = 50;
+  var maxThreadsToScan = 300;
+
+  for (var start = 0; start < maxThreadsToScan; start += threadPageSize) {
+    var threads = GmailApp.search(query, start, threadPageSize);
+    if (!threads || !threads.length) break;
+
+    for (var t = 0; t < threads.length; t += 1) {
+      var messages = threads[t].getMessages();
+      for (var m = messages.length - 1; m >= 0; m -= 1) {
+        var message = messages[m];
+        var messageId = String(message.getId() || '').trim();
+        var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
+        for (var f = 0; f < files.length; f += 1) {
+          var file = files[f];
+          var name = String(file.getName() || '');
+          var contentType = String(file.getContentType() || '').toLowerCase();
+          var isPdf = contentType.indexOf('pdf') !== -1 || /\.pdf$/i.test(name);
+          if (!isPdf) continue;
+          var size = 0;
+          try {
+            size = file.getSize ? Number(file.getSize()) : 0;
+          } catch (ignoreSize) {
+            size = 0;
+          }
+          items.push({
+            messageId: messageId,
+            threadId: String(threads[t].getId() || ''),
+            subject: String(message.getSubject() || ''),
+            from: String(message.getFrom() || ''),
+            dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
+            filename: name,
+            attachmentIndex: f,
+            size: size,
+          });
+          if (items.length >= limit) {
+            hasMore = true;
+            break;
+          }
+        }
+        if (hasMore) break;
+      }
+      if (hasMore) break;
+    }
+
+    if (hasMore || threads.length < threadPageSize) break;
+  }
+
+  items.sort(function (a, b) {
+    return (b.dateMs || 0) - (a.dateMs || 0);
+  });
+
+  return {
+    ok: true,
+    version: GMAIL_BRIDGE_VERSION,
+    query: query,
+    items: items,
+    hasMore: hasMore,
+  };
+}
+
+function getSingleManifestAttachment_(params, body) {
+  var messageId = String((body && body.messageId) || params.messageId || '').trim();
+  var targetIndex = Number((body && body.attachmentIndex) !== undefined ? body.attachmentIndex : params.attachmentIndex);
+  var targetFilename = String((body && body.filename) || params.filename || '').trim().toLowerCase();
+
+  if (!messageId) {
+    return { ok: false, error: 'Falta messageId.' };
+  }
+
+  var message = GmailApp.getMessageById(messageId);
+  if (!message) {
+    return { ok: false, error: 'No se encontró el correo en Gmail.' };
+  }
+
+  var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
+  var chosen = null;
+  var chosenIndex = -1;
+
+  if (isFinite(targetIndex) && targetIndex >= 0 && targetIndex < files.length) {
+    var candidate = files[targetIndex];
+    var candName = String(candidate.getName() || '');
+    var candType = String(candidate.getContentType() || '').toLowerCase();
+    if (candType.indexOf('pdf') !== -1 || /\.pdf$/i.test(candName)) {
+      chosen = candidate;
+      chosenIndex = targetIndex;
+    }
+  }
+
+  if (!chosen) {
+    for (var f = 0; f < files.length; f += 1) {
+      var file = files[f];
+      var name = String(file.getName() || '');
+      var contentType = String(file.getContentType() || '').toLowerCase();
+      var isPdf = contentType.indexOf('pdf') !== -1 || /\.pdf$/i.test(name);
+      if (!isPdf) continue;
+      if (targetFilename && name.toLowerCase() === targetFilename) {
+        chosen = file;
+        chosenIndex = f;
+        break;
+      }
+      if (!chosen) {
+        chosen = file;
+        chosenIndex = f;
+      }
+    }
+  }
+
+  if (!chosen) {
+    return { ok: false, error: 'No se encontró el PDF adjunto en ese correo.' };
+  }
+
+  var bytes = chosen.getBytes();
+  if (!bytes || bytes.length === 0) {
+    return { ok: false, error: 'El PDF adjunto está vacío.' };
+  }
+  if (bytes.length > 8 * 1024 * 1024) {
+    return { ok: false, error: 'El PDF adjunto supera el límite de 8 MB.' };
+  }
+
+  return {
+    ok: true,
+    attachment: {
+      messageId: messageId,
+      threadId: String(message.getThread() ? message.getThread().getId() : ''),
+      subject: String(message.getSubject() || ''),
+      from: String(message.getFrom() || ''),
+      dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
+      filename: String(chosen.getName() || 'manifiesto.pdf'),
+      attachmentIndex: chosenIndex,
+      size: bytes.length,
+      base64: Utilities.base64Encode(bytes),
+    },
   };
 }
 

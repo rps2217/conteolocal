@@ -31,10 +31,13 @@ import {
   archiveSession as archiveSessionApi,
   fetchCatalogMeta,
   fetchCatalog,
+  fetchGmailAttachment,
   fetchGmailManifests,
   fetchSessionByCode,
+  listGmailManifestEmails,
   pullChanges,
   pushChanges,
+  type GmailManifestEmailItem,
   type PushPayload,
 } from '../lib/api';
 import { buildReconciliation } from '../lib/aggregation';
@@ -1192,6 +1195,7 @@ class AppStore {
     days?: number;
     includeProcessed?: boolean;
     ignoreTargetFilter?: boolean;
+    communeOnly?: boolean;
     silent?: boolean;
   } = {}): Promise<{
     ok: boolean;
@@ -1284,7 +1288,8 @@ class AppStore {
     const lookbackDays = options.days ?? 60;
     const recipientFilter = options.ignoreTargetFilter ? '' : config.manifestFilterRecipient;
     const communeFilter = options.ignoreTargetFilter ? '' : config.manifestFilterCommune;
-    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${effectiveQuery}|v3`;
+    const communeOnly = Boolean(options.communeOnly) && !options.ignoreTargetFilter;
+    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${communeOnly ? 'C' : 'R'}|${effectiveQuery}|v4`;
     const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
       'gmailProcessedMessageIds',
       { filterSig, ids: [] },
@@ -1368,6 +1373,7 @@ class AppStore {
               importedAt: Date.now(),
               recipientFilter,
               communeFilter,
+              communeOnly,
             });
             totalRowsDetected += parsed.rowsDetected;
             matchedRows += parsed.matchedRows;
@@ -1455,6 +1461,280 @@ class AppStore {
         warnings: [],
         ...emptyDiag,
         message,
+      };
+    }
+  }
+
+  async listGmailCandidateEmails(options: {
+    q?: string;
+    days?: number;
+    limit?: number;
+  } = {}): Promise<{
+    ok: boolean;
+    items: GmailManifestEmailItem[];
+    cachedBase64ByKey: Record<string, string>;
+    hasMore: boolean;
+    usedFallback: boolean;
+    message?: string;
+  }> {
+    const { config, online } = this.state;
+    if (!config.gmailManifestsEnabled) {
+      return {
+        ok: false,
+        items: [],
+        cachedBase64ByKey: {},
+        hasMore: false,
+        usedFallback: false,
+        message: 'La lectura de manifiestos desde Gmail está desactivada en este equipo.',
+      };
+    }
+    const bridgeUrl = (config.gmailBridgeUrl ?? '').trim();
+    if (!bridgeUrl) {
+      return {
+        ok: false,
+        items: [],
+        cachedBase64ByKey: {},
+        hasMore: false,
+        usedFallback: false,
+        message: 'Falta pegar la URL de GmailBridge.gs en Ajustes → Configuración avanzada y administrador.',
+      };
+    }
+    if (config.demo || !online) {
+      return {
+        ok: false,
+        items: [],
+        cachedBase64ByKey: {},
+        hasMore: false,
+        usedFallback: false,
+        message: config.demo ? 'Sal del modo demo para consultar Gmail.' : 'Sin conexión a internet.',
+      };
+    }
+
+    const senders = parseManifestSenders(
+      config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+    );
+    const effectiveQuery =
+      options.q?.trim() ||
+      config.gmailManifestQuery?.trim() ||
+      buildGmailManifestQuery(senders, Boolean(config.manifestRequireWord)) ||
+      DEFAULT_GMAIL_MANIFEST_QUERY;
+    const lookbackDays = options.days ?? 60;
+    const limit = options.limit ?? 60;
+    const connection = { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() };
+
+    try {
+      const res = await listGmailManifestEmails(connection, {
+        q: effectiveQuery,
+        days: lookbackDays,
+        limit,
+      });
+      return {
+        ok: true,
+        items: res.items,
+        cachedBase64ByKey: {},
+        hasMore: res.hasMore,
+        usedFallback: false,
+      };
+    } catch (error) {
+      const message = getErrorMessage(error);
+      // Compatibilidad automática si el Apps Script remoto aún es v1.0.1–v1.0.3 (sin gmail_list)
+      if (/no soportada|unsupported|gmail_list/i.test(message)) {
+        try {
+          const items: GmailManifestEmailItem[] = [];
+          const cachedBase64ByKey: Record<string, string> = {};
+          const excludeSet = new Set<string>();
+          let hasMore = false;
+          for (let batchIdx = 0; batchIdx < 6; batchIdx += 1) {
+            const batch = await fetchGmailManifests(connection, {
+              q: effectiveQuery,
+              days: lookbackDays,
+              limit: 5,
+              includeProcessed: false,
+              excludeMessageIds: [...excludeSet],
+            });
+            hasMore = batch.hasMore;
+            if (batch.attachments.length === 0) {
+              hasMore = false;
+              break;
+            }
+            for (let i = 0; i < batch.attachments.length; i += 1) {
+              const att = batch.attachments[i];
+              excludeSet.add(att.messageId);
+              const attIdx = att.attachmentIndex ?? i;
+              const key = `${att.messageId}:${attIdx}:${att.filename}`;
+              cachedBase64ByKey[key] = att.base64;
+              items.push({
+                messageId: att.messageId,
+                threadId: att.threadId,
+                subject: att.subject,
+                from: att.from,
+                dateMs: att.dateMs,
+                filename: att.filename,
+                attachmentIndex: attIdx,
+                size: att.size,
+              });
+            }
+            if (!batch.hasMore || items.length >= 30) break;
+          }
+          items.sort((a, b) => b.dateMs - a.dateMs);
+          return {
+            ok: true,
+            items,
+            cachedBase64ByKey,
+            hasMore,
+            usedFallback: true,
+            message:
+              'Mostrando correos usando el modo compatible (actualiza GmailBridge.gs a v1.0.4 para listar hasta 100 correos al instante).',
+          };
+        } catch (fallbackErr) {
+          return {
+            ok: false,
+            items: [],
+            cachedBase64ByKey: {},
+            hasMore: false,
+            usedFallback: true,
+            message: getErrorMessage(fallbackErr),
+          };
+        }
+      }
+      return {
+        ok: false,
+        items: [],
+        cachedBase64ByKey: {},
+        hasMore: false,
+        usedFallback: false,
+        message,
+      };
+    }
+  }
+
+  async analyzeSingleGmailAttachment(
+    item: GmailManifestEmailItem,
+    options: {
+      cachedBase64?: string;
+      ignoreTargetFilter?: boolean;
+      communeOnly?: boolean;
+    } = {},
+  ): Promise<{
+    ok: boolean;
+    base64?: string;
+    manifestNumber?: string;
+    manifestDate?: string;
+    entriesAdded: number;
+    alreadyLoaded: number;
+    rowsDetected: number;
+    matchedRows: number;
+    filteredOutRows: number;
+    hasTargetCommuneInText: boolean;
+    isLikelyScanned: boolean;
+    pageTextSample: string;
+    sampleUnmatched: Array<{ recipient: string; commune?: string }>;
+    communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }>;
+    warnings: string[];
+    syncedToSheets: boolean;
+    missingManifestsBackend: boolean;
+    message?: string;
+  }> {
+    const { config, online } = this.state;
+    const bridgeUrl = (config.gmailBridgeUrl ?? '').trim();
+    if (!options.cachedBase64 && (!bridgeUrl || !online || config.demo)) {
+      return {
+        ok: false,
+        entriesAdded: 0,
+        alreadyLoaded: 0,
+        rowsDetected: 0,
+        matchedRows: 0,
+        filteredOutRows: 0,
+        hasTargetCommuneInText: false,
+        isLikelyScanned: false,
+        pageTextSample: '',
+        sampleUnmatched: [],
+        communeOnlyMatches: [],
+        warnings: [],
+        syncedToSheets: false,
+        missingManifestsBackend: false,
+        message: !online
+          ? 'Sin conexión a internet.'
+          : 'Falta configurar GmailBridge.gs para descargar este PDF.',
+      };
+    }
+
+    try {
+      let base64 = options.cachedBase64;
+      if (!base64) {
+        const downloaded = await fetchGmailAttachment(
+          { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
+          {
+            messageId: item.messageId,
+            attachmentIndex: item.attachmentIndex,
+            filename: item.filename,
+          },
+        );
+        base64 = downloaded.base64;
+      }
+
+      const bytes = decodeBase64ToBytes(base64);
+      const parsed = await parseCorreosManifestPdf(bytes, {
+        source: 'gmail',
+        gmailMessageId: item.messageId,
+        filename: item.filename,
+        importedAt: Date.now(),
+        recipientFilter: options.ignoreTargetFilter ? '' : config.manifestFilterRecipient,
+        communeFilter: options.ignoreTargetFilter ? '' : config.manifestFilterCommune,
+        communeOnly: Boolean(options.communeOnly) && !options.ignoreTargetFilter,
+      });
+
+      const entriesAdded = await this.importManifestEntries(parsed.entries);
+      const alreadyLoaded = Math.max(0, parsed.entries.length - entriesAdded);
+
+      let syncedToSheets = false;
+      let missingManifestsBackend = false;
+      if (entriesAdded > 0 && !this.syncing && config.apiUrl && !config.demo && online) {
+        try {
+          const flushRes = await this.flushOutbox(true);
+          missingManifestsBackend = flushRes.missingManifestsBackend;
+          syncedToSheets = flushRes.pendingManifests === 0;
+        } catch (flushErr) {
+          parsed.warnings.push(`Sheets: ${getErrorMessage(flushErr)}`);
+        }
+      }
+
+      return {
+        ok: true,
+        base64,
+        manifestNumber: parsed.meta.manifestNumber,
+        manifestDate: parsed.meta.manifestDate,
+        entriesAdded,
+        alreadyLoaded,
+        rowsDetected: parsed.rowsDetected,
+        matchedRows: parsed.matchedRows,
+        filteredOutRows: parsed.filteredOutRows,
+        hasTargetCommuneInText: parsed.hasTargetCommuneInText,
+        isLikelyScanned: parsed.isLikelyScanned,
+        pageTextSample: parsed.pageTextSample,
+        sampleUnmatched: parsed.sampleUnmatched,
+        communeOnlyMatches: parsed.communeOnlyMatches,
+        warnings: parsed.warnings,
+        syncedToSheets,
+        missingManifestsBackend,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        entriesAdded: 0,
+        alreadyLoaded: 0,
+        rowsDetected: 0,
+        matchedRows: 0,
+        filteredOutRows: 0,
+        hasTargetCommuneInText: false,
+        isLikelyScanned: false,
+        pageTextSample: '',
+        sampleUnmatched: [],
+        communeOnlyMatches: [],
+        warnings: [],
+        syncedToSheets: false,
+        missingManifestsBackend: false,
+        message: getErrorMessage(error),
       };
     }
   }
