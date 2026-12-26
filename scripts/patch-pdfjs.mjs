@@ -13,28 +13,22 @@ for (const relPath of filesToPatch) {
   if (!fs.existsSync(fullPath)) continue;
 
   let content = fs.readFileSync(fullPath, 'utf8');
-  let patched = false;
+  let replaced = 0;
 
-  // Unminified version
-  const unminTarget = 'buildCharCodeToWidth(widthsByGlyphName, properties) {\n    const widths = Object.create(null);';
-  const unminRepl = 'buildCharCodeToWidth(widthsByGlyphName, properties) {\n    const widths = Object.create(null);\n    if (!widthsByGlyphName) return widths;';
-  if (content.includes(unminTarget)) {
-    content = content.replace(unminTarget, unminRepl);
-    patched = true;
-  }
+  // Handles both unminified and all minified variable names across all builds
+  const regex = /buildCharCodeToWidth\s*\(([a-zA-Z0-9_$]+)\s*,\s*([a-zA-Z0-9_$]+)\)\s*\{\s*const\s+([a-zA-Z0-9_$]+)\s*=\s*Object\.create\(null\);?/g;
 
-  // Minified version
-  const minTarget = 'buildCharCodeToWidth(e,t){const n=Object.create(null),a=t.differences,r=t.defaultEncoding;';
-  const minRepl = 'buildCharCodeToWidth(e,t){const n=Object.create(null);if(!e)return n;const a=t.differences,r=t.defaultEncoding;';
-  if (content.includes(minTarget)) {
-    content = content.replace(minTarget, minRepl);
-    patched = true;
-  }
+  content = content.replace(regex, (match, p1, p2, outVar) => {
+    // If already guarded, skip
+    if (match.includes('if(!' + p1 + ')')) return match;
+    replaced++;
+    return `buildCharCodeToWidth(${p1},${p2}){const ${outVar}=Object.create(null);if(!${p1})return ${outVar};`;
+  });
 
-  if (patched) {
+  if (replaced > 0) {
     fs.writeFileSync(fullPath, content, 'utf8');
-    console.log(`Patched ${relPath}`);
+    console.log(`Successfully patched ${relPath} (${replaced} occurrence)`);
   } else {
-    console.log(`Already patched or target not found in ${relPath}`);
+    console.log(`Already patched: ${relPath}`);
   }
 }

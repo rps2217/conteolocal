@@ -1529,6 +1529,26 @@ export function SettingsScreen() {
                   <Button variant="secondary" onClick={() => fileRef.current?.click()} icon={<ArrowUpFromLine className="h-4 w-4" />}>
                     Restaurar respaldo
                   </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={async () => {
+                      try {
+                        if ('serviceWorker' in navigator) {
+                          const regs = await navigator.serviceWorker.getRegistrations();
+                          for (const reg of regs) await reg.unregister();
+                        }
+                        if ('caches' in window) {
+                          const keys = await caches.keys();
+                          for (const key of keys) await caches.delete(key);
+                        }
+                      } finally {
+                        window.location.reload();
+                      }
+                    }}
+                    icon={<RefreshCw className="h-4 w-4" />}
+                  >
+                    Limpiar caché y recargar
+                  </Button>
                   <input
                     ref={fileRef}
                     type="file"

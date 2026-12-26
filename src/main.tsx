@@ -9,7 +9,12 @@ import './index.css';
 
 void store.init();
 
-registerSW({ immediate: true });
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    void updateSW(true);
+  },
+});
 
 const container = document.getElementById('root');
 if (!container) throw new Error('No se encontró el contenedor #root');

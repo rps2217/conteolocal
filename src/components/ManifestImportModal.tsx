@@ -623,7 +623,7 @@ export function ManifestImportModal({
         {statusMessage ? (
           <div
             className={cn(
-              'rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed',
+              'space-y-1.5 rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed',
               statusMessage.tone === 'ok' &&
                 'border-success/30 bg-success-soft text-success',
               statusMessage.tone === 'warn' &&
@@ -633,6 +633,30 @@ export function ManifestImportModal({
             )}
           >
             <p className="font-semibold">{statusMessage.text}</p>
+            {statusMessage.tone !== 'ok' && (
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      if ('serviceWorker' in navigator) {
+                        const regs = await navigator.serviceWorker.getRegistrations();
+                        for (const reg of regs) await reg.unregister();
+                      }
+                      if ('caches' in window) {
+                        const keys = await caches.keys();
+                        for (const key of keys) await caches.delete(key);
+                      }
+                    } finally {
+                      window.location.reload();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 opacity-90 hover:opacity-100"
+                >
+                  <RefreshCw className="h-3 w-3 inline" /> Forzar recarga limpia de la aplicación
+                </button>
+              </div>
+            )}
           </div>
         ) : null}
 
