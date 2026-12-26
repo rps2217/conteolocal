@@ -831,7 +831,8 @@ function push_(spreadsheet, body) {
       var existingMfDeletedAt = currentMf && currentMf.deletedAt ? toNumber_(currentMf.deletedAt) : 0;
       var mfChanged = Boolean(
         currentMf &&
-          (toNumber_(currentMf.expectedPackages) !== toNumber_(manifest.expectedPackages) ||
+          ((existingMfDeletedAt > 0 && !mfDeletedAt) ||
+            toNumber_(currentMf.expectedPackages) !== toNumber_(manifest.expectedPackages) ||
             String(currentMf.recipient || '') !== String(manifest.recipient || '') ||
             String(currentMf.reference || '') !== String(manifest.reference || '')),
       );

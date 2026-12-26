@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Cloud,
   FileText,
   FileUp,
   Mail,
@@ -16,12 +17,14 @@ import { Badge } from './ui/Badge';
 import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
 import { useApp, store } from '../store/appStore';
+import { dbGetAll } from '../lib/db';
 import { matchesManifestTarget, parseCorreosManifestPdf } from '../lib/manifestPdf';
+import { DEFAULT_GMAIL_MANIFEST_QUERY } from '../lib/storage';
 import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
 import { formatDateTime, formatNumber } from '../lib/format';
 import { toast } from '../lib/toast';
-import type { ManifestShipment } from '../types';
+import type { ManifestShipment, OutboxItem } from '../types';
 
 interface ManifestImportModalProps {
   open: boolean;
@@ -40,7 +43,7 @@ interface ManifestGroup {
   matchedCount: number;
 }
 
-const DEFAULT_GMAIL_QUERY = 'Manifiesto has:attachment filename:pdf';
+const DEFAULT_GMAIL_QUERY = DEFAULT_GMAIL_MANIFEST_QUERY;
 
 export function ManifestImportModal({
   open,
@@ -55,6 +58,8 @@ export function ManifestImportModal({
 
   const [syncingGmail, setSyncingGmail] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
+  const [syncingSheets, setSyncingSheets] = useState(false);
+  const [pendingManifestOutbox, setPendingManifestOutbox] = useState(0);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [days, setDays] = useState('30');
   const [queryDraft, setQueryDraft] = useState(
@@ -65,6 +70,27 @@ export function ManifestImportModal({
     tone: 'ok' | 'warn' | 'error';
     text: string;
   } | null>(null);
+
+  useEffect(() => {
+    setQueryDraft(config.gmailManifestQuery || DEFAULT_GMAIL_QUERY);
+  }, [config.gmailManifestQuery]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void dbGetAll<OutboxItem>('outbox')
+      .then((items) => {
+        if (!cancelled) {
+          setPendingManifestOutbox(items.filter((item) => item.kind === 'manifest').length);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPendingManifestOutbox(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, state.outboxCount, state.manifests.length]);
 
   const canDelete = canDeleteSession(config.role);
   const gmailEnabled = Boolean(config.gmailManifestsEnabled);
@@ -137,7 +163,7 @@ export function ManifestImportModal({
     const cleanQuery = queryDraft.trim() || DEFAULT_GMAIL_QUERY;
     if (cleanQuery !== (config.gmailManifestQuery || DEFAULT_GMAIL_QUERY)) {
       store.updateConfig({
-        gmailManifestQuery: cleanQuery === DEFAULT_GMAIL_QUERY ? undefined : cleanQuery,
+        gmailManifestQuery: cleanQuery,
       });
     }
     setStatusMessage(null);
@@ -162,9 +188,19 @@ export function ManifestImportModal({
         const extra = result.hasMore
           ? ' Hay más correos en el rango: vuelve a presionar para traer el siguiente lote.'
           : '';
-        const text = `Se decodificaron ${formatNumber(result.entries)} envíos desde ${formatNumber(result.files)} PDF y se guardaron en la hoja CONTEO_MANIFIESTOS.${extra}`;
-        setStatusMessage({ tone: 'ok', text });
-        toast.success('Manifiestos actualizados', text);
+        if (result.missingManifestsBackend) {
+          const text = `Se decodificaron ${formatNumber(result.entries)} envíos desde ${formatNumber(result.files)} PDF en este equipo, pero Code.gs en Google Sheets necesita actualizarse a v1.6.1 para compartirlos en CONTEO_MANIFIESTOS.`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.warning('Falta actualizar Code.gs', text);
+        } else if (!result.syncedToSheets) {
+          const text = `Se decodificaron ${formatNumber(result.entries)} envíos en este equipo (${formatNumber(result.pendingManifests ?? 0)} pendientes de subir a Google Sheets).`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.warning('Pendiente de subir a Sheets', text);
+        } else {
+          const text = `Se decodificaron ${formatNumber(result.entries)} envíos desde ${formatNumber(result.files)} PDF y se guardaron en CONTEO_MANIFIESTOS.${extra}`;
+          setStatusMessage({ tone: 'ok', text });
+          toast.success('Manifiestos actualizados', text);
+        }
       } else if (result.files === 0) {
         const text =
           result.skippedProcessed > 0
@@ -216,9 +252,20 @@ export function ManifestImportModal({
 
       const added = await store.importManifestEntries(allEntries);
       if (added > 0) {
-        const text = `${formatNumber(added)} envíos cargados desde ${files.length} PDF${files.length === 1 ? '' : 's'} y listos para compartir con todos los equipos.`;
-        setStatusMessage({ tone: 'ok', text });
-        toast.success('PDF leído correctamente', text);
+        const cloud = await store.syncManifestsNow();
+        if (cloud.missingManifestsBackend) {
+          const text = `${formatNumber(added)} envíos leídos en este equipo, pero Code.gs en Google Sheets debe actualizarse a v1.6.1 para compartirlos con otros dispositivos.`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.warning('Falta actualizar Code.gs', text);
+        } else if (cloud.syncedToSheets) {
+          const text = `${formatNumber(added)} envíos cargados desde ${files.length} PDF${files.length === 1 ? '' : 's'} y guardados en CONTEO_MANIFIESTOS para todos los equipos.`;
+          setStatusMessage({ tone: 'ok', text });
+          toast.success('PDF leído y compartido', text);
+        } else {
+          const text = `${formatNumber(added)} envíos cargados en este equipo (se subirán a Google Sheets al sincronizar).`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.info('PDF leído localmente', text);
+        }
       } else if (allEntries.length === 0 && totalRowsDetected > 0 && (activeRecipientFilter || activeCommuneFilter)) {
         const filterLabel = [activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ');
         const text = `El PDF se leyó (${totalRowsDetected} filas), pero ninguna corresponde a ${filterLabel}.`;
@@ -233,6 +280,39 @@ export function ManifestImportModal({
       }
     } finally {
       setParsingPdf(false);
+    }
+  };
+
+  const handleSyncSheets = async () => {
+    setStatusMessage(null);
+    setSyncingSheets(true);
+    try {
+      const res = await store.syncManifestsNow();
+      if (!res.ok) {
+        setStatusMessage({
+          tone: 'error',
+          text: res.message || 'No se pudo sincronizar con Google Sheets.',
+        });
+        return;
+      }
+      if (res.missingManifestsBackend) {
+        setStatusMessage({
+          tone: 'warn',
+          text: 'Code.gs en Google Sheets aún no soporta CONTEO_MANIFIESTOS (v1.6.1). Actualiza la implementación Web App en Apps Script.',
+        });
+      } else if (!res.syncedToSheets) {
+        setStatusMessage({
+          tone: 'warn',
+          text: `Quedan ${formatNumber(res.pendingManifests)} envíos pendientes de subir a Google Sheets.`,
+        });
+      } else {
+        setStatusMessage({
+          tone: 'ok',
+          text: 'Manifiestos sincronizados con CONTEO_MANIFIESTOS en Google Sheets.',
+        });
+      }
+    } finally {
+      setSyncingSheets(false);
     }
   };
 
@@ -265,7 +345,12 @@ export function ManifestImportModal({
           <span className="text-xs text-muted">
             {groupedManifests.length === 0
               ? 'Sin manifiestos cargados todavía'
-              : `${formatNumber(groupedManifests.length)} ${groupedManifests.length === 1 ? 'manifiesto' : 'manifiestos'} · ${formatNumber(totalLiveShipments)} envíos en memoria`}
+              : `${formatNumber(groupedManifests.length)} ${groupedManifests.length === 1 ? 'manifiesto' : 'manifiestos'} · ${formatNumber(totalLiveShipments)} envíos`}
+            {!config.demo && config.apiUrl && groupedManifests.length > 0
+              ? pendingManifestOutbox > 0
+                ? ` · ${formatNumber(pendingManifestOutbox)} pendientes de respaldo en Sheets`
+                : ' · Respaldados en Sheets'
+              : ''}
           </span>
           <Button variant="secondary" size="sm" onClick={onClose}>
             Listo
@@ -458,13 +543,27 @@ export function ManifestImportModal({
         {/* Listado de manifiestos cargados */}
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-              Manifiestos cargados ({formatNumber(groupedManifests.length)})
-            </h3>
-            {activeRecipientFilter || activeCommuneFilter ? (
-              <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                Solo: {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
+                Manifiestos cargados ({formatNumber(groupedManifests.length)})
+              </h3>
+              {activeRecipientFilter || activeCommuneFilter ? (
+                <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
+                  Solo: {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
+                </span>
+              ) : null}
+            </div>
+            {!config.demo && config.apiUrl ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={syncingSheets}
+                disabled={!state.online || syncingGmail || parsingPdf}
+                onClick={() => void handleSyncSheets()}
+                icon={<Cloud className="h-3.5 w-3.5" />}
+              >
+                Sincronizar Sheets
+              </Button>
             ) : null}
           </div>
 

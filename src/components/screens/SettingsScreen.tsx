@@ -69,7 +69,12 @@ import {
   ROLE_LABEL,
 } from '../../lib/permissions';
 import { lockDevice } from '../../lib/authLock';
-import { DEFAULT_ADMIN_PIN, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../../lib/storage';
+import {
+  DEFAULT_ADMIN_PIN,
+  DEFAULT_GMAIL_MANIFEST_QUERY,
+  DEFAULT_OPERATOR_PIN,
+  resolveAccessPins,
+} from '../../lib/storage';
 import type { UserRole } from '../../types';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -93,6 +98,7 @@ export function SettingsScreen() {
     catalogSheet: config.catalogSheet,
     gmailBridgeUrl: config.gmailBridgeUrl ?? '',
     gmailBridgeToken: config.gmailBridgeToken ?? '',
+    gmailManifestQuery: config.gmailManifestQuery ?? DEFAULT_GMAIL_MANIFEST_QUERY,
     manifestFilterRecipient: config.manifestFilterRecipient ?? '',
     manifestFilterCommune: config.manifestFilterCommune ?? '',
   });
@@ -191,6 +197,8 @@ export function SettingsScreen() {
   const bridgeDirty =
     draft.gmailBridgeUrl.trim() !== (config.gmailBridgeUrl ?? '').trim() ||
     draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim() ||
+    draft.gmailManifestQuery.trim() !==
+      (config.gmailManifestQuery ?? DEFAULT_GMAIL_MANIFEST_QUERY).trim() ||
     draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
     draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
 
@@ -210,6 +218,7 @@ export function SettingsScreen() {
       catalogSheet: next.catalogSheet,
       gmailBridgeUrl: cleanBridgeUrl,
       gmailBridgeToken: cleanBridgeToken,
+      gmailManifestQuery: next.gmailManifestQuery.trim() || DEFAULT_GMAIL_MANIFEST_QUERY,
       manifestFilterRecipient: next.manifestFilterRecipient.trim(),
       manifestFilterCommune: next.manifestFilterCommune.trim(),
     });
@@ -1357,6 +1366,22 @@ export function SettingsScreen() {
                         spellCheck={false}
                       />
                     </div>
+
+                    <Input
+                      label="Búsqueda en Gmail (remitentes y asunto)"
+                      value={draft.gmailManifestQuery}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          gmailManifestQuery: event.target.value,
+                        }))
+                      }
+                      disabled={!canManageConnection(config.role)}
+                      placeholder={DEFAULT_GMAIL_MANIFEST_QUERY}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Input

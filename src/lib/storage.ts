@@ -9,6 +9,9 @@ export const DEFAULT_GMAIL_BRIDGE_URL =
 export const DEFAULT_GMAIL_BRIDGE_TOKEN = 'DBFNFCQAHHJHEDPKJLBPPCQFGGAKCCRK';
 export const DEFAULT_MANIFEST_FILTER_RECIPIENT = 'FARMACIAS KNOP LOCAL 121';
 export const DEFAULT_MANIFEST_FILTER_COMMUNE = 'ANTOFAGASTA';
+export const DEFAULT_GMAIL_MANIFEST_QUERY =
+  '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (subject:manifiesto OR subject:manifiestos) has:attachment filename:pdf';
+const LEGACY_DEFAULT_GMAIL_QUERY = 'Manifiesto has:attachment filename:pdf';
 
 export const DEFAULT_ADMIN_PIN = '2410';
 export const DEFAULT_OPERATOR_PIN = '4321';
@@ -52,6 +55,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   gmailBridgeUrl: DEFAULT_GMAIL_BRIDGE_URL,
   gmailBridgeToken: DEFAULT_GMAIL_BRIDGE_TOKEN,
   autoImportGmailManifests: false,
+  gmailManifestQuery: DEFAULT_GMAIL_MANIFEST_QUERY,
   manifestFilterRecipient: DEFAULT_MANIFEST_FILTER_RECIPIENT,
   manifestFilterCommune: DEFAULT_MANIFEST_FILTER_COMMUNE,
 };
@@ -62,6 +66,7 @@ export function loadConfig(): AppConfig {
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw) as Partial<AppConfig>;
     const role = parsed.role === 'supervisor' || parsed.role === 'operator' ? parsed.role : 'admin';
+    const rawQuery = parsed.gmailManifestQuery?.trim() ?? '';
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
@@ -71,6 +76,10 @@ export function loadConfig(): AppConfig {
       apiUrl: parsed.apiUrl?.trim() || DEFAULT_APPS_SCRIPT_URL,
       gmailBridgeUrl: parsed.gmailBridgeUrl?.trim() || DEFAULT_GMAIL_BRIDGE_URL,
       gmailBridgeToken: parsed.gmailBridgeToken?.trim() || DEFAULT_GMAIL_BRIDGE_TOKEN,
+      gmailManifestQuery:
+        rawQuery && rawQuery !== LEGACY_DEFAULT_GMAIL_QUERY
+          ? rawQuery
+          : DEFAULT_GMAIL_MANIFEST_QUERY,
       manifestFilterRecipient:
         parsed.manifestFilterRecipient !== undefined
           ? parsed.manifestFilterRecipient

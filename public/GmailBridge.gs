@@ -17,7 +17,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.0.0';
+var GMAIL_BRIDGE_VERSION = '1.0.1';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -107,7 +107,9 @@ function searchManifestAttachments_(params, body) {
   var includeProcessedRaw = (body && body.includeProcessed) !== undefined ? body.includeProcessed : params.includeProcessed;
   var includeProcessed = includeProcessedRaw === true || String(includeProcessedRaw) === '1' || String(includeProcessedRaw).toLowerCase() === 'true';
 
-  var baseQuery = rawQuery || 'Manifiesto has:attachment filename:pdf';
+  var baseQuery =
+    rawQuery ||
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (subject:manifiesto OR subject:manifiestos) has:attachment filename:pdf';
   var query = /\bnewer_than:/i.test(baseQuery) ? baseQuery : baseQuery + ' newer_than:' + days + 'd';
 
   var processedIds = {};

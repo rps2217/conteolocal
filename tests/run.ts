@@ -728,6 +728,9 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
   assert.equal(DEFAULT_CONFIG.manifestFilterRecipient, 'FARMACIAS KNOP LOCAL 121');
   assert.equal(DEFAULT_CONFIG.manifestFilterCommune, 'ANTOFAGASTA');
+  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /bodegamaquilas@farmaciasknop\.cl/);
+  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /recetario1@farmaciasknop\.cl/);
+  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /subject:manifiesto/);
 });
 
 test('resolveAccessPins y permisos por rol distinguen admin y operador', () => {
