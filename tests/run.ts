@@ -1299,6 +1299,32 @@ async function runAsyncSuites(): Promise<void> {
     assert.ok(!parsed.candidateReferences.includes('79781370-2'));
   });
 
+  test('parseDriveOcrResponse captura referencia numérica simple de 6 dígitos (600083) dentro de la fila', () => {
+    const driveLines = [
+      'MANIFIESTO RESUMEN Rut: 79781370-2 Número 26119836 Fecha Creación: 21/12/2026 Cuenta 530968',
+      'N° PRODUCTO DESTINATARIO Comuna: REFERENCIA SEGUIMIENTO',
+      '15 DISTRIBUCION EXPRESA FARMA',
+      'FKNOP LOCAL121',
+      'ANTOFAGASTA',
+      '600083',
+      '1',
+      '777004001952',
+    ];
+    const parsed = parseDriveOcrResponse(driveLines, {
+      filename: '20261221_170943.pdf',
+      subject: 'MANIFIESTO N°26119836 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      gmailMessageId: 'msg-real-2',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(parsed.manifestNumber, '26119836');
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '777004001952');
+    assert.equal(parsed.entries[0].reference, '600083');
+    assert.equal(parsed.entries[0].expectedPackages, 1);
+  });
+
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);
 }

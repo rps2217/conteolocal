@@ -280,6 +280,26 @@ function extractReference(text: string): string {
   return cleaned;
 }
 
+function extractPlainRowReference(
+  text: string,
+  excludeValues: Set<string>,
+  isStandaloneCell: boolean,
+): string {
+  const clean = stripDatesRutsAndTracking(text).trim();
+  if (!clean) return '';
+  if (isStandaloneCell) {
+    const compact = clean.replace(/\s+/g, '').toUpperCase();
+    if (/^\d{4,9}(?:[-,/]\d{1,9})*$/.test(compact) && !excludeValues.has(compact)) {
+      return compact;
+    }
+  }
+  const inlineMatch = clean.match(/\b(\d{5,9})\b/);
+  if (inlineMatch && !excludeValues.has(inlineMatch[1])) {
+    return inlineMatch[1];
+  }
+  return '';
+}
+
 function extractAllReferences(lines: Array<{ text: string }>): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -369,6 +389,7 @@ function buildRowContext(
   lines: Array<{ text: string; yCenter?: number }>,
   centerIdx: number,
   communeTarget: string,
+  manifestNumber = '',
 ): {
   backward: Array<{ text: string }>;
   forward: Array<{ text: string }>;
@@ -427,6 +448,19 @@ function buildRowContext(
     for (const item of [...forward, ...backward]) {
       reference = extractReference(item.text);
       if (reference) break;
+    }
+  }
+  // Respaldo dentro de la misma fila para referencias numéricas simples (ej. "600083")
+  // ubicadas entre COMUNA y BULTOS/SEGUIMIENTO.
+  if (!reference) {
+    const exclude = new Set<string>(trackingOrdered);
+    if (manifestNumber) exclude.add(manifestNumber.replace(/\s+/g, '').toUpperCase());
+    for (const item of forward) {
+      reference = extractPlainRowReference(item.text, exclude, true);
+      if (reference) break;
+    }
+    if (!reference) {
+      reference = extractPlainRowReference(currentText, exclude, false);
     }
   }
 
@@ -525,7 +559,7 @@ export function parseOcrLinesToShipments(
 
     const isCommuneHere = looksLikeCommune(current.text, communeTarget);
     const rowCtx = isCommuneHere
-      ? buildRowContext(cleanLines, i, communeTarget)
+      ? buildRowContext(cleanLines, i, communeTarget, options.manifestNumber)
       : null;
 
     if (isCommuneHere && rowCtx) {
@@ -845,6 +879,16 @@ export function parseTableRowsToShipments(
       for (const cell of nonEmptyCells) {
         if (matchedShipment && cell.replace(/\D+/g, '') === matchedShipment) continue;
         reference = extractReference(cell);
+        if (reference) break;
+      }
+    }
+    if (!reference) {
+      const exclude = new Set<string>();
+      if (matchedShipment) exclude.add(matchedShipment);
+      if (options.manifestNumber) exclude.add(options.manifestNumber.replace(/\s+/g, '').toUpperCase());
+      for (let cIdx = 1; cIdx < nonEmptyCells.length; cIdx += 1) {
+        const cell = nonEmptyCells[cIdx];
+        reference = extractPlainRowReference(cell, exclude, true);
         if (reference) break;
       }
     }
