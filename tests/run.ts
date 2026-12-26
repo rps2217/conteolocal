@@ -1138,6 +1138,78 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.entries[0].expectedPackages, 2);
   });
 
+  test('parseDriveOcrResponse empareja filas cuando Google Drive separa cada columna en su propia línea', () => {
+    const driveLines = [
+      'MANIFIESTO RESUMEN Rut: 79781370-2 Número 26118796 Fecha Creación: 21/12/2026',
+      'N° PRODUCTO DESTINATARIO Comuna: REFERENCIA SEGUIMIENTO',
+      '1',
+      'DISTRIBUCION',
+      'FARMACIAS KNOP LOCAL 10',
+      'SANTIAGO',
+      'F2384/1299531',
+      '770003901853',
+      '2',
+      'DISTRIBUCION',
+      'FARMACIAS KNOP LOCAL 121',
+      'ANTOFAGASTA',
+      'F2316/1299528',
+      '77O003901851',
+    ];
+    const parsed = parseDriveOcrResponse(driveLines, {
+      filename: '20261221_163623.pdf',
+      subject: 'MANIFIESTO N°26118796 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      gmailMessageId: 'msg-drive-2',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(parsed.hasTargetCommune, true);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '770003901851');
+    assert.equal(parsed.entries[0].reference, 'F2316/1299528');
+    assert.ok(parsed.matchedLines[0].includes('FARMACIAS KNOP LOCAL 121'));
+  });
+
+  test('parseDriveOcrResponse empareja bloques por columna cuando las comunas y seguimientos tienen igual cantidad', () => {
+    const driveLines = [
+      'DESTINATARIO',
+      'SANTIAGO',
+      'ANTOFAGASTA',
+      'ARICA',
+      'REFERENCIA',
+      'F2384 / 1299531',
+      'F2316 / 1299528',
+      'GD 1200/998877',
+      'Fecha Creación: 21/12/2026',
+      'SEGUIMIENTO',
+      '770003901853',
+      '770003901851',
+      '770003901848',
+    ];
+    const parsed = parseDriveOcrResponse(driveLines, {
+      filename: '20261221_170943.pdf',
+      subject: 'MANIFIESTO N°26119836 CORREOS DEL 21/12/2026',
+      source: 'gmail',
+      gmailMessageId: 'msg-drive-3',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+      communeOnly: true,
+    });
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0].shipment, '770003901851');
+    assert.equal(parsed.entries[0].reference, 'F2316/1299528');
+    assert.deepEqual(parsed.candidateReferences, [
+      'F2384/1299531',
+      'F2316/1299528',
+      'GD1200/998877',
+    ]);
+    assert.deepEqual(parsed.candidateTrackingNumbers, [
+      '770003901853',
+      '770003901851',
+      '770003901848',
+    ]);
+  });
+
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);
 }

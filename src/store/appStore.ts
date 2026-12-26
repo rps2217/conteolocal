@@ -1723,6 +1723,9 @@ class AppStore {
     usedDriveOcr?: boolean;
     needsDriveOcrSetup?: boolean;
     ocrMatchedLines?: string[];
+    ocrCandidateTrackingNumbers?: string[];
+    ocrCandidateReferences?: string[];
+    importedShipments?: Array<{ shipment: string; reference?: string }>;
     decodedBarcodes?: string[];
     unreadableTrackingCount?: number;
     message?: string;
@@ -1795,6 +1798,8 @@ class AppStore {
       let usedDriveOcr = false;
       let needsDriveOcrSetup = false;
       let ocrMatchedLines: string[] = [];
+      let ocrCandidateTrackingNumbers: string[] = [];
+      let ocrCandidateReferences: string[] = [];
       let decodedBarcodes: string[] = [];
       let unreadableTrackingCount = 0;
 
@@ -1829,6 +1834,8 @@ class AppStore {
             usedDriveOcr = true;
             isLikelyScanned = false;
             ocrMatchedLines = ocr.matchedLines;
+            ocrCandidateTrackingNumbers = ocr.candidateTrackingNumbers;
+            ocrCandidateReferences = ocr.candidateReferences;
             decodedBarcodes = ocr.decodedBarcodes;
             unreadableTrackingCount = ocr.unreadableTrackingCount;
             hasTargetCommuneInText = hasTargetCommuneInText || ocr.hasTargetCommune;
@@ -1908,6 +1915,12 @@ class AppStore {
         usedDriveOcr,
         needsDriveOcrSetup,
         ocrMatchedLines,
+        ocrCandidateTrackingNumbers,
+        ocrCandidateReferences,
+        importedShipments: finalEntries.map((entry) => ({
+          shipment: entry.shipment,
+          ...(entry.reference ? { reference: entry.reference } : {}),
+        })),
         decodedBarcodes,
         unreadableTrackingCount,
       };

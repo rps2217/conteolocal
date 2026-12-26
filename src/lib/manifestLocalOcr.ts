@@ -17,6 +17,8 @@ export interface LocalOcrResult {
   hasTargetCommune: boolean;
   ocrTextSample: string;
   matchedLines: string[];
+  candidateTrackingNumbers: string[];
+  candidateReferences: string[];
   decodedBarcodes: string[];
   entries: ManifestShipment[];
   communeOnlyMatches: Array<{
@@ -30,6 +32,63 @@ export interface LocalOcrResult {
   pagesScanned: number;
 }
 
+const KNOWN_CHILE_COMMUNES = new Set([
+  'santiago',
+  'providencia',
+  'las condes',
+  'vitacura',
+  'nunoa',
+  'maipu',
+  'puente alto',
+  'la florida',
+  'san bernardo',
+  'antofagasta',
+  'calama',
+  'tocopilla',
+  'mejillones',
+  'arica',
+  'iquique',
+  'alto hospicio',
+  'copiapo',
+  'vallenar',
+  'la serena',
+  'coquimbo',
+  'ovalle',
+  'valparaiso',
+  'vina del mar',
+  'quilpue',
+  'villa alemana',
+  'quillota',
+  'san antonio',
+  'los andes',
+  'san felipe',
+  'rancagua',
+  'san fernando',
+  'talca',
+  'curico',
+  'linares',
+  'chillan',
+  'concepcion',
+  'talcahuano',
+  'coronel',
+  'los angeles',
+  'temuco',
+  'villarrica',
+  'valdivia',
+  'osorno',
+  'puerto montt',
+  'puerto varas',
+  'castro',
+  'coyhaique',
+  'punta arenas',
+  'melipilla',
+  'penaflor',
+  'talagante',
+  'colina',
+  'lampa',
+  'buin',
+]);
+
 /**
  * Extrae número de manifiesto y fecha desde el asunto del correo o texto OCR
  * (ej. "MANIFIESTO N°26119836 CORREOS DEL 21/12/2026").
@@ -41,6 +100,7 @@ export function extractSubjectManifestInfo(
   const s = (subject ?? '').trim();
   const numMatch =
     s.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i) ||
+    s.match(/N[uú]mero\s*:?\s*(\d{5,15})/i) ||
     s.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
     s.match(/N[°º]\s*(\d{5,15})/i);
 
@@ -71,6 +131,21 @@ function ocrFuzzyNormalize(value: string): string {
     .replace(/6/g, 'g')
     .replace(/8/g, 'b')
     .replace(/\|/g, 'l');
+}
+
+function isHeaderLine(text: string): boolean {
+  const norm = normalizeManifestMatchText(text);
+  return (
+    norm.includes('destinatario') ||
+    norm.includes('seguimiento') ||
+    norm.includes('fecha creacion') ||
+    norm.includes('manifiesto resumen')
+  );
+}
+
+function isKnownCommuneOnlyLine(text: string): boolean {
+  const norm = normalizeManifestMatchText(text);
+  return KNOWN_CHILE_COMMUNES.has(norm);
 }
 
 function looksLikeCommune(text: string, communeFilter: string): boolean {
@@ -108,36 +183,115 @@ function looksLikeRecipientNumber(text: string, recipientFilter?: string): boole
   );
 }
 
+function fixOcrDigitsInToken(token: string): string {
+  const cleaned = token
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1')
+    .replace(/[Ss]/g, '5')
+    .replace(/[Bb]/g, '8');
+  return /^\d+$/.test(cleaned) ? cleaned : '';
+}
+
 function extractTrackingCandidates(text: string): string[] {
   const candidates = new Set<string>();
   const withoutRefs = text
-    .replace(/\b[A-Z]\d{3,6}\/\d{4,10}\b/gi, ' ')
-    .replace(/\b\d{5,9}\/\d{4,10}\b/g, ' ')
-    .replace(/\bF\d{3,6}[-\s]\d{4,10}\b/gi, ' ');
+    .replace(/\b[A-Z]{1,3}\s?\d{2,7}\s?[/-]\s?\d{3,10}\b/gi, ' ')
+    .replace(/\b\d{3,9}\s?\/\s?\d{4,10}\b/g, ' ')
+    .replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}\.\d{3}\.\d{3}[-][0-9kK]\b/g, ' ')
+    .replace(/\b\d{7,8}[-][0-9kK]\b/g, ' ');
+
   // Secuencias continuas de 10 a 16 dígitos (CorreosChile suele usar 12 dígitos)
   for (const m of withoutRefs.matchAll(/\b(\d{10,16})\b/g)) {
     candidates.add(m[1]);
   }
+
+  // Tokens casi numéricos con 1-2 letras confundidas por OCR (ej. "77O003901851")
+  for (const m of withoutRefs.matchAll(/\b([0-9OoIl|SsBb]{10,16})\b/g)) {
+    const raw = m[1];
+    const digitCount = (raw.match(/\d/g) ?? []).length;
+    if (digitCount >= raw.length - 2) {
+      const fixed = fixOcrDigitsInToken(raw);
+      if (fixed.length >= 10 && fixed.length <= 16) {
+        candidates.add(fixed);
+      }
+    }
+  }
+
   // Secuencias con un espacio en medio por error de OCR (ej. "7700 0390 1851")
   const collapsed = withoutRefs.replace(/(\d)\s+(?=\d)/g, '$1');
   for (const m of collapsed.matchAll(/\b(\d{10,16})\b/g)) {
     candidates.add(m[1]);
   }
-  // Priorizar números que empiezan con prefijos típicos de CorreosChile (77/78/88/99)
+
+  // Priorizar números que empiezan con prefijos típicos de CorreosChile (77/78/88/99/60/62)
   return [...candidates].sort((a, b) => {
     const score = (v: string) =>
-      (v.length === 12 ? 3 : v.length >= 10 && v.length <= 14 ? 2 : 1) +
-      (/^(77|78|88|99)/.test(v) ? 2 : 0);
+      (v.length === 12 ? 4 : v.length >= 11 && v.length <= 14 ? 2 : 1) +
+      (/^(77|78|88|99|60|62)/.test(v) ? 3 : 0);
     return score(b) - score(a);
   });
 }
 
+function extractAllTrackingNumbers(lines: Array<{ text: string }>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    if (isHeaderLine(line.text)) continue;
+    for (const num of extractTrackingCandidates(line.text)) {
+      if (!seen.has(num)) {
+        seen.add(num);
+        out.push(num);
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeRefToken(raw: string): string {
+  return raw.replace(/\s+/g, '').toUpperCase();
+}
+
 function extractReference(text: string): string {
+  // Evitar fechas tipo 21/12/2026 o 21-12-2026 antes de evaluar patrones de referencia
+  const withoutDates = text.replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ');
   const m =
-    text.match(/\b([A-Z]\d{3,6}\/\d{4,10})\b/i) ||
-    text.match(/\b(\d{5,9}\/\d{4,10})\b/) ||
-    text.match(/\b(F\d{3,6}[-\s]\d{4,10})\b/i);
-  return m ? m[1].replace(/\s+/g, '').toUpperCase() : '';
+    withoutDates.match(/\b([A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{3,10})\b/i) ||
+    withoutDates.match(/\b(\d{3,9}\s?\/\s?\d{4,10})\b/) ||
+    withoutDates.match(/\b([A-Z]\d{3,6}\s?-\s?\d{4,10})\b/i) ||
+    withoutDates.match(/\b(?:GU[IÍ]A|REF(?:ERENCIA)?|FACT(?:URA)?)\s*[:.#-]?\s*([A-Z0-9][A-Z0-9/-]{4,20})\b/i);
+  if (!m) return '';
+  const cleaned = normalizeRefToken(m[1]);
+  // No devolver encabezados ni palabras sueltas sin dígitos
+  if (!/\d/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function extractAllReferences(lines: Array<{ text: string }>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    if (isHeaderLine(line.text)) continue;
+    const withoutDates = line.text.replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ');
+    const pattern = /\b([A-Z]{1,3}\s?\d{2,7}\s?\/\s?\d{3,10}|\d{3,9}\s?\/\s?\d{4,10}|[A-Z]\d{3,6}\s?-\s?\d{4,10})\b/gi;
+    let found = false;
+    for (const match of withoutDates.matchAll(pattern)) {
+      const ref = normalizeRefToken(match[1]);
+      if (/\d/.test(ref) && !seen.has(ref)) {
+        seen.add(ref);
+        out.push(ref);
+        found = true;
+      }
+    }
+    if (!found) {
+      const single = extractReference(line.text);
+      if (single && !seen.has(single)) {
+        seen.add(single);
+        out.push(single);
+      }
+    }
+  }
+  return out;
 }
 
 function extractPackagesCount(text: string, shipment: string): number {
@@ -153,6 +307,91 @@ function extractPackagesCount(text: string, shipment: string): number {
     if (Number.isFinite(n) && n >= 1 && n <= 30) return n;
   }
   return 1;
+}
+
+/**
+ * Busca la ventana vertical de celdas que pertenecen a la misma fila cuando
+ * Google Drive OCR separa cada columna de la tabla en su propio párrafo/línea.
+ */
+function buildRowContext(
+  lines: Array<{ text: string; yCenter?: number }>,
+  centerIdx: number,
+  communeTarget: string,
+): {
+  backward: Array<{ text: string }>;
+  forward: Array<{ text: string }>;
+  recipientText: string;
+  reference: string;
+  trackingFromLines: string[];
+  displaySnippet: string;
+} {
+  const backward: Array<{ text: string }> = [];
+  for (let k = centerIdx - 1; k >= Math.max(0, centerIdx - 4); k -= 1) {
+    const t = lines[k].text;
+    if (isHeaderLine(t)) break;
+    if (looksLikeCommune(t, communeTarget)) break;
+    if (isKnownCommuneOnlyLine(t)) break;
+    // Si ya pasamos una línea de destinatario y encontramos otro número de seguimiento, es la fila anterior
+    if (backward.length >= 1 && extractTrackingCandidates(t).length > 0) break;
+    backward.unshift(lines[k]);
+  }
+
+  const forward: Array<{ text: string }> = [];
+  let sawTracking = false;
+  for (let k = centerIdx + 1; k <= Math.min(lines.length - 1, centerIdx + 6); k += 1) {
+    const t = lines[k].text;
+    if (isHeaderLine(t)) break;
+    if (looksLikeCommune(t, communeTarget)) break;
+    if (isKnownCommuneOnlyLine(t)) break;
+    if (sawTracking && /distribucion|paquete|farmac|knop/i.test(ocrFuzzyNormalize(t))) break;
+    const nums = extractTrackingCandidates(t);
+    if (nums.length > 0) sawTracking = true;
+    forward.push(lines[k]);
+    if (sawTracking && forward.length >= 3) break;
+  }
+
+  const currentText = lines[centerIdx].text;
+  const recipientText = [...backward.map((l) => l.text), currentText].join(' ');
+  const fullWindow = [
+    ...backward.map((l) => l.text),
+    currentText,
+    ...forward.map((l) => l.text),
+  ];
+
+  // Buscar tracking primero en cada línea individual (misma línea, luego hacia adelante, luego hacia atrás)
+  // para evitar concatenar un número de seguimiento con la cantidad de bultos de la línea siguiente.
+  const trackingOrdered: string[] = [];
+  const addNums = (text: string) => {
+    for (const num of extractTrackingCandidates(text)) {
+      if (!trackingOrdered.includes(num)) trackingOrdered.push(num);
+    }
+  };
+  addNums(currentText);
+  for (const item of forward) addNums(item.text);
+  for (const item of backward) addNums(item.text);
+
+  let reference = extractReference(currentText);
+  if (!reference) {
+    for (const item of [...forward, ...backward]) {
+      reference = extractReference(item.text);
+      if (reference) break;
+    }
+  }
+
+  // Si la línea con ANTOFAGASTA es muy corta (solo la celda de comuna), mostrar contexto útil
+  const displaySnippet =
+    currentText.length <= 24 && fullWindow.length > 1
+      ? fullWindow.join(' · ').slice(0, 140)
+      : currentText.slice(0, 140);
+
+  return {
+    backward,
+    forward,
+    recipientText,
+    reference,
+    trackingFromLines: trackingOrdered,
+    displaySnippet,
+  };
 }
 
 /**
@@ -177,6 +416,8 @@ export function parseOcrLinesToShipments(
 ): {
   entries: ManifestShipment[];
   matchedLines: string[];
+  candidateTrackingNumbers: string[];
+  candidateReferences: string[];
   hasTargetCommune: boolean;
   communeOnlyMatches: LocalOcrResult['communeOnlyMatches'];
   unreadableTrackingCount: number;
@@ -193,23 +434,52 @@ export function parseOcrLinesToShipments(
 
   const cleanLines = lines
     .map((line) => ({ text: line.text.replace(/\s+/g, ' ').trim(), yCenter: line.yCenter }))
-    .filter((line) => line.text.length >= 2);
+    .filter((line) => line.text.length >= 1);
+
+  const candidateTrackingNumbers = extractAllTrackingNumbers(cleanLines);
+  const candidateReferences = extractAllReferences(cleanLines);
+
+  // Detectar si Google Drive OCR devolvió la tabla en bloques por columna
+  // (ej. lista de N comunas seguidas de N referencias y/o N números de seguimiento).
+  const columnPairedByLineIdx = new Map<number, string>();
+  const columnRefByLineIdx = new Map<number, string>();
+  const communeBlockIndices: number[] = [];
+  for (let i = 0; i < cleanLines.length; i += 1) {
+    if (isKnownCommuneOnlyLine(cleanLines[i].text)) {
+      communeBlockIndices.push(i);
+    }
+  }
+  if (communeBlockIndices.length >= 2) {
+    const first = communeBlockIndices[0];
+    const last = communeBlockIndices[communeBlockIndices.length - 1];
+    const isColumnCluster = last - first <= communeBlockIndices.length * 2;
+    if (isColumnCluster) {
+      if (candidateTrackingNumbers.length === communeBlockIndices.length) {
+        for (let idx = 0; idx < communeBlockIndices.length; idx += 1) {
+          columnPairedByLineIdx.set(communeBlockIndices[idx], candidateTrackingNumbers[idx]);
+        }
+      }
+      if (candidateReferences.length === communeBlockIndices.length) {
+        for (let idx = 0; idx < communeBlockIndices.length; idx += 1) {
+          columnRefByLineIdx.set(communeBlockIndices[idx], candidateReferences[idx]);
+        }
+      }
+    }
+  }
 
   for (let i = 0; i < cleanLines.length; i += 1) {
     const current = cleanLines[i];
-    const windowText = [
-      cleanLines[i - 1]?.text ?? '',
-      current.text,
-      cleanLines[i + 1]?.text ?? '',
-    ]
-      .filter(Boolean)
-      .join(' ');
+    if (isHeaderLine(current.text)) continue;
 
     const isCommuneHere = looksLikeCommune(current.text, communeTarget);
-    if (isCommuneHere) {
+    const rowCtx = isCommuneHere
+      ? buildRowContext(cleanLines, i, communeTarget)
+      : null;
+
+    if (isCommuneHere && rowCtx) {
       hasTargetCommune = true;
-      if (matchedLines.length < 8 && !matchedLines.includes(current.text)) {
-        matchedLines.push(current.text);
+      if (matchedLines.length < 8 && !matchedLines.includes(rowCtx.displaySnippet)) {
+        matchedLines.push(rowCtx.displaySnippet);
       }
     }
 
@@ -219,19 +489,25 @@ export function parseOcrLinesToShipments(
 
     if (
       options.ignoreTargetFilter &&
-      !looksLikeCommune(current.text, communeTarget) &&
+      !isCommuneHere &&
       extractTrackingCandidates(current.text).length === 0
     ) {
       continue;
     }
 
+    const windowForRecipient = rowCtx
+      ? rowCtx.recipientText
+      : [cleanLines[i - 1]?.text ?? '', current.text, cleanLines[i + 1]?.text ?? '']
+          .filter(Boolean)
+          .join(' ');
+
     const recipientMatches =
       options.ignoreTargetFilter ||
       options.communeOnly ||
       !options.recipientFilter ||
-      looksLikeRecipientNumber(windowText, options.recipientFilter);
+      looksLikeRecipientNumber(windowForRecipient, options.recipientFilter);
 
-    // Buscar código de barras cercano verticalmente si se entregó alguno
+    // 1. Buscar código de barras cercano verticalmente si se entregó alguno
     let matchedShipment = '';
     if (typeof current.yCenter === 'number' && barcodes.length > 0) {
       let best: DecodedBarcodeBox | null = null;
@@ -251,18 +527,30 @@ export function parseOcrLinesToShipments(
       }
     }
 
-    // Leer el número de seguimiento impreso en la misma fila/ventana OCR
+    // 2. Emparejar desde la misma fila/celdas vecinas (soporta tablas con 1 celda por línea)
     if (!matchedShipment) {
-      const textNums = extractTrackingCandidates(current.text);
-      const windowNums = textNums.length > 0 ? textNums : extractTrackingCandidates(windowText);
-      const pick = windowNums.find((num) => !seenShipments.has(num));
+      const candidates = rowCtx
+        ? rowCtx.trackingFromLines
+        : extractTrackingCandidates(current.text);
+      const pick = candidates.find((num) => !seenShipments.has(num));
       if (pick) matchedShipment = pick;
     }
 
-    const reference = extractReference(current.text) || extractReference(windowText);
-    const recipientLabel = /knop|local|farmac/i.test(ocrFuzzyNormalize(windowText))
+    // 3. Respaldo seguro por índice de columna si el bloque de comunas y seguimientos coincide 1:1
+    if (!matchedShipment && columnPairedByLineIdx.has(i)) {
+      const colPick = columnPairedByLineIdx.get(i)!;
+      if (!seenShipments.has(colPick)) matchedShipment = colPick;
+    }
+
+    const reference =
+      (rowCtx
+        ? rowCtx.reference
+        : extractReference(current.text) || extractReference(windowForRecipient)) ||
+      columnRefByLineIdx.get(i) ||
+      '';
+    const recipientLabel = /knop|local|farmac/i.test(ocrFuzzyNormalize(windowForRecipient))
       ? options.recipientFilter || 'FARMACIAS KNOP LOCAL 121'
-      : current.text.slice(0, 70);
+      : (rowCtx?.backward.map((l) => l.text).join(' ') || current.text).slice(0, 70);
 
     if (!recipientMatches) {
       if (communeOnlyMatches.length < 10) {
@@ -305,6 +593,8 @@ export function parseOcrLinesToShipments(
   return {
     entries,
     matchedLines,
+    candidateTrackingNumbers,
+    candidateReferences,
     hasTargetCommune,
     communeOnlyMatches,
     unreadableTrackingCount,
@@ -332,13 +622,19 @@ export function parseDriveOcrResponse(
   const fullText = ocrLines.join(' ');
   const headerMatch =
     fullText.match(/\b(\d{2}-\d{2}-\d{4}_\d+_\d+)\b/) ||
+    fullText.match(/N[uú]mero\s*:?\s*(\d{5,15})/i) ||
     fullText.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i);
   const manifestNumber =
     subjectInfo.manifestNumber ||
     (headerMatch ? headerMatch[1].trim() : '') ||
     options.filename.replace(/\.pdf$/i, '').trim() ||
     `DRV-${Date.now()}`;
-  const manifestDate = subjectInfo.manifestDate;
+  const headerDateMatch = fullText.match(/Fecha\s*Creaci[oó]n\s*:?\s*(\d{1,2})[/-](\d{1,2})[/-](20\d{2})/i);
+  const manifestDate =
+    subjectInfo.manifestDate ||
+    (headerDateMatch
+      ? `${headerDateMatch[1].padStart(2, '0')}-${headerDateMatch[2].padStart(2, '0')}-${headerDateMatch[3]}`
+      : '');
 
   const parsed = parseOcrLinesToShipments(
     ocrLines.map((text) => ({ text })),
@@ -366,6 +662,8 @@ export function parseDriveOcrResponse(
     hasTargetCommune,
     ocrTextSample: fullText.replace(/\s+/g, ' ').trim().slice(0, 280),
     matchedLines: parsed.matchedLines,
+    candidateTrackingNumbers: parsed.candidateTrackingNumbers,
+    candidateReferences: parsed.candidateReferences,
     decodedBarcodes: [],
     entries: parsed.entries,
     communeOnlyMatches: parsed.communeOnlyMatches,

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Cloud,
+  Copy,
   Download,
   FileText,
   FileUp,
@@ -80,7 +81,12 @@ interface EmailAnalysisState {
   warnings: string[];
   pdfBlobUrl?: string;
   usedDriveOcr?: boolean;
+  manifestNumber?: string;
+  manifestDate?: string;
   ocrMatchedLines?: string[];
+  ocrCandidateTrackingNumbers?: string[];
+  ocrCandidateReferences?: string[];
+  importedShipments?: Array<{ shipment: string; reference?: string }>;
   decodedBarcodesCount?: number;
   unreadableTrackingCount?: number;
 }
@@ -135,6 +141,9 @@ export function ManifestImportModal({
   const [analyzingKeys, setAnalyzingKeys] = useState<Record<string, boolean>>({});
   const [ocrProgress, setOcrProgress] = useState('');
   const [analysisByKey, setAnalysisByKey] = useState<Record<string, EmailAnalysisState>>({});
+  const [manualTrackingByKey, setManualTrackingByKey] = useState<Record<string, string>>({});
+  const [manualReferenceByKey, setManualReferenceByKey] = useState<Record<string, string>>({});
+  const [savingManualKey, setSavingManualKey] = useState<string | null>(null);
   const [expandedEmailKey, setExpandedEmailKey] = useState<string | null>(null);
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
@@ -647,11 +656,107 @@ export function ManifestImportModal({
         };
       }
 
+      if (res.ok) {
+        nextState = {
+          ...nextState,
+          manifestNumber: res.manifestNumber,
+          manifestDate: res.manifestDate,
+          ocrCandidateTrackingNumbers: res.ocrCandidateTrackingNumbers,
+          ocrCandidateReferences: res.ocrCandidateReferences,
+          importedShipments: res.importedShipments,
+        };
+      }
+
       setAnalysisByKey((prev) => ({ ...prev, [key]: nextState }));
       setExpandedEmailKey(key);
     } finally {
       setAnalyzingKeys((prev) => ({ ...prev, [key]: false }));
       setOcrProgress('');
+    }
+  };
+
+  const copyReferenceText = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success('Referencia copiada', `${value} lista para buscar en Gmail.`);
+    } catch {
+      toast.warning('No se pudo copiar', value);
+    }
+  };
+
+  const handleSaveManualTracking = async (
+    item: GmailManifestEmailItem,
+    analysis: EmailAnalysisState,
+    rawCode: string,
+    rawRef = '',
+  ) => {
+    const shipment = rawCode.replace(/\D+/g, '').trim();
+    const reference = rawRef.replace(/\s+/g, '').trim().toUpperCase();
+    if (shipment.length < 8) {
+      toast.warning('Seguimiento inválido', 'Ingresa al menos 8 dígitos del número de seguimiento.');
+      return;
+    }
+    const key = emailItemKey(item);
+    const subjectFallbackNum = item.subject.match(/MANIFIESTO\s*(?:N[°ºo.]*\s*)?([A-Z0-9_-]{5,28})/i)?.[1]?.trim();
+    const manifestNumber =
+      analysis.manifestNumber ||
+      subjectFallbackNum ||
+      item.filename.replace(/\.pdf$/i, '').trim() ||
+      `DRV-${Date.now()}`;
+    const subjectDateMatch = item.subject.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
+    const manifestDate =
+      analysis.manifestDate ||
+      (subjectDateMatch
+        ? `${subjectDateMatch[1].padStart(2, '0')}-${subjectDateMatch[2].padStart(2, '0')}-${subjectDateMatch[3]}`
+        : '');
+
+    setSavingManualKey(key);
+    try {
+      const entry: ManifestShipment = {
+        id: `mf_${manifestNumber}_${shipment}`,
+        manifestNumber,
+        manifestDate,
+        rowNumber: 1,
+        recipient: activeRecipientFilter || 'FARMACIAS KNOP LOCAL 121',
+        commune: activeCommuneFilter || 'ANTOFAGASTA',
+        ...(reference ? { reference } : {}),
+        shipment,
+        expectedPackages: 1,
+        source: 'gmail',
+        gmailMessageId: item.messageId,
+        importedAt: Date.now(),
+      };
+      const added = await store.importManifestEntries([entry]);
+      let syncedToSheets = false;
+      if (added > 0 && config.apiUrl && !config.demo && state.online) {
+        const cloud = await store.syncManifestsNow();
+        syncedToSheets = cloud.syncedToSheets;
+      }
+      setManualTrackingByKey((prev) => ({ ...prev, [key]: '' }));
+      setManualReferenceByKey((prev) => ({ ...prev, [key]: '' }));
+      setAnalysisByKey((prev) => ({
+        ...prev,
+        [key]: {
+          ...analysis,
+          status: added > 0 ? 'loaded' : 'already_loaded',
+          label: added > 0 ? 'Cargado manual' : 'Ya cargado',
+          tone: added > 0 ? 'success' : 'info',
+          entriesAdded: added,
+          alreadyLoaded: added > 0 ? 0 : 1,
+          importedShipments: [{ shipment, ...(reference ? { reference } : {}) }],
+          warnings: [],
+          summary:
+            added > 0
+              ? `Seguimiento ${shipment}${reference ? ` (Ref ${reference})` : ''} guardado en manifiesto ${manifestNumber}${syncedToSheets ? ' y respaldado en Sheets.' : '.'}`
+              : `El seguimiento ${shipment} ya estaba cargado en este manifiesto.`,
+        },
+      }));
+      toast.success(
+        added > 0 ? 'Seguimiento guardado' : 'Ya estaba cargado',
+        `${shipment}${reference ? ` · Ref ${reference}` : ''} · Manifiesto ${manifestNumber}`,
+      );
+    } finally {
+      setSavingManualKey(null);
     }
   };
 
@@ -1282,6 +1387,153 @@ export function ManifestImportModal({
                               </Button>
                             </div>
                           ) : null}
+                          {analysis.importedShipments && analysis.importedShipments.length > 0 ? (
+                            <div className="space-y-1.5 rounded-lg border border-success/30 bg-success-soft/40 p-2.5">
+                              <p className="text-[10px] font-bold uppercase tracking-wide text-success">
+                                Envíos capturados (Seguimiento y Referencia)
+                              </p>
+                              <div className="space-y-1">
+                                {analysis.importedShipments.slice(0, 6).map((row) => (
+                                  <div
+                                    key={`${key}-imp-${row.shipment}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/70 bg-surface px-2.5 py-1.5"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                                      <span className="text-ink">
+                                        <span className="text-muted">Seg:</span>{' '}
+                                        <strong>{row.shipment}</strong>
+                                      </span>
+                                      <span className="text-ink">
+                                        <span className="text-muted">Ref:</span>{' '}
+                                        <strong>{row.reference || '—'}</strong>
+                                      </span>
+                                    </div>
+                                    {row.reference ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void copyReferenceText(row.reference!)}
+                                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:border-brand/50 hover:text-brand"
+                                        title="Copiar referencia para buscar la guía en Gmail"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                        Copiar ref
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+                          {analysis.hasTargetCommuneInText &&
+                          analysis.entriesAdded === 0 &&
+                          analysis.alreadyLoaded === 0 ? (
+                            <div className="space-y-2 rounded-lg border border-brand/25 bg-surface p-2.5">
+                              {analysis.ocrCandidateTrackingNumbers &&
+                              analysis.ocrCandidateTrackingNumbers.length > 0 ? (
+                                <div className="space-y-1">
+                                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                                    Posibles números de seguimiento leídos por Drive (toca para elegir)
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {analysis.ocrCandidateTrackingNumbers.slice(0, 12).map((num) => (
+                                      <button
+                                        key={`${key}-cand-${num}`}
+                                        type="button"
+                                        onClick={() =>
+                                          setManualTrackingByKey((prev) => ({
+                                            ...prev,
+                                            [key]: num,
+                                          }))
+                                        }
+                                        className={cn(
+                                          'rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition',
+                                          manualTrackingByKey[key] === num
+                                            ? 'border-brand bg-brand-soft text-brand'
+                                            : 'border-line bg-surface-2 text-ink hover:border-brand/50',
+                                        )}
+                                      >
+                                        {num}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : null}
+                              {analysis.ocrCandidateReferences &&
+                              analysis.ocrCandidateReferences.length > 0 ? (
+                                <div className="space-y-1">
+                                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                                    Posibles referencias leídas por Drive (toca para elegir)
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {analysis.ocrCandidateReferences.slice(0, 12).map((ref) => (
+                                      <button
+                                        key={`${key}-ref-${ref}`}
+                                        type="button"
+                                        onClick={() =>
+                                          setManualReferenceByKey((prev) => ({
+                                            ...prev,
+                                            [key]: ref,
+                                          }))
+                                        }
+                                        className={cn(
+                                          'rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition',
+                                          manualReferenceByKey[key] === ref
+                                            ? 'border-brand bg-brand-soft text-brand'
+                                            : 'border-line bg-surface-2 text-ink hover:border-brand/50',
+                                        )}
+                                      >
+                                        {ref}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : null}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={manualTrackingByKey[key] ?? ''}
+                                  onChange={(event) =>
+                                    setManualTrackingByKey((prev) => ({
+                                      ...prev,
+                                      [key]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder="N° seguimiento (ej. 770003901851)"
+                                  className="min-h-9 min-w-[180px] flex-1 rounded-xl border border-line bg-surface-2 px-3 font-mono text-xs text-ink outline-none focus:border-brand"
+                                />
+                                <input
+                                  type="text"
+                                  value={manualReferenceByKey[key] ?? ''}
+                                  onChange={(event) =>
+                                    setManualReferenceByKey((prev) => ({
+                                      ...prev,
+                                      [key]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder="Referencia / Guía (ej. F2316/1299528)"
+                                  autoCapitalize="characters"
+                                  className="min-h-9 min-w-[180px] flex-1 rounded-xl border border-line bg-surface-2 px-3 font-mono text-xs text-ink outline-none focus:border-brand"
+                                />
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  loading={savingManualKey === key}
+                                  disabled={(manualTrackingByKey[key] ?? '').replace(/\D+/g, '').length < 8}
+                                  onClick={() =>
+                                    void handleSaveManualTracking(
+                                      item,
+                                      analysis,
+                                      manualTrackingByKey[key] ?? '',
+                                      manualReferenceByKey[key] ?? '',
+                                    )
+                                  }
+                                >
+                                  Guardar
+                                </Button>
+                              </div>
+                            </div>
+                          ) : null}
                           {analysis.pageTextSample ? (
                             <p className="line-clamp-2 font-mono text-[10px] text-muted">
                               Vista previa: {analysis.pageTextSample}
@@ -1439,7 +1691,25 @@ export function ManifestImportModal({
                                   </td>
                                   <td className="px-3 py-2 text-muted">{item.commune || '—'}</td>
                                   <td className="px-3 py-2 font-mono text-ink/90">
-                                    {item.reference || '—'}
+                                    {item.reference ? (
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <span>{item.reference}</span>
+                                        <button
+                                          type="button"
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            void copyReferenceText(item.reference!);
+                                          }}
+                                          aria-label={`Copiar referencia ${item.reference}`}
+                                          title="Copiar referencia para buscar la guía en Gmail"
+                                          className="inline-flex items-center justify-center rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-brand"
+                                        >
+                                          <Copy className="h-3 w-3" />
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      '—'
+                                    )}
                                   </td>
                                   <td className="px-3 py-2 font-mono font-bold text-ink">
                                     {item.shipment}
