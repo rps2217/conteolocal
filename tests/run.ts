@@ -30,6 +30,10 @@ import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
 import { matchesManifestTarget, parseCorreosManifestPdf } from '../src/lib/manifestPdf';
 import {
+  extractSubjectManifestInfo,
+  parseOcrLinesToShipments,
+} from '../src/lib/manifestLocalOcr';
+import {
   buildShipmentPrintDetails,
   formatMissingPackageRanges,
   formatPackageDateParts,
@@ -1028,6 +1032,82 @@ async function runAsyncSuites(): Promise<void> {
       ),
       false,
     );
+  });
+
+  section('OCR local autónomo (Tesseract + códigos de barras)');
+
+  test('extractSubjectManifestInfo extrae número y fecha del asunto del correo', () => {
+    const info = extractSubjectManifestInfo('MANIFIESTO N°26119836 CORREOS DEL 21/12/2026');
+    assert.equal(info.manifestNumber, '26119836');
+    assert.equal(info.manifestDate, '21-12-2026');
+
+    const fallback = extractSubjectManifestInfo(
+      'MANIFIESTO 26118796',
+      new Date('2026-12-21T16:55:00').getTime(),
+    );
+    assert.equal(fallback.manifestNumber, '26118796');
+    assert.equal(fallback.manifestDate, '21-12-2026');
+  });
+
+  test('parseOcrLinesToShipments tolera errores OCR en ANTOFAGASTA y empareja código de barras por Y', () => {
+    const result = parseOcrLinesToShipments(
+      [
+        { text: 'FARMACIAS KN0P LOCAL 10 SANTIAGO 770003901853', yCenter: 200 },
+        { text: 'FARMACIAS KN0P LOCAL 121', yCenter: 480 },
+        { text: 'ANT0FAGASTA F2316/1299528 7700 0390 1851 1', yCenter: 515 },
+      ],
+      [{ code: '770003901851', yCenter: 505 }],
+      {
+        pageHeight: 1600,
+        manifestNumber: '26119836',
+        manifestDate: '21-12-2026',
+        filename: '20261221_170943.pdf',
+        source: 'gmail',
+        gmailMessageId: 'msg-1',
+        recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+        communeFilter: 'ANTOFAGASTA',
+      },
+    );
+    assert.equal(result.hasTargetCommune, true);
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.entries[0].shipment, '770003901851');
+    assert.equal(result.entries[0].reference, 'F2316/1299528');
+    assert.equal(result.entries[0].manifestNumber, '26119836');
+    assert.equal(result.entries[0].manifestDate, '21-12-2026');
+    assert.equal(result.matchedLines.length, 1);
+  });
+
+  test('parseOcrLinesToShipments lee seguimiento del texto si no hubo código de barras y soporta communeOnly', () => {
+    const baseLines = [
+      { text: 'BODEGA NORTE ANT0FAGASTA F2316/1299599 7700 0390 1999', yCenter: 600 },
+    ];
+    const strict = parseOcrLinesToShipments(baseLines, [], {
+      pageHeight: 1600,
+      manifestNumber: '26118796',
+      manifestDate: '21-12-2026',
+      filename: '20261221_163623.pdf',
+      source: 'gmail',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+    });
+    assert.equal(strict.entries.length, 0);
+    assert.equal(strict.hasTargetCommune, true);
+    assert.equal(strict.communeOnlyMatches.length, 1);
+    assert.equal(strict.communeOnlyMatches[0].shipment, '770003901999');
+
+    const byCommune = parseOcrLinesToShipments(baseLines, [], {
+      pageHeight: 1600,
+      manifestNumber: '26118796',
+      manifestDate: '21-12-2026',
+      filename: '20261221_163623.pdf',
+      source: 'gmail',
+      recipientFilter: 'FARMACIAS KNOP LOCAL 121',
+      communeFilter: 'ANTOFAGASTA',
+      communeOnly: true,
+    });
+    assert.equal(byCommune.entries.length, 1);
+    assert.equal(byCommune.entries[0].shipment, '770003901999');
+    assert.equal(byCommune.entries[0].reference, 'F2316/1299599');
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

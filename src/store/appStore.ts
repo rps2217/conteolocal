@@ -49,6 +49,7 @@ import {
   normalizeManifestMatchText,
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
+import { readScannedManifestLocally } from '../lib/manifestLocalOcr';
 import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
 import {
   DEFAULT_CONFIG,
@@ -1197,9 +1198,11 @@ class AppStore {
     ignoreTargetFilter?: boolean;
     communeOnly?: boolean;
     silent?: boolean;
+    onProgress?: (status: string) => void;
   } = {}): Promise<{
     ok: boolean;
     files: number;
+    ocrFilesScanned: number;
     entries: number;
     skippedProcessed: number;
     hasMore: boolean;
@@ -1217,6 +1220,7 @@ class AppStore {
     message?: string;
   }> {
     const emptyDiag = {
+      ocrFilesScanned: 0,
       totalRowsDetected: 0,
       matchedRows: 0,
       alreadyLoadedRows: 0,
@@ -1289,7 +1293,7 @@ class AppStore {
     const recipientFilter = options.ignoreTargetFilter ? '' : config.manifestFilterRecipient;
     const communeFilter = options.ignoreTargetFilter ? '' : config.manifestFilterCommune;
     const communeOnly = Boolean(options.communeOnly) && !options.ignoreTargetFilter;
-    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${communeOnly ? 'C' : 'R'}|${effectiveQuery}|v4`;
+    const filterSig = `${normalizeManifestMatchText(recipientFilter)}|${normalizeManifestMatchText(communeFilter)}|${communeOnly ? 'C' : 'R'}|${effectiveQuery}|v5`;
     const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
       'gmailProcessedMessageIds',
       { filterSig, ids: [] },
@@ -1318,6 +1322,7 @@ class AppStore {
       const maxBatches = includeProcessed ? 15 : 15;
       const batchLimit = 5;
       let totalFiles = 0;
+      let ocrFilesScanned = 0;
       let totalImported = 0;
       let skippedProcessed = 0;
       let finalHasMore = false;
@@ -1331,6 +1336,11 @@ class AppStore {
       const warnings: string[] = [];
 
       for (let batchIdx = 0; batchIdx < maxBatches; batchIdx += 1) {
+        options.onProgress?.(
+          batchIdx === 0
+            ? 'Buscando PDFs en Gmail…'
+            : `Buscando siguiente lote de PDFs en Gmail…`,
+        );
         const batch = await fetchGmailManifests(
           { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
           {
@@ -1365,6 +1375,7 @@ class AppStore {
             excludeSet.add(att.messageId);
           }
           try {
+            options.onProgress?.(`Revisando ${att.filename}…`);
             const bytes = decodeBase64ToBytes(att.base64);
             const parsed = await parseCorreosManifestPdf(bytes, {
               source: 'gmail',
@@ -1378,9 +1389,6 @@ class AppStore {
             totalRowsDetected += parsed.rowsDetected;
             matchedRows += parsed.matchedRows;
             filteredOutRows += parsed.filteredOutRows;
-            if (parsed.rowsDetected === 0 && att.filename && unrecognizedFiles.length < 5) {
-              unrecognizedFiles.push(att.filename);
-            }
             for (const sample of parsed.sampleUnmatched) {
               if (sampleUnmatchedSet.size < 4) {
                 sampleUnmatchedSet.add(
@@ -1388,8 +1396,57 @@ class AppStore {
                 );
               }
             }
-            parsedEntries.push(...parsed.entries);
-            warnings.push(...parsed.warnings);
+
+            if (parsed.rowsDetected === 0 || parsed.isLikelyScanned) {
+              try {
+                ocrFilesScanned += 1;
+                const ocr = await readScannedManifestLocally(bytes, {
+                  filename: att.filename,
+                  subject: att.subject,
+                  emailDateMs: att.dateMs,
+                  source: 'gmail',
+                  gmailMessageId: att.messageId,
+                  recipientFilter,
+                  communeFilter,
+                  communeOnly,
+                  ignoreTargetFilter: options.ignoreTargetFilter,
+                  maxPages: 3,
+                  onProgress: (status) => options.onProgress?.(`${att.filename}: ${status}`),
+                });
+                parsedEntries.push(...ocr.entries);
+                const ocrRows =
+                  ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount;
+                totalRowsDetected += ocrRows;
+                matchedRows += ocr.entries.length;
+                if (ocr.entries.length === 0 && ocr.hasTargetCommune) {
+                  if (ocr.unreadableTrackingCount > 0) {
+                    warnings.push(
+                      `${att.filename}: se detectó ${communeFilter || 'ANTOFAGASTA'} por OCR local, pero ${ocr.unreadableTrackingCount} fila(s) no tuvieron seguimiento legible.`,
+                    );
+                  } else if (ocr.communeOnlyMatches.length > 0) {
+                    warnings.push(
+                      `${att.filename}: se detectaron ${ocr.communeOnlyMatches.length} fila(s) en ${communeFilter || 'ANTOFAGASTA'} con otro destinatario.`,
+                    );
+                  } else {
+                    warnings.push(
+                      `${att.filename}: el OCR local leyó «${communeFilter || 'ANTOFAGASTA'}», pero no se distinguió el código de seguimiento.`,
+                    );
+                  }
+                } else if (ocr.entries.length === 0 && !ocr.hasTargetCommune) {
+                  if (att.filename && unrecognizedFiles.length < 5) {
+                    unrecognizedFiles.push(att.filename);
+                  }
+                }
+              } catch (ocrErr) {
+                if (att.filename && unrecognizedFiles.length < 5) {
+                  unrecognizedFiles.push(att.filename);
+                }
+                warnings.push(`${att.filename} (OCR local): ${getErrorMessage(ocrErr)}`);
+              }
+            } else {
+              parsedEntries.push(...parsed.entries);
+              warnings.push(...parsed.warnings);
+            }
           } catch (err) {
             if (att.messageId) failedIds.add(att.messageId);
             warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
@@ -1432,6 +1489,7 @@ class AppStore {
       return {
         ok: true,
         files: totalFiles,
+        ocrFilesScanned,
         entries: totalImported,
         skippedProcessed,
         hasMore: finalHasMore,
@@ -1614,6 +1672,8 @@ class AppStore {
       cachedBase64?: string;
       ignoreTargetFilter?: boolean;
       communeOnly?: boolean;
+      autoLocalOcr?: boolean;
+      onProgress?: (status: string) => void;
     } = {},
   ): Promise<{
     ok: boolean;
@@ -1629,10 +1689,14 @@ class AppStore {
     isLikelyScanned: boolean;
     pageTextSample: string;
     sampleUnmatched: Array<{ recipient: string; commune?: string }>;
-    communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string }>;
+    communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string; shipment?: string }>;
     warnings: string[];
     syncedToSheets: boolean;
     missingManifestsBackend: boolean;
+    usedLocalOcr?: boolean;
+    ocrMatchedLines?: string[];
+    decodedBarcodes?: string[];
+    unreadableTrackingCount?: number;
     message?: string;
   }> {
     const { config, online } = this.state;
@@ -1662,6 +1726,7 @@ class AppStore {
     try {
       let base64 = options.cachedBase64;
       if (!base64) {
+        options.onProgress?.(`Descargando ${item.filename}…`);
         const downloaded = await fetchGmailAttachment(
           { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
           {
@@ -1673,19 +1738,92 @@ class AppStore {
         base64 = downloaded.base64;
       }
 
+      const recipientFilter = options.ignoreTargetFilter ? '' : config.manifestFilterRecipient;
+      const communeFilter = options.ignoreTargetFilter ? '' : config.manifestFilterCommune;
+      const communeOnly = Boolean(options.communeOnly) && !options.ignoreTargetFilter;
+
       const bytes = decodeBase64ToBytes(base64);
       const parsed = await parseCorreosManifestPdf(bytes, {
         source: 'gmail',
         gmailMessageId: item.messageId,
         filename: item.filename,
         importedAt: Date.now(),
-        recipientFilter: options.ignoreTargetFilter ? '' : config.manifestFilterRecipient,
-        communeFilter: options.ignoreTargetFilter ? '' : config.manifestFilterCommune,
-        communeOnly: Boolean(options.communeOnly) && !options.ignoreTargetFilter,
+        recipientFilter,
+        communeFilter,
+        communeOnly,
       });
 
-      const entriesAdded = await this.importManifestEntries(parsed.entries);
-      const alreadyLoaded = Math.max(0, parsed.entries.length - entriesAdded);
+      let finalEntries = parsed.entries;
+      let manifestNumber = parsed.meta.manifestNumber;
+      let manifestDate = parsed.meta.manifestDate;
+      let rowsDetected = parsed.rowsDetected;
+      let matchedRows = parsed.matchedRows;
+      let hasTargetCommuneInText = parsed.hasTargetCommuneInText;
+      let isLikelyScanned = parsed.isLikelyScanned;
+      let pageTextSample = parsed.pageTextSample;
+      let communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string; shipment?: string }> =
+        [...parsed.communeOnlyMatches];
+      const warnings = [...parsed.warnings];
+      let usedLocalOcr = false;
+      let ocrMatchedLines: string[] = [];
+      let decodedBarcodes: string[] = [];
+      let unreadableTrackingCount = 0;
+
+      if (
+        options.autoLocalOcr !== false &&
+        (parsed.isLikelyScanned || parsed.rowsDetected === 0)
+      ) {
+        try {
+          const ocr = await readScannedManifestLocally(bytes, {
+            filename: item.filename,
+            subject: item.subject,
+            emailDateMs: item.dateMs,
+            source: 'gmail',
+            gmailMessageId: item.messageId,
+            recipientFilter,
+            communeFilter,
+            communeOnly,
+            ignoreTargetFilter: options.ignoreTargetFilter,
+            maxPages: 3,
+            onProgress: options.onProgress,
+          });
+          usedLocalOcr = true;
+          isLikelyScanned = false;
+          ocrMatchedLines = ocr.matchedLines;
+          decodedBarcodes = ocr.decodedBarcodes;
+          unreadableTrackingCount = ocr.unreadableTrackingCount;
+          hasTargetCommuneInText = hasTargetCommuneInText || ocr.hasTargetCommune;
+          if (!pageTextSample && ocr.ocrTextSample) pageTextSample = ocr.ocrTextSample;
+          if (!manifestNumber && ocr.manifestNumber) manifestNumber = ocr.manifestNumber;
+          if (!manifestDate && ocr.manifestDate) manifestDate = ocr.manifestDate;
+          if (ocr.entries.length > 0) {
+            finalEntries = ocr.entries;
+            matchedRows = Math.max(matchedRows, ocr.entries.length);
+            rowsDetected = Math.max(
+              rowsDetected,
+              ocr.entries.length + ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
+            );
+          } else {
+            rowsDetected = Math.max(
+              rowsDetected,
+              ocr.communeOnlyMatches.length + ocr.unreadableTrackingCount,
+            );
+          }
+          if (ocr.communeOnlyMatches.length > 0) {
+            communeOnlyMatches = [...communeOnlyMatches, ...ocr.communeOnlyMatches].slice(0, 12);
+          }
+          if (ocr.unreadableTrackingCount > 0 && ocr.entries.length === 0) {
+            warnings.push(
+              `Se detectaron ${ocr.unreadableTrackingCount} fila(s) con ${communeFilter || 'ANTOFAGASTA'}, pero no se distinguió el número de seguimiento.`,
+            );
+          }
+        } catch (ocrErr) {
+          warnings.push(`OCR local: ${getErrorMessage(ocrErr)}`);
+        }
+      }
+
+      const entriesAdded = await this.importManifestEntries(finalEntries);
+      const alreadyLoaded = Math.max(0, finalEntries.length - entriesAdded);
 
       let syncedToSheets = false;
       let missingManifestsBackend = false;
@@ -1695,28 +1833,32 @@ class AppStore {
           missingManifestsBackend = flushRes.missingManifestsBackend;
           syncedToSheets = flushRes.pendingManifests === 0;
         } catch (flushErr) {
-          parsed.warnings.push(`Sheets: ${getErrorMessage(flushErr)}`);
+          warnings.push(`Sheets: ${getErrorMessage(flushErr)}`);
         }
       }
 
       return {
         ok: true,
         base64,
-        manifestNumber: parsed.meta.manifestNumber,
-        manifestDate: parsed.meta.manifestDate,
+        manifestNumber,
+        manifestDate,
         entriesAdded,
         alreadyLoaded,
-        rowsDetected: parsed.rowsDetected,
-        matchedRows: parsed.matchedRows,
+        rowsDetected,
+        matchedRows,
         filteredOutRows: parsed.filteredOutRows,
-        hasTargetCommuneInText: parsed.hasTargetCommuneInText,
-        isLikelyScanned: parsed.isLikelyScanned,
-        pageTextSample: parsed.pageTextSample,
+        hasTargetCommuneInText,
+        isLikelyScanned,
+        pageTextSample,
         sampleUnmatched: parsed.sampleUnmatched,
-        communeOnlyMatches: parsed.communeOnlyMatches,
-        warnings: parsed.warnings,
+        communeOnlyMatches,
+        warnings,
         syncedToSheets,
         missingManifestsBackend,
+        usedLocalOcr,
+        ocrMatchedLines,
+        decodedBarcodes,
+        unreadableTrackingCount,
       };
     } catch (error) {
       return {
