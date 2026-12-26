@@ -221,7 +221,18 @@ export async function analyzeScannedManifestWithVision(
   };
 
   if (!response.ok || !data.ok || !data.result) {
-    throw new Error(data.error || 'No se pudo analizar el PDF escaneado.');
+    if (response.status === 404) {
+      throw new Error(
+        'Esta URL no tiene activo el servidor de lectura IA (/api/manifest-ocr). Si estás en la versión publicada/compartida o en un hosting estático, republica la app o ábrela desde el entorno con servidor.',
+      );
+    }
+    if (response.status === 503) {
+      throw new Error(
+        data.error ||
+          'El servicio de visión IA no está configurado en el servidor. Revisa GEMINI_API_KEY en Settings > Secrets.',
+      );
+    }
+    throw new Error(data.error || `No se pudo analizar el PDF escaneado (HTTP ${response.status}).`);
   }
 
   const rawResult = data.result;
