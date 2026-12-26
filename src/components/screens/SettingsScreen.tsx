@@ -11,6 +11,7 @@ import {
   Database,
   Download,
   Eye,
+  FileCode,
   FileJson,
   FileSpreadsheet,
   FlaskConical,
@@ -42,6 +43,7 @@ import { Segmented } from '../ui/Segmented';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { AdminPinModal } from '../AdminPinModal';
+import { CodeViewerModal } from '../CodeViewerModal';
 import { useApp, store } from '../../store/appStore';
 import {
   type CatalogMeta,
@@ -113,6 +115,13 @@ export function SettingsScreen() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [viewerModal, setViewerModal] = useState<{
+    open: boolean;
+    title: string;
+    filename: string;
+    url: string;
+    subtitle?: string;
+  } | null>(null);
 
   const [advancedOpen, setAdvancedOpen] = useState(
     () => !isOperator && (!config.apiUrl || !config.onboarded),
@@ -907,7 +916,56 @@ export function SettingsScreen() {
                 </Badge>
               }
             />
-            <div className="space-y-3 p-4 lg:p-6">
+            <div className="space-y-4 p-4 lg:p-6">
+              {/* Acceso inmediato a GmailBridge.gs para inspeccionar o copiar en cualquier momento */}
+              <div className="rounded-2xl border border-line bg-surface-2/70 p-3.5 text-xs text-muted">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-ink">Script independiente: GmailBridge.gs</p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      No se pega en tu planilla principal; se ejecuta en la cuenta de Google donde recibes los correos de CorreosChile.
+                    </p>
+                  </div>
+                  <Badge tone="neutral">Lector opcional</Badge>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      setViewerModal({
+                        open: true,
+                        title: 'Código de GmailBridge.gs',
+                        filename: 'GmailBridge.gs',
+                        url: bridgeScriptUrl,
+                        subtitle:
+                          'Script independiente para leer PDFs de manifiestos en Gmail sin requerir permisos de correo en tu planilla principal.',
+                      })
+                    }
+                    icon={<FileCode className="h-4 w-4" />}
+                  >
+                    Ver código en pantalla
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={copyingBridgeScript}
+                    onClick={() => void copyBridgeScript()}
+                    icon={<Copy className="h-4 w-4" />}
+                  >
+                    Copiar GmailBridge.gs
+                  </Button>
+                  <a
+                    href={bridgeScriptUrl}
+                    download="GmailBridge.gs"
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    Descargar
+                  </a>
+                </div>
+              </div>
+
               <Toggle
                 label="Activar búsqueda de manifiestos en Gmail"
                 description="Actívalo solo cuando quieras usar GmailBridge.gs; si lo apagas o no autorizas Gmail, todo lo demás sigue funcionando normal."
@@ -983,23 +1041,6 @@ export function SettingsScreen() {
                     >
                       Guardar
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      loading={copyingBridgeScript}
-                      onClick={() => void copyBridgeScript()}
-                      icon={<Copy className="h-4 w-4" />}
-                    >
-                      Copiar GmailBridge.gs
-                    </Button>
-                    <a
-                      href={bridgeScriptUrl}
-                      download="GmailBridge.gs"
-                      className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-2"
-                    >
-                      <Download className="h-4 w-4" />
-                      Descargar
-                    </a>
                   </div>
 
                   {bridgeStatus ? (
@@ -1313,10 +1354,75 @@ export function SettingsScreen() {
                         >
                           Copiar Code.gs
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setViewerModal({
+                              open: true,
+                              title: 'Backend en Apps Script (Code.gs)',
+                              filename: 'Code.gs',
+                              url: scriptUrl,
+                              subtitle:
+                                'Código principal para Google Sheets. Solo requiere permisos de planilla (no accede a correos).',
+                            })
+                          }
+                          icon={<FileCode className="h-4 w-4" />}
+                        >
+                          Ver código
+                        </Button>
                         <a
                           href={scriptUrl}
                           download="Code.gs"
                           aria-label="Descargar Code.gs para instalar el backend"
+                          className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
+                        >
+                          <Download className="h-4 w-4" />
+                          Descargar
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs text-muted lg:text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold text-ink">Lector opcional de Gmail (GmailBridge.gs)</p>
+                        <Badge tone="neutral">Independiente</Badge>
+                      </div>
+                      <p className="mt-1 leading-relaxed">
+                        Script separado para leer PDFs en Gmail. No se pega en la planilla; se crea como un nuevo proyecto en{' '}
+                        <span className="font-mono text-ink">script.google.com</span> con la cuenta que recibe los manifiestos.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void copyBridgeScript()}
+                          loading={copyingBridgeScript}
+                          disabled={!canManageConnection(config.role)}
+                          icon={<Copy className="h-4 w-4" />}
+                        >
+                          Copiar GmailBridge.gs
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setViewerModal({
+                              open: true,
+                              title: 'Lector opcional de Gmail (GmailBridge.gs)',
+                              filename: 'GmailBridge.gs',
+                              url: bridgeScriptUrl,
+                              subtitle:
+                                'Script independiente para leer PDFs adjuntos en Gmail sin pedir permisos de correo en tu planilla.',
+                            })
+                          }
+                          icon={<FileCode className="h-4 w-4" />}
+                        >
+                          Ver código
+                        </Button>
+                        <a
+                          href={bridgeScriptUrl}
+                          download="GmailBridge.gs"
+                          aria-label="Descargar GmailBridge.gs"
                           className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
                         >
                           <Download className="h-4 w-4" />
@@ -1484,6 +1590,17 @@ export function SettingsScreen() {
           toast.success('Modo administrador desbloqueado');
         }}
       />
+
+      {viewerModal ? (
+        <CodeViewerModal
+          open={viewerModal.open}
+          onClose={() => setViewerModal(null)}
+          title={viewerModal.title}
+          subtitle={viewerModal.subtitle}
+          filename={viewerModal.filename}
+          url={viewerModal.url}
+        />
+      ) : null}
     </AppShell>
   );
 }

@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  FileCode,
   FileText,
   FileUp,
   KeyRound,
@@ -21,6 +22,7 @@ import { Badge } from './ui/Badge';
 import { Toggle } from './ui/Toggle';
 import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
+import { CodeViewerModal } from './CodeViewerModal';
 import { useApp, store } from '../store/appStore';
 import { parseCorreosManifestPdf } from '../lib/manifestPdf';
 import { canDeleteSession, canManageConnection } from '../lib/permissions';
@@ -74,6 +76,13 @@ export function ManifestImportModal({
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'ok' | 'warn' | 'error';
     text: string;
+  } | null>(null);
+  const [viewerModal, setViewerModal] = useState<{
+    open: boolean;
+    title: string;
+    filename: string;
+    url: string;
+    subtitle?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -455,9 +464,47 @@ export function ManifestImportModal({
                 ) : null}
               </div>
             ) : (
-              <p className="text-xs text-muted">
-                Tus conteos y bultos siguen operando normal con <span className="font-mono">Code.gs</span>. Activa este interruptor solo el día que quieras conectar <span className="font-mono">GmailBridge.gs</span>.
-              </p>
+              <div className="space-y-2 pt-1 text-xs text-muted">
+                <p>
+                  Tus conteos y bultos operan normal con <span className="font-mono text-ink">Code.gs</span>. Si quieres inspeccionar o preparar el lector independiente de Gmail, puedes verlo o descargarlo aquí:
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      setViewerModal({
+                        open: true,
+                        title: 'Código de GmailBridge.gs',
+                        filename: 'GmailBridge.gs',
+                        url: bridgeScriptUrl,
+                        subtitle:
+                          'Script independiente para leer PDFs de manifiestos en Gmail sin requerir permisos de correo en tu planilla principal.',
+                      })
+                    }
+                    icon={<FileCode className="h-4 w-4" />}
+                  >
+                    Ver código
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={copyingBridge}
+                    onClick={() => void copyBridgeScript()}
+                    icon={<Copy className="h-4 w-4" />}
+                  >
+                    Copiar
+                  </Button>
+                  <a
+                    href={bridgeScriptUrl}
+                    download="GmailBridge.gs"
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    Descargar
+                  </a>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -498,6 +545,23 @@ export function ManifestImportModal({
                   <span className="font-mono">Code.gs</span>) nunca pide permisos de correo.
                 </p>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      setViewerModal({
+                        open: true,
+                        title: 'Código de GmailBridge.gs',
+                        filename: 'GmailBridge.gs',
+                        url: bridgeScriptUrl,
+                        subtitle:
+                          'Script independiente para leer PDFs adjuntos en Gmail sin pedir permisos de correo en tu planilla.',
+                      })
+                    }
+                    icon={<FileCode className="h-4 w-4" />}
+                  >
+                    Ver código
+                  </Button>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -717,6 +781,17 @@ export function ManifestImportModal({
           )}
         </div>
       </div>
+
+      {viewerModal ? (
+        <CodeViewerModal
+          open={viewerModal.open}
+          onClose={() => setViewerModal(null)}
+          title={viewerModal.title}
+          subtitle={viewerModal.subtitle}
+          filename={viewerModal.filename}
+          url={viewerModal.url}
+        />
+      ) : null}
     </Modal>
   );
 }
