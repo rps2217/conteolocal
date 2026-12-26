@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   buildCatalogIndex,
   codeVariants,
@@ -20,12 +21,14 @@ import {
 } from '../src/lib/aggregation';
 import {
   normalizeEvent,
+  normalizeManifestShipment,
   normalizeMovement,
   normalizePackageScan,
   normalizeSession,
 } from '../src/lib/api';
 import { buildDemoDataset } from '../src/lib/demo';
 import { escapeCsv, safeFilename, toCsv } from '../src/lib/format';
+import { parseCorreosManifestPdf } from '../src/lib/manifestPdf';
 import {
   buildShipmentPrintDetails,
   formatMissingPackageRanges,
@@ -42,7 +45,14 @@ import { DEFAULT_ADMIN_PIN, DEFAULT_CONFIG, DEFAULT_OPERATOR_PIN, resolveAccessP
 import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import { parseCatalogRows } from '../src/lib/excelCatalog';
-import type { CatalogProduct, CountEvent, CountSession, PackageScan, StockMovement } from '../src/types';
+import type {
+  CatalogProduct,
+  CountEvent,
+  CountSession,
+  ManifestShipment,
+  PackageScan,
+  StockMovement,
+} from '../src/types';
 
 let passed = 0;
 let failed = 0;
@@ -628,6 +638,47 @@ test('buildShipmentPrintDetails filtra envíos seleccionados y ordena sus bultos
   assert.equal(details[0].items[2].containerCode, '00377925500001510261');
 });
 
+test('normalizeManifestShipment y cruce de manifiestos en summarizePackageShipments y CSV', () => {
+  const mf = normalizeManifestShipment({
+    id: 'mf_17-12-2026_514130_0013_770003901853',
+    numero_manifiesto: '17-12-2026_514130_0013',
+    fecha_manifiesto: '17-12-2026 13:10:25',
+    destinatario: 'FARMACIAS KNOP LOCAL 10',
+    comuna: 'SANTIAGO',
+    referencia: 'F2384/1299531',
+    seguimiento: '770003901853',
+    bultos: '4',
+    fuente: 'gmail',
+  });
+  assert.ok(mf);
+  assert.equal(mf?.shipment, '770003901853');
+  assert.equal(mf?.expectedPackages, 4);
+  assert.equal(mf?.recipient, 'FARMACIAS KNOP LOCAL 10');
+
+  const scan: PackageScan = {
+    id: 'pkg_mf_1',
+    barcode: '11012434017 + 770003901853 + 001',
+    routing: '11012434017',
+    shipment: '770003901853',
+    packageNumber: '001',
+    createdAt: 1000,
+    dateLabel: '2026-12-17',
+    dayLabel: 'Jueves',
+    timeLabel: '14:00:00',
+  };
+  const summaries = summarizePackageShipments([scan], undefined, [mf as ManifestShipment]);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].manifestRecipient, 'FARMACIAS KNOP LOCAL 10');
+  assert.equal(summaries[0].manifestCommune, 'SANTIAGO');
+  assert.equal(summaries[0].manifestReference, 'F2384/1299531');
+  assert.equal(summaries[0].expectedTotal, 4);
+  assert.deepEqual(summaries[0].missingNumbers, [2, 3, 4]);
+
+  const csv = packageReportCsv([scan], [mf as ManifestShipment]);
+  assert.match(csv, /Destinatario,Comuna,Referencia,Manifiesto/);
+  assert.match(csv, /FARMACIAS KNOP LOCAL 10,SANTIAGO,F2384\/1299531,17-12-2026_514130_0013/);
+});
+
 /* ------------------------------------------------------------------ */
 /* Utilidades                                                          */
 /* ------------------------------------------------------------------ */
@@ -746,5 +797,44 @@ test('buildDemoDataset es determinista con la misma fecha base', () => {
 
 /* ------------------------------------------------------------------ */
 
-console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
-if (failed > 0) process.exit(1);
+async function testAsync(name: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  ✗ ${name}`);
+    console.error(error instanceof Error ? error.stack : error);
+  }
+}
+
+async function runAsyncSuites(): Promise<void> {
+  section('PDF de manifiestos CorreosChile');
+  await testAsync('parseCorreosManifestPdf extrae las 13 filas y sus códigos Code-128 reales', async () => {
+    const bytes = readFileSync('public/assets/aistudio/Manifiesto_17.12.26_e6e0ca79.pdf');
+    const parsed = await parseCorreosManifestPdf(new Uint8Array(bytes), {
+      source: 'pdf',
+      importedAt: 1_700_000_000_000,
+    });
+    assert.equal(parsed.meta.manifestNumber, '17-12-2026_514130_0013');
+    assert.equal(parsed.meta.account, '514130');
+    assert.equal(parsed.meta.communeOrigin, 'QUILPUE');
+    assert.equal(parsed.rowsDetected, 13);
+    assert.equal(parsed.decodedBarcodes, 13);
+    assert.equal(parsed.entries.length, 13);
+    assert.equal(parsed.warnings.length, 0);
+    assert.equal(parsed.entries[0].shipment, '770003901853');
+    assert.equal(parsed.entries[0].recipient, 'FARMACIAS KNOP LOCAL 10');
+    assert.equal(parsed.entries[0].commune, 'SANTIAGO');
+    assert.equal(parsed.entries[0].reference, 'F2384/1299531');
+    assert.equal(parsed.entries[12].shipment, '770003901848');
+    assert.equal(parsed.entries[12].recipient, 'FARMACIAS KNOP LOCAL 150');
+    assert.equal(parsed.entries[12].commune, 'ARICA');
+  });
+
+  console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
+  if (failed > 0) process.exit(1);
+}
+
+void runAsyncSuites();

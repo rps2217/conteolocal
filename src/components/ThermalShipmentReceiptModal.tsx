@@ -95,6 +95,24 @@ function ThermalReceiptContent({
             <section key={summary.shipment} className="py-2">
               <div style={{ breakInside: 'avoid' }}>
                 <p className="text-[12px] font-bold">ENVÍO: {summary.shipment}</p>
+                {summary.manifestRecipient ? (
+                  <p className="text-[10px] font-bold uppercase">
+                    Dest.: {summary.manifestRecipient}
+                  </p>
+                ) : null}
+                {summary.manifestCommune || summary.manifestReference ? (
+                  <p className="text-[10px]">
+                    {[
+                      summary.manifestCommune ? `Comuna: ${summary.manifestCommune}` : '',
+                      summary.manifestReference ? `Ref.: ${summary.manifestReference}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                ) : null}
+                {summary.manifestNumber ? (
+                  <p className="text-[9px]">Manifiesto: {summary.manifestNumber}</p>
+                ) : null}
                 {summary.routing ? (
                   <p className="text-[10px]">Encam.: {summary.routing}</p>
                 ) : null}
@@ -170,6 +188,8 @@ function ThermalReceiptContent({
                 <span>Lecturas del envío: {formatNumber(items.length)}</span>
                 {summary.declaredTotal ? (
                   <span>Guía: {formatNumber(summary.declaredTotal)}</span>
+                ) : summary.manifestExpectedPackages ? (
+                  <span>Manif.: {formatNumber(summary.manifestExpectedPackages)}</span>
                 ) : null}
               </div>
             </section>
@@ -408,6 +428,13 @@ export function ThermalShipmentReceiptModal({
                         <p className="truncate font-mono font-bold text-ink">
                           Envío {entry.shipment}
                         </p>
+                        {entry.manifestRecipient || entry.manifestCommune ? (
+                          <p className="truncate text-[11px] font-medium text-ink/85">
+                            {[entry.manifestRecipient, entry.manifestCommune, entry.manifestReference]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        ) : null}
                         <p className="truncate text-[11px] text-muted">
                           {entry.scannedNumbers.length}/{entry.expectedTotal} bultos
                           {hasMissing

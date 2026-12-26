@@ -43,6 +43,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   boxSizeBySku: {},
   blockDuplicatePackages: true,
   packageExpectedByShipment: {},
+  gmailManifestsEnabled: false,
+  gmailBridgeUrl: '',
+  gmailBridgeToken: '',
+  autoImportGmailManifests: false,
 };
 
 export function loadConfig(): AppConfig {

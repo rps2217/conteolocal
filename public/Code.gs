@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.5.0';
+var APP_VERSION = '1.6.1';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -26,6 +26,7 @@ var SHEETS = {
   movements: 'CONTEO_MOVIMIENTOS',
   results: 'CONTEO_RESULTADOS',
   packages: 'CONTEO_BULTOS',
+  manifests: 'CONTEO_MANIFIESTOS',
   meta: '_CONTEOPRO_META',
 };
 
@@ -51,6 +52,12 @@ var HEADERS = {
   packages: [
     'id', 'timestamp', 'fecha', 'dia', 'hora', 'codigo', 'deletedAt', 'rev',
     'encaminamiento', 'envio', 'bulto', 'contenedor', 'orden',
+  ],
+  manifests: [
+    'id', 'manifestNumber', 'manifestDate', 'account', 'communeOrigin',
+    'rowNumber', 'product', 'recipient', 'commune', 'reference',
+    'shipment', 'expectedPackages', 'source', 'gmailMessageId',
+    'importedAt', 'deletedAt', 'rev',
   ],
   meta: ['key', 'value'],
 };
@@ -205,6 +212,7 @@ function handle_(action, params, body) {
           tokenRequired: tokenRequired,
           supportsCatalogUpload: true,
           supportsPackages: true,
+          supportsManifests: true,
         });
 
       case 'sheets':
@@ -646,6 +654,9 @@ function pull_(spreadsheet, sinceRev) {
   var packages = readTable_(spreadsheet, SHEETS.packages, [])
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(packageFromRow_);
+  var manifests = readTable_(spreadsheet, SHEETS.manifests, [])
+    .filter(function (row) { return toNumber_(row.rev) > since; })
+    .map(manifestFromRow_);
 
   return {
     ok: true,
@@ -654,6 +665,7 @@ function pull_(spreadsheet, sinceRev) {
     events: events,
     movements: movements,
     packages: packages,
+    manifests: manifests,
   };
 }
 
@@ -677,8 +689,9 @@ function push_(spreadsheet, body) {
     var counts = Array.isArray(body.counts) ? body.counts : [];
     var movements = Array.isArray(body.movements) ? body.movements : [];
     var packages = Array.isArray(body.packages) ? body.packages : [];
+    var manifests = Array.isArray(body.manifests) ? body.manifests : [];
 
-    var acked = { sessions: [], counts: [], movements: [], packages: [] };
+    var acked = { sessions: [], counts: [], movements: [], packages: [], manifests: [] };
     var rev = getRev_();
     var sessionsSheet = ensureSheet_(spreadsheet, SHEETS.sessions, HEADERS.sessions);
     var eventsSheet = ensureSheet_(spreadsheet, SHEETS.events, HEADERS.events);
@@ -686,12 +699,18 @@ function push_(spreadsheet, body) {
     var packagesSheet = packages.length
       ? ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages)
       : spreadsheet.getSheetByName(SHEETS.packages);
+    var manifestsSheet = manifests.length
+      ? ensureSheet_(spreadsheet, SHEETS.manifests, HEADERS.manifests)
+      : spreadsheet.getSheetByName(SHEETS.manifests);
 
     var existingSessions = indexRows_(readTable_(spreadsheet, SHEETS.sessions, []), 'id');
     var existingEvents = indexRows_(readTable_(spreadsheet, SHEETS.events, []), 'id');
     var existingMovements = indexRows_(readTable_(spreadsheet, SHEETS.movements, []), 'id');
     var existingPackages = packages.length
       ? indexRows_(readTable_(spreadsheet, SHEETS.packages, []), 'id')
+      : {};
+    var existingManifests = manifests.length
+      ? indexRows_(readTable_(spreadsheet, SHEETS.manifests, []), 'id')
       : {};
 
     for (var s = 0; s < sessions.length; s += 1) {
@@ -802,6 +821,55 @@ function push_(spreadsheet, body) {
       appendRows_(packagesSheet, HEADERS.packages, newPackageRows);
     }
 
+    var newManifestRows = [];
+    for (var mf = 0; mf < manifests.length; mf += 1) {
+      var manifest = manifests[mf];
+      var mfId = String(manifest.id || '').trim();
+      if (!mfId) continue;
+      var currentMf = existingManifests[mfId];
+      var mfDeletedAt = manifest.deletedAt ? toNumber_(manifest.deletedAt) : 0;
+      var existingMfDeletedAt = currentMf && currentMf.deletedAt ? toNumber_(currentMf.deletedAt) : 0;
+      var mfChanged = Boolean(
+        currentMf &&
+          (toNumber_(currentMf.expectedPackages) !== toNumber_(manifest.expectedPackages) ||
+            String(currentMf.recipient || '') !== String(manifest.recipient || '') ||
+            String(currentMf.reference || '') !== String(manifest.reference || '')),
+      );
+      if (
+        currentMf &&
+        (!mfDeletedAt || existingMfDeletedAt >= mfDeletedAt) &&
+        !mfChanged
+      ) {
+        acked.manifests.push(mfId);
+        continue;
+      }
+      rev += 1;
+      var mfRow = manifestToRow_(manifest, rev);
+      if (currentMf) {
+        writeRow_(manifestsSheet, HEADERS.manifests, toNumber_(currentMf.__row), mfRow);
+        existingManifests[mfId] = {
+          __row: currentMf.__row,
+          deletedAt: mfDeletedAt,
+          expectedPackages: manifest.expectedPackages,
+          recipient: manifest.recipient,
+          reference: manifest.reference,
+        };
+      } else {
+        newManifestRows.push(mfRow);
+        existingManifests[mfId] = {
+          __row: 0,
+          deletedAt: mfDeletedAt,
+          expectedPackages: manifest.expectedPackages,
+          recipient: manifest.recipient,
+          reference: manifest.reference,
+        };
+      }
+      acked.manifests.push(mfId);
+    }
+    if (newManifestRows.length) {
+      appendRows_(manifestsSheet, HEADERS.manifests, newManifestRows);
+    }
+
     setRev_(rev);
     return { ok: true, rev: rev, acked: acked };
   } finally {
@@ -848,6 +916,7 @@ function ensureAllSheets_(spreadsheet) {
   ensureSheet_(spreadsheet, SHEETS.movements, HEADERS.movements);
   ensureSheet_(spreadsheet, SHEETS.results, HEADERS.results);
   ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages);
+  ensureSheet_(spreadsheet, SHEETS.manifests, HEADERS.manifests);
   ensureSheet_(spreadsheet, SHEETS.meta, HEADERS.meta);
 }
 
@@ -1209,6 +1278,50 @@ function packageFromRow_(row) {
     dateLabel: String(row.fecha || row.dateLabel || '').trim(),
     dayLabel: String(row.dia || row.dayLabel || '').trim(),
     timeLabel: String(row.hora || row.timeLabel || '').trim(),
+    deletedAt: row.deletedAt ? toNumber_(row.deletedAt) : undefined,
+    rev: toNumber_(row.rev),
+  };
+}
+
+function manifestToRow_(manifest, rev) {
+  return [
+    sanitizeCell_(manifest.id),
+    sanitizeCell_(manifest.manifestNumber),
+    sanitizeCell_(manifest.manifestDate),
+    sanitizeCell_(manifest.account),
+    sanitizeCell_(manifest.communeOrigin),
+    manifest.rowNumber ? toNumber_(manifest.rowNumber) : '',
+    sanitizeCell_(manifest.product),
+    sanitizeCell_(manifest.recipient),
+    sanitizeCell_(manifest.commune),
+    sanitizeCell_(manifest.reference),
+    sanitizeCell_(manifest.shipment),
+    Math.max(1, toNumber_(manifest.expectedPackages) || 1),
+    sanitizeCell_(manifest.source || 'pdf'),
+    sanitizeCell_(manifest.gmailMessageId),
+    toNumber_(manifest.importedAt) || Date.now(),
+    manifest.deletedAt ? toNumber_(manifest.deletedAt) : '',
+    rev,
+  ];
+}
+
+function manifestFromRow_(row) {
+  return {
+    id: String(row.id || '').trim(),
+    manifestNumber: String(row.manifestNumber || '').trim(),
+    manifestDate: String(row.manifestDate || '').trim(),
+    account: String(row.account || '').trim() || undefined,
+    communeOrigin: String(row.communeOrigin || '').trim() || undefined,
+    rowNumber: row.rowNumber ? toNumber_(row.rowNumber) : undefined,
+    product: String(row.product || '').trim() || undefined,
+    recipient: String(row.recipient || '').trim(),
+    commune: String(row.commune || '').trim() || undefined,
+    reference: String(row.reference || '').trim() || undefined,
+    shipment: String(row.shipment || '').trim(),
+    expectedPackages: Math.max(1, toNumber_(row.expectedPackages) || 1),
+    source: row.source === 'gmail' || row.source === 'manual' ? row.source : 'pdf',
+    gmailMessageId: String(row.gmailMessageId || '').trim() || undefined,
+    importedAt: toNumber_(row.importedAt) || Date.now(),
     deletedAt: row.deletedAt ? toNumber_(row.deletedAt) : undefined,
     rev: toNumber_(row.rev),
   };

@@ -87,6 +87,26 @@ export interface PackageScan {
   rev?: number;
 }
 
+export interface ManifestShipment {
+  id: string;
+  manifestNumber: string;
+  manifestDate: string;
+  account?: string;
+  communeOrigin?: string;
+  rowNumber?: number;
+  product?: string;
+  recipient: string;
+  commune?: string;
+  reference?: string;
+  shipment: string;
+  expectedPackages: number;
+  source: 'gmail' | 'pdf' | 'manual';
+  gmailMessageId?: string;
+  importedAt: number;
+  deletedAt?: number;
+  rev?: number;
+}
+
 export interface SkuReview {
   verified?: boolean;
   note?: string;
@@ -115,6 +135,15 @@ export interface AppConfig {
   boxSizeBySku?: Record<string, number>;
   blockDuplicatePackages?: boolean;
   packageExpectedByShipment?: Record<string, number>;
+  /** Interruptor maestro en este equipo para habilitar la lectura opcional de PDFs desde Gmail. */
+  gmailManifestsEnabled?: boolean;
+  /** URL /exec del script independiente GmailBridge.gs (opcional, separado de Code.gs). */
+  gmailBridgeUrl?: string;
+  /** Token del script GmailBridge.gs (opcional). */
+  gmailBridgeToken?: string;
+  /** Solo en el equipo de oficina: al sincronizar busca nuevos PDFs de manifiestos en Gmail. */
+  autoImportGmailManifests?: boolean;
+  gmailManifestQuery?: string;
 }
 
 export interface CatalogSyncInfo {
@@ -131,7 +160,7 @@ export interface CatalogSyncInfo {
 
 export interface OutboxItem {
   id: string;
-  kind: 'session' | 'count' | 'movement' | 'package';
+  kind: 'session' | 'count' | 'movement' | 'package' | 'manifest';
   refId: string;
   payload: unknown;
   createdAt: number;
@@ -150,6 +179,7 @@ export interface AppState {
   events: CountEvent[];
   movements: StockMovement[];
   packages: PackageScan[];
+  manifests: ManifestShipment[];
   outboxCount: number;
   online: boolean;
   phase: SyncPhase;
@@ -217,6 +247,7 @@ export interface BackupFile {
   events: CountEvent[];
   movements: StockMovement[];
   packages?: PackageScan[];
+  manifests?: ManifestShipment[];
   skuReviews?: Record<string, Record<string, SkuReview>>;
   meta?: { remoteRev?: number; catalogAt?: number | null };
 }

@@ -17,6 +17,7 @@ import {
   KeyRound,
   Link2,
   LockKeyhole,
+  Mail,
   Moon,
   MonitorSmartphone,
   RefreshCw,
@@ -88,10 +89,13 @@ export function SettingsScreen() {
     role: config.role,
     deviceName: config.deviceName,
     catalogSheet: config.catalogSheet,
+    gmailBridgeUrl: config.gmailBridgeUrl ?? '',
+    gmailBridgeToken: config.gmailBridgeToken ?? '',
   });
   const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
   const [catalogHistory, setCatalogHistory] = useState<CatalogHistoryEntry[]>([]);
   const [testing, setTesting] = useState(false);
+  const [testingBridge, setTestingBridge] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectionInfo, setConnectionInfo] = useState<{
     spreadsheet: string;
@@ -99,8 +103,13 @@ export function SettingsScreen() {
     supportsCatalogUpload: boolean;
     catalog: CatalogMeta | null;
   } | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyingScript, setCopyingScript] = useState(false);
+  const [copyingBridgeScript, setCopyingBridgeScript] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
@@ -155,6 +164,11 @@ export function SettingsScreen() {
     return `${base}Code.gs`.replace(/\/+/g, '/').replace(':/', '://');
   }, []);
 
+  const bridgeScriptUrl = useMemo(() => {
+    const base = import.meta.env.BASE_URL ?? '/';
+    return `${base}GmailBridge.gs`.replace(/\/+/g, '/').replace(':/', '://');
+  }, []);
+
   const identityDirty =
     draft.userName.trim() !== config.userName ||
     draft.role !== config.role ||
@@ -163,6 +177,9 @@ export function SettingsScreen() {
     draft.apiUrl.trim() !== config.apiUrl ||
     draft.token.trim() !== config.token ||
     draft.catalogSheet !== config.catalogSheet;
+  const bridgeDirty =
+    draft.gmailBridgeUrl.trim() !== (config.gmailBridgeUrl ?? '').trim() ||
+    draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim();
 
   const persist = (patch: Partial<typeof draft> = {}) => {
     const next = { ...draft, ...patch };
@@ -174,6 +191,8 @@ export function SettingsScreen() {
       role: next.role,
       deviceName: next.deviceName.trim(),
       catalogSheet: next.catalogSheet,
+      gmailBridgeUrl: next.gmailBridgeUrl.trim(),
+      gmailBridgeToken: next.gmailBridgeToken.trim(),
     });
   };
 
@@ -269,7 +288,9 @@ export function SettingsScreen() {
           ? `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para publicar Excel.`
           : !info.supportsPackages
             ? `${info.spreadsheet} · v${info.version}. Actualiza Code.gs para sincronizar bultos cerrados.`
-            : `${info.spreadsheet} · v${info.version}`,
+            : !info.supportsManifests
+              ? `${info.spreadsheet} · v${info.version}. Actualiza Code.gs a v1.6.1 para compartir manifiestos en CONTEO_MANIFIESTOS.`
+              : `${info.spreadsheet} · v${info.version}`,
       );
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);
@@ -348,6 +369,52 @@ export function SettingsScreen() {
       toast.error('No se pudo copiar Code.gs', caught instanceof Error ? caught.message : String(caught));
     } finally {
       setCopyingScript(false);
+    }
+  };
+
+  const copyBridgeScript = async () => {
+    setCopyingBridgeScript(true);
+    try {
+      const response = await fetch(bridgeScriptUrl);
+      if (!response.ok) throw new Error('No se pudo cargar GmailBridge.gs.');
+      const copied = await copyText(await response.text());
+      if (!copied) throw new Error('El navegador no permitió acceder al portapapeles.');
+      toast.success('GmailBridge.gs copiado', 'Pégalo en script.google.com en la cuenta donde llegan los manifiestos.');
+    } catch (caught) {
+      toast.error('No se pudo copiar GmailBridge.gs', caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setCopyingBridgeScript(false);
+    }
+  };
+
+  const testGmailBridge = async () => {
+    if (!canManageConnection(config.role)) {
+      toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede probar esta conexión.');
+      return;
+    }
+    const url = draft.gmailBridgeUrl.trim();
+    const token = draft.gmailBridgeToken.trim();
+    if (!url) {
+      setBridgeStatus({ tone: 'error', text: 'Pega primero la URL /exec de GmailBridge.gs.' });
+      return;
+    }
+    setBridgeStatus(null);
+    setTestingBridge(true);
+    try {
+      persist();
+      const info = await ping({ url, token });
+      if (!info.supportsGmailManifests) {
+        throw new Error('Esa URL no corresponde a GmailBridge.gs.');
+      }
+      const msg = `${info.name} v${info.version} conectado correctamente.`;
+      setBridgeStatus({ tone: 'ok', text: msg });
+      toast.success('Puente Gmail verificado', msg);
+    } catch (caught) {
+      const msg = caught instanceof Error ? caught.message : String(caught);
+      setBridgeStatus({ tone: 'error', text: msg });
+      toast.error('Error al probar GmailBridge', msg);
+    } finally {
+      setTestingBridge(false);
     }
   };
 
@@ -828,6 +895,135 @@ export function SettingsScreen() {
             </div>
           </Card>
 
+          {/* Módulo opcional: Manifiestos desde Gmail separado de Code.gs */}
+          <Card>
+            <CardHeader
+              icon={<Mail className="h-4 w-4" />}
+              title="Manifiestos en Gmail (opcional)"
+              subtitle="Conector independiente de Code.gs. Si está apagado, toda la app funciona igual sin permisos de correo."
+              action={
+                <Badge tone={config.gmailManifestsEnabled ? 'info' : 'neutral'} dot>
+                  {config.gmailManifestsEnabled ? 'Activado' : 'Desactivado'}
+                </Badge>
+              }
+            />
+            <div className="space-y-3 p-4 lg:p-6">
+              <Toggle
+                label="Activar búsqueda de manifiestos en Gmail"
+                description="Actívalo solo cuando quieras usar GmailBridge.gs; si lo apagas o no autorizas Gmail, todo lo demás sigue funcionando normal."
+                checked={Boolean(config.gmailManifestsEnabled)}
+                onChange={(gmailManifestsEnabled) =>
+                  store.updateConfig({ gmailManifestsEnabled })
+                }
+                icon={<Mail className="h-4 w-4" />}
+              />
+
+              {config.gmailManifestsEnabled ? (
+                <div className="space-y-3 rounded-2xl border border-line bg-surface-2/60 p-4">
+                  <Toggle
+                    label="Auto-importar Gmail al sincronizar (solo PC oficina)"
+                    description="En segundo plano busca PDFs nuevos de CorreosChile y los guarda en CONTEO_MANIFIESTOS."
+                    checked={Boolean(config.autoImportGmailManifests)}
+                    onChange={(autoImportGmailManifests) =>
+                      store.updateConfig({ autoImportGmailManifests })
+                    }
+                    icon={<RefreshCw className="h-4 w-4" />}
+                  />
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Input
+                      label="URL /exec de GmailBridge.gs"
+                      value={draft.gmailBridgeUrl}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, gmailBridgeUrl: event.target.value }))
+                      }
+                      disabled={!canManageConnection(config.role)}
+                      placeholder="https://script.google.com/macros/s/…/exec"
+                      icon={<Link2 className="h-4 w-4" />}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      inputMode="url"
+                    />
+                    <Input
+                      label="Token de GmailBridge.gs"
+                      value={draft.gmailBridgeToken}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, gmailBridgeToken: event.target.value }))
+                      }
+                      disabled={!canManageConnection(config.role)}
+                      placeholder="Token generado por configurarGmail()"
+                      icon={<KeyRound className="h-4 w-4" />}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={testingBridge}
+                      disabled={!canManageConnection(config.role)}
+                      onClick={() => void testGmailBridge()}
+                      icon={<Mail className="h-4 w-4" />}
+                    >
+                      Probar GmailBridge
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!bridgeDirty || !canManageConnection(config.role)}
+                      onClick={() => {
+                        persist();
+                        toast.success('Conector Gmail guardado');
+                      }}
+                      icon={<Save className="h-4 w-4" />}
+                    >
+                      Guardar
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={copyingBridgeScript}
+                      onClick={() => void copyBridgeScript()}
+                      icon={<Copy className="h-4 w-4" />}
+                    >
+                      Copiar GmailBridge.gs
+                    </Button>
+                    <a
+                      href={bridgeScriptUrl}
+                      download="GmailBridge.gs"
+                      className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-2"
+                    >
+                      <Download className="h-4 w-4" />
+                      Descargar
+                    </a>
+                  </div>
+
+                  {bridgeStatus ? (
+                    <div
+                      className={cn(
+                        'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs',
+                        bridgeStatus.tone === 'ok'
+                          ? 'border-success/25 bg-success-soft text-success'
+                          : 'border-danger/25 bg-danger-soft text-danger',
+                      )}
+                    >
+                      {bridgeStatus.tone === 'ok' ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>{bridgeStatus.text}</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </Card>
+
           {/* Instalación compacta */}
           {installed ? (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-success/25 bg-success-soft px-4 py-2.5 text-xs text-success lg:text-sm">
@@ -1105,7 +1301,7 @@ export function SettingsScreen() {
                       <p className="font-semibold text-ink">Backend en Apps Script (Code.gs)</p>
                       <p className="mt-1 leading-relaxed">
                         Pega el código en tu planilla, ejecuta{' '}
-                        <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> y publícalo como aplicación web.
+                        <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> y publícalo como aplicación web (solo usa permisos de Google Sheets).
                       </p>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button

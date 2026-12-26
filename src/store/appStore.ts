@@ -7,6 +7,7 @@ import type {
   CatalogSyncInfo,
   CountEvent,
   CountSession,
+  ManifestShipment,
   MovementKind,
   OutboxItem,
   PackageScan,
@@ -30,6 +31,7 @@ import {
   archiveSession as archiveSessionApi,
   fetchCatalogMeta,
   fetchCatalog,
+  fetchGmailManifests,
   fetchSessionByCode,
   pullChanges,
   pushChanges,
@@ -39,6 +41,7 @@ import { buildReconciliation } from '../lib/aggregation';
 import { normalizeCode } from '../lib/barcode';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
+import { decodeBase64ToBytes, parseCorreosManifestPdf } from '../lib/manifestPdf';
 import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
 import { loadConfig, saveConfig } from '../lib/storage';
 import { toast } from '../lib/toast';
@@ -63,6 +66,7 @@ function emptyState(config: AppConfig): AppState {
     events: [],
     movements: [],
     packages: [],
+    manifests: [],
     outboxCount: 0,
     online: typeof navigator === 'undefined' ? true : navigator.onLine,
     phase: 'idle',
@@ -112,6 +116,7 @@ class AppStore {
   private themeMedia: MediaQueryList | null = null;
   private started = false;
   private warnedMissingPackagesBackend = false;
+  private warnedMissingManifestsBackend = false;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -168,6 +173,7 @@ class AppStore {
         events: snapshot.events,
         movements: snapshot.movements,
         packages: sortByCreated(snapshot.packages ?? []),
+        manifests: snapshot.manifests ?? [],
         outboxCount: snapshot.outbox.length,
         remoteRev: snapshot.remoteRev,
         lastSyncAt: snapshot.lastSyncAt,
@@ -323,6 +329,7 @@ class AppStore {
       events: dataset.events,
       movements: dataset.movements,
       packages: sortByCreated(dataset.packages),
+      manifests: [],
       outboxCount: 0,
       phase: 'demo',
       syncError: null,
@@ -361,6 +368,7 @@ class AppStore {
       events: [],
       movements: [],
       packages: [],
+      manifests: [],
       outboxCount: 0,
       remoteRev: 0,
       lastSyncAt: null,
@@ -1027,6 +1035,213 @@ class AppStore {
     return updatedList.length;
   }
 
+  async importManifestEntries(entries: ManifestShipment[]): Promise<number> {
+    if (entries.length === 0) return 0;
+    const now = Date.now();
+    const byId = new Map(this.state.manifests.map((item) => [item.id, item]));
+    const changed: ManifestShipment[] = [];
+    for (const raw of entries) {
+      if (!raw.id || !raw.shipment) continue;
+      const existing = byId.get(raw.id);
+      if (
+        existing &&
+        !existing.deletedAt &&
+        existing.expectedPackages === raw.expectedPackages &&
+        existing.recipient === raw.recipient &&
+        existing.reference === raw.reference
+      ) {
+        continue;
+      }
+      const next: ManifestShipment = { ...raw, deletedAt: undefined };
+      byId.set(next.id, next);
+      changed.push(next);
+    }
+    if (changed.length === 0) return 0;
+    await dbPutMany('manifests', changed);
+    let outboxCount = this.state.outboxCount;
+    if (!this.state.config.demo) {
+      const outboxItems: OutboxItem[] = changed.map((item, idx) => ({
+        id: `manifest:${item.id}`,
+        kind: 'manifest',
+        refId: item.id,
+        payload: item,
+        createdAt: now + idx,
+        attempts: 0,
+        nextAttemptAt: 0,
+      }));
+      await dbPutMany('outbox', outboxItems);
+      outboxCount = await dbCount('outbox');
+    }
+    this.set({
+      manifests: [...byId.values()],
+      outboxCount,
+    });
+    this.scheduleQuickPackageSync();
+    return changed.length;
+  }
+
+  async deleteManifestBatch(manifestNumber: string): Promise<number> {
+    if (!canDeleteSession(this.state.config.role)) {
+      throw new Error('Solo un administrador puede eliminar manifiestos.');
+    }
+    const now = Date.now();
+    const targets = this.state.manifests
+      .filter((item) => !item.deletedAt && item.manifestNumber === manifestNumber)
+      .map((item) => ({ ...item, deletedAt: now }));
+    if (targets.length === 0) return 0;
+    await dbPutMany('manifests', targets);
+    const updatedIds = new Set(targets.map((t) => t.id));
+    let outboxCount = this.state.outboxCount;
+    if (!this.state.config.demo) {
+      const outboxItems: OutboxItem[] = targets.map((item, idx) => ({
+        id: `manifest:${item.id}`,
+        kind: 'manifest',
+        refId: item.id,
+        payload: item,
+        createdAt: now + idx,
+        attempts: 0,
+        nextAttemptAt: 0,
+      }));
+      await dbPutMany('outbox', outboxItems);
+      outboxCount = await dbCount('outbox');
+    }
+    this.set({
+      manifests: this.state.manifests.map((item) =>
+        updatedIds.has(item.id) ? { ...item, deletedAt: now } : item,
+      ),
+      outboxCount,
+    });
+    this.scheduleQuickPackageSync();
+    return targets.length;
+  }
+
+  async syncManifestsFromGmail(options: {
+    q?: string;
+    days?: number;
+    includeProcessed?: boolean;
+    silent?: boolean;
+  } = {}): Promise<{
+    ok: boolean;
+    files: number;
+    entries: number;
+    skippedProcessed: number;
+    hasMore: boolean;
+    warnings: string[];
+    message?: string;
+  }> {
+    const { config, online } = this.state;
+    if (!config.gmailManifestsEnabled) {
+      return {
+        ok: false,
+        files: 0,
+        entries: 0,
+        skippedProcessed: 0,
+        hasMore: false,
+        warnings: [],
+        message: 'La lectura de manifiestos desde Gmail está desactivada en este equipo.',
+      };
+    }
+    const bridgeUrl = (config.gmailBridgeUrl ?? '').trim();
+    if (!bridgeUrl) {
+      return {
+        ok: false,
+        files: 0,
+        entries: 0,
+        skippedProcessed: 0,
+        hasMore: false,
+        warnings: [],
+        message: 'Falta pegar la URL del lector opcional GmailBridge.gs en Ajustes o en Manifiestos.',
+      };
+    }
+    if (config.demo) {
+      return {
+        ok: false,
+        files: 0,
+        entries: 0,
+        skippedProcessed: 0,
+        hasMore: false,
+        warnings: [],
+        message: 'Sal del modo demo para consultar Gmail.',
+      };
+    }
+    if (!online) {
+      return {
+        ok: false,
+        files: 0,
+        entries: 0,
+        skippedProcessed: 0,
+        hasMore: false,
+        warnings: [],
+        message: 'Sin conexión a internet.',
+      };
+    }
+
+    const excludeMessageIds = [
+      ...new Set(
+        this.state.manifests
+          .filter((item) => !item.deletedAt && item.gmailMessageId)
+          .map((item) => item.gmailMessageId as string),
+      ),
+    ];
+
+    try {
+      const batch = await fetchGmailManifests(
+        { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
+        {
+          q: options.q ?? config.gmailManifestQuery,
+          days: options.days ?? 30,
+          limit: 5,
+          includeProcessed: options.includeProcessed ?? false,
+          excludeMessageIds,
+        },
+      );
+      const parsedEntries: ManifestShipment[] = [];
+      const warnings: string[] = [];
+      for (const att of batch.attachments) {
+        try {
+          const bytes = decodeBase64ToBytes(att.base64);
+          const parsed = await parseCorreosManifestPdf(bytes, {
+            source: 'gmail',
+            gmailMessageId: att.messageId,
+            filename: att.filename,
+            importedAt: Date.now(),
+          });
+          parsedEntries.push(...parsed.entries);
+          warnings.push(...parsed.warnings);
+        } catch (err) {
+          warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
+        }
+      }
+      const importedCount = await this.importManifestEntries(parsedEntries);
+      if (importedCount > 0 && !this.syncing) {
+        await this.flushOutbox();
+      }
+      await metaSet('gmailManifestCheckedAt', Date.now());
+      return {
+        ok: true,
+        files: batch.attachments.length,
+        entries: importedCount,
+        skippedProcessed: batch.skippedProcessed,
+        hasMore: batch.hasMore,
+        warnings,
+      };
+    } catch (error) {
+      const message = getErrorMessage(error);
+      if (!options.silent) {
+        toast.error('No se pudieron leer manifiestos de Gmail', message);
+      }
+      return {
+        ok: false,
+        files: 0,
+        entries: 0,
+        skippedProcessed: 0,
+        hasMore: false,
+        warnings: [],
+        message,
+      };
+    }
+  }
+
   async updateSession(
     sessionId: string,
     patch: Partial<Pick<CountSession, 'name' | 'location' | 'notes' | 'mode' | 'status'>>,
@@ -1101,6 +1316,9 @@ class AppStore {
     const packageItems = eligible
       .filter((item) => item.kind === 'package')
       .map((item) => item.payload as PackageScan);
+    const manifestItems = eligible
+      .filter((item) => item.kind === 'manifest')
+      .map((item) => item.payload as ManifestShipment);
     const payload: PushPayload = {
       sessions: eligible
         .filter((item) => item.kind === 'session')
@@ -1112,6 +1330,7 @@ class AppStore {
         .filter((item) => item.kind === 'movement')
         .map((item) => item.payload as StockMovement),
       ...(packageItems.length > 0 ? { packages: packageItems } : {}),
+      ...(manifestItems.length > 0 ? { manifests: manifestItems } : {}),
     };
     const { config } = this.state;
     const result = await pushChanges(
@@ -1122,20 +1341,26 @@ class AppStore {
     const ackedCounts = new Set(result.acked.counts);
     const ackedMovements = new Set(result.acked.movements);
     const ackedPackages = new Set(result.acked.packages);
+    const ackedManifests = new Set(result.acked.manifests);
     const anyAck =
       result.acked.sessions.length +
         result.acked.counts.length +
         result.acked.movements.length +
-        result.acked.packages.length >
+        result.acked.packages.length +
+        result.acked.manifests.length >
       0;
     const failures: OutboxItem[] = [];
     const removeIds: string[] = [];
     let missingPackagesBackend = false;
+    let missingManifestsBackend = false;
     for (const item of eligible) {
       let acked = true;
       if (item.kind === 'package') {
         acked = result.hasPackagesAck && ackedPackages.has(item.refId);
         if (!result.hasPackagesAck) missingPackagesBackend = true;
+      } else if (item.kind === 'manifest') {
+        acked = result.hasManifestsAck && ackedManifests.has(item.refId);
+        if (!result.hasManifestsAck) missingManifestsBackend = true;
       } else if (anyAck) {
         acked =
           item.kind === 'session'
@@ -1157,6 +1382,13 @@ class AppStore {
         'Tus bultos quedaron guardados en el equipo, pero el script remoto aún no tiene la hoja CONTEO_BULTOS.',
       );
     }
+    if (missingManifestsBackend && !this.warnedMissingManifestsBackend) {
+      this.warnedMissingManifestsBackend = true;
+      toast.warning(
+        'Actualiza Code.gs en Google Sheets',
+        'Los manifiestos quedaron guardados en este equipo, pero Code.gs aún no tiene CONTEO_MANIFIESTOS (v1.6.0).',
+      );
+    }
     if (removeIds.length) await dbDeleteMany('outbox', removeIds);
     if (failures.length) {
       await dbPutMany(
@@ -1168,7 +1400,9 @@ class AppStore {
           lastError:
             item.kind === 'package' && !result.hasPackagesAck
               ? 'Actualiza Code.gs para sincronizar bultos.'
-              : 'El servidor no confirmó este registro.',
+              : item.kind === 'manifest' && !result.hasManifestsAck
+                ? 'Actualiza Code.gs a v1.6.0 para sincronizar manifiestos.'
+                : 'El servidor no confirmó este registro.',
         })),
       );
     }
@@ -1239,10 +1473,34 @@ class AppStore {
       }
     }
 
+    const localManifests = new Map(this.state.manifests.map((item) => [item.id, item]));
+    const updatedManifests: ManifestShipment[] = [];
+    for (const mf of remote.manifests) {
+      const local = localManifests.get(mf.id);
+      if (!local) {
+        localManifests.set(mf.id, mf);
+        updatedManifests.push(mf);
+        outboxToDelete.push(`manifest:${mf.id}`);
+        continue;
+      }
+      const remoteDeleted = (mf.deletedAt ?? 0) > (local.deletedAt ?? 0);
+      const remoteNewer =
+        (mf.rev ?? 0) > (local.rev ?? 0) &&
+        (mf.expectedPackages !== local.expectedPackages ||
+          mf.recipient !== local.recipient ||
+          mf.reference !== local.reference);
+      if (remoteDeleted || remoteNewer) {
+        localManifests.set(mf.id, mf);
+        updatedManifests.push(mf);
+        outboxToDelete.push(`manifest:${mf.id}`);
+      }
+    }
+
     if (remote.sessions.length) await dbPutMany('sessions', [...localSessions.values()]);
     if (newEvents.length) await dbPutMany('events', newEvents);
     if (newMovements.length) await dbPutMany('movements', newMovements);
     if (updatedPackages.length) await dbPutMany('packages', updatedPackages);
+    if (updatedManifests.length) await dbPutMany('manifests', updatedManifests);
     if (outboxToDelete.length) await dbDeleteMany('outbox', outboxToDelete);
 
     const nextRev = Math.max(remote.rev, remoteRev);
@@ -1253,6 +1511,7 @@ class AppStore {
       newEvents.length ||
       newMovements.length ||
       updatedPackages.length ||
+      updatedManifests.length ||
       outboxToDelete.length
     ) {
       const outboxCount = await dbCount('outbox');
@@ -1268,6 +1527,8 @@ class AppStore {
           updatedPackages.length > 0
             ? sortByCreated([...localPackages.values()])
             : this.state.packages,
+        manifests:
+          updatedManifests.length > 0 ? [...localManifests.values()] : this.state.manifests,
         remoteRev: nextRev,
         outboxCount,
       });
@@ -1358,6 +1619,24 @@ class AppStore {
       }
       await this.flushOutbox();
       await this.pullRemote();
+      if (
+        config.gmailManifestsEnabled &&
+        config.autoImportGmailManifests &&
+        Boolean(config.gmailBridgeUrl?.trim())
+      ) {
+        try {
+          const lastManifestCheck = await metaGet<number>('gmailManifestCheckedAt', 0);
+          if (trigger === 'manual' || Date.now() - lastManifestCheck > 10 * 60_000) {
+            await metaSet('gmailManifestCheckedAt', Date.now());
+            const res = await this.syncManifestsFromGmail({ silent: trigger !== 'manual' });
+            if (res.ok && res.entries > 0) {
+              await this.pullRemote();
+            }
+          }
+        } catch {
+          // Nunca bloquea la sincronización principal de conteos y bultos si Gmail falla o no está autorizado.
+        }
+      }
       const now = Date.now();
       await metaSet('lastSyncAt', now);
       this.set({ phase: 'ok', lastSyncAt: now, syncError: null });
@@ -1420,12 +1699,19 @@ class AppStore {
       app: 'ConteoPro',
       version: 1,
       exportedAt: Date.now(),
-      config: { ...this.state.config, token: '', adminPin: '', operatorPin: '' },
+      config: {
+        ...this.state.config,
+        token: '',
+        gmailBridgeToken: '',
+        adminPin: '',
+        operatorPin: '',
+      },
       products: snapshot.products,
       sessions: snapshot.sessions,
       events: snapshot.events,
       movements: snapshot.movements,
       packages: snapshot.packages,
+      manifests: snapshot.manifests,
       skuReviews: snapshot.skuReviews,
       meta: { remoteRev: snapshot.remoteRev, catalogAt: snapshot.catalogAt },
     };
@@ -1445,12 +1731,14 @@ class AppStore {
       throw new Error('El respaldo está incompleto.');
     }
     const packages = Array.isArray(parsed.packages) ? parsed.packages : [];
+    const manifests = Array.isArray(parsed.manifests) ? parsed.manifests : [];
     await replaceAllData({
       products: parsed.products,
       sessions: parsed.sessions,
       events: parsed.events,
       movements: parsed.movements,
       packages,
+      manifests,
     });
     await dbClear('outbox');
     await metaSet('remoteRev', 0);
@@ -1474,6 +1762,7 @@ class AppStore {
       events: parsed.events,
       movements: parsed.movements,
       packages: sortByCreated(packages),
+      manifests,
       skuReviews: reviews,
       outboxCount: 0,
       remoteRev: 0,
@@ -1498,6 +1787,7 @@ class AppStore {
       events: [],
       movements: [],
       packages: [],
+      manifests: [],
       skuReviews: {},
       outboxCount: 0,
       remoteRev: 0,

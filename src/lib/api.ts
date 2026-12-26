@@ -3,6 +3,7 @@ import type {
   CatalogSyncInfo,
   CountEvent,
   CountSession,
+  ManifestShipment,
   PackageScan,
   StockMovement,
 } from '../types';
@@ -33,6 +34,7 @@ export interface PullResult {
   events: CountEvent[];
   movements: StockMovement[];
   packages: PackageScan[];
+  manifests: ManifestShipment[];
 }
 
 export interface PushPayload {
@@ -40,6 +42,7 @@ export interface PushPayload {
   counts: CountEvent[];
   movements: StockMovement[];
   packages?: PackageScan[];
+  manifests?: ManifestShipment[];
 }
 
 export interface CatalogMeta {
@@ -59,8 +62,33 @@ export interface CatalogHistoryEntry {
 
 export interface PushResult {
   rev: number;
-  acked: { sessions: string[]; counts: string[]; movements: string[]; packages: string[] };
+  acked: {
+    sessions: string[];
+    counts: string[];
+    movements: string[];
+    packages: string[];
+    manifests: string[];
+  };
   hasPackagesAck: boolean;
+  hasManifestsAck: boolean;
+}
+
+export interface GmailManifestAttachment {
+  messageId: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  dateMs: number;
+  filename: string;
+  size: number;
+  base64: string;
+}
+
+export interface GmailManifestBatchResult {
+  query: string;
+  attachments: GmailManifestAttachment[];
+  skippedProcessed: number;
+  hasMore: boolean;
 }
 
 export interface ArchivePayload {
@@ -122,6 +150,7 @@ async function request(
   action: string,
   params: Record<string, string | number> = {},
   body: Record<string, unknown> = {},
+  timeoutMs = TIMEOUT_MS,
 ): Promise<RawRecord> {
   const base = cleanBaseUrl(connection.url);
   if (!base) throw new ApiError('Configura la URL de Apps Script en Ajustes.');
@@ -143,19 +172,24 @@ async function request(
                 _ts: Date.now(),
               }),
               { method: 'GET', redirect: 'follow', cache: 'no-store' },
+              timeoutMs,
             )
-          : await fetchWithTimeout(base, {
-              method: 'POST',
-              redirect: 'follow',
-              cache: 'no-store',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({
-                action,
-                token: connection.token,
-                ...params,
-                ...body,
-              }),
-            });
+          : await fetchWithTimeout(
+              base,
+              {
+                method: 'POST',
+                redirect: 'follow',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                  action,
+                  token: connection.token,
+                  ...params,
+                  ...body,
+                }),
+              },
+              timeoutMs,
+            );
 
       if (!response.ok) {
         throw new ApiError(`El servidor respondió HTTP ${response.status}.`);
@@ -361,6 +395,38 @@ export function normalizePackageScan(raw: RawRecord): PackageScan | null {
   };
 }
 
+export function normalizeManifestShipment(raw: RawRecord): ManifestShipment | null {
+  const shipment = asString(raw.shipment ?? raw.envio ?? raw.seguimiento).replace(/\D+/g, '').trim();
+  const manifestNumber = asString(
+    raw.manifestNumber ?? raw.manifiesto ?? raw.numero_manifiesto,
+  ).trim();
+  const id = asString(raw.id).trim() || (manifestNumber && shipment ? `mf_${manifestNumber}_${shipment}` : '');
+  if (!id || !shipment) return null;
+  const recipient = asString(raw.recipient ?? raw.destinatario, `Envío ${shipment}`).trim() || `Envío ${shipment}`;
+  const srcRaw = asString(raw.source ?? raw.fuente).trim();
+  const source: ManifestShipment['source'] =
+    srcRaw === 'gmail' || srcRaw === 'manual' ? srcRaw : 'pdf';
+  return {
+    id,
+    manifestNumber: manifestNumber || 'Sin número',
+    manifestDate: asString(raw.manifestDate ?? raw.fecha ?? raw.fecha_manifiesto).trim(),
+    account: asString(raw.account ?? raw.cuenta).trim() || undefined,
+    communeOrigin: asString(raw.communeOrigin ?? raw.comunaOrigen).trim() || undefined,
+    rowNumber: raw.rowNumber ? asNumber(raw.rowNumber) : undefined,
+    product: asString(raw.product ?? raw.producto).trim() || undefined,
+    recipient,
+    commune: asString(raw.commune ?? raw.comuna).trim() || undefined,
+    reference: asString(raw.reference ?? raw.referencia).trim() || undefined,
+    shipment,
+    expectedPackages: Math.max(1, asNumber(raw.expectedPackages ?? raw.bultos, 1) || 1),
+    source,
+    gmailMessageId: asString(raw.gmailMessageId).trim() || undefined,
+    importedAt: asNumber(raw.importedAt, Date.now()) || Date.now(),
+    deletedAt: raw.deletedAt ? asNumber(raw.deletedAt) : undefined,
+    rev: raw.rev == null ? undefined : asNumber(raw.rev),
+  };
+}
+
 export async function ping(connection: ApiConnection): Promise<{
   name: string;
   version: string;
@@ -369,6 +435,8 @@ export async function ping(connection: ApiConnection): Promise<{
   tokenRequired: boolean;
   supportsCatalogUpload: boolean;
   supportsPackages: boolean;
+  supportsManifests: boolean;
+  supportsGmailManifests: boolean;
 }> {
   const json = await request(connection, 'GET', 'ping');
   return {
@@ -379,6 +447,8 @@ export async function ping(connection: ApiConnection): Promise<{
     tokenRequired: asBoolean(json.tokenRequired, false),
     supportsCatalogUpload: asBoolean(json.supportsCatalogUpload, false),
     supportsPackages: asBoolean(json.supportsPackages, false),
+    supportsManifests: asBoolean(json.supportsManifests, false),
+    supportsGmailManifests: asBoolean(json.supportsGmailManifests, false),
   };
 }
 
@@ -549,6 +619,9 @@ export async function pullChanges(
     packages: (Array.isArray(json.packages) ? json.packages : [])
       .map((item) => normalizePackageScan(item as RawRecord))
       .filter((item): item is PackageScan => item !== null),
+    manifests: (Array.isArray(json.manifests) ? json.manifests : [])
+      .map((item) => normalizeManifestShipment(item as RawRecord))
+      .filter((item): item is ManifestShipment => item !== null),
   };
 }
 
@@ -567,8 +640,57 @@ export async function pushChanges(
       counts: readIds(ackedRaw.counts),
       movements: readIds(ackedRaw.movements),
       packages: readIds(ackedRaw.packages),
+      manifests: readIds(ackedRaw.manifests),
     },
     hasPackagesAck: Array.isArray(ackedRaw.packages),
+    hasManifestsAck: Array.isArray(ackedRaw.manifests),
+  };
+}
+
+export async function fetchGmailManifests(
+  connection: ApiConnection,
+  options: {
+    q?: string;
+    days?: number;
+    limit?: number;
+    includeProcessed?: boolean;
+    excludeMessageIds?: string[];
+  } = {},
+): Promise<GmailManifestBatchResult> {
+  const body: Record<string, unknown> = {
+    days: options.days ?? 30,
+    limit: options.limit ?? 5,
+    includeProcessed: options.includeProcessed ? 1 : 0,
+  };
+  if (options.q?.trim()) body.q = options.q.trim();
+  if (options.excludeMessageIds?.length) {
+    body.excludeMessageIds = options.excludeMessageIds.slice(0, 500);
+  }
+  const json = await request(connection, 'POST', 'gmail_manifests', {}, body, 60_000);
+  const rawList = Array.isArray(json.attachments) ? json.attachments : [];
+  const attachments: GmailManifestAttachment[] = rawList
+    .map((item) => {
+      const rec = item as RawRecord;
+      const base64 = asString(rec.base64).trim();
+      const messageId = asString(rec.messageId).trim();
+      if (!base64 || !messageId) return null;
+      return {
+        messageId,
+        threadId: asString(rec.threadId).trim(),
+        subject: asString(rec.subject).trim(),
+        from: asString(rec.from).trim(),
+        dateMs: asNumber(rec.dateMs, Date.now()),
+        filename: asString(rec.filename, 'manifiesto.pdf').trim(),
+        size: asNumber(rec.size, 0),
+        base64,
+      };
+    })
+    .filter((item): item is GmailManifestAttachment => item !== null);
+  return {
+    query: asString(json.query),
+    attachments,
+    skippedProcessed: asNumber(json.skippedProcessed, 0),
+    hasMore: asBoolean(json.hasMore, false),
   };
 }
 

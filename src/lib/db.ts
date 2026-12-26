@@ -3,6 +3,7 @@ import type {
   CatalogSyncInfo,
   CountEvent,
   CountSession,
+  ManifestShipment,
   OutboxItem,
   PackageScan,
   SkuReview,
@@ -10,7 +11,7 @@ import type {
 } from '../types';
 
 const DB_NAME = 'conteopro';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export type StoreName =
   | 'products'
@@ -18,6 +19,7 @@ export type StoreName =
   | 'events'
   | 'movements'
   | 'packages'
+  | 'manifests'
   | 'outbox'
   | 'meta';
 
@@ -67,6 +69,11 @@ export function openDatabase(): Promise<IDBDatabase> {
         const store = db.createObjectStore('packages', { keyPath: 'id' });
         store.createIndex('createdAt', 'createdAt');
         store.createIndex('dateLabel', 'dateLabel');
+      }
+      if (!db.objectStoreNames.contains('manifests')) {
+        const store = db.createObjectStore('manifests', { keyPath: 'id' });
+        store.createIndex('shipment', 'shipment');
+        store.createIndex('manifestNumber', 'manifestNumber');
       }
       if (!db.objectStoreNames.contains('outbox')) {
         const store = db.createObjectStore('outbox', { keyPath: 'id' });
@@ -188,6 +195,7 @@ export interface LocalSnapshot {
   events: CountEvent[];
   movements: StockMovement[];
   packages: PackageScan[];
+  manifests: ManifestShipment[];
   outbox: OutboxItem[];
   remoteRev: number;
   catalogAt: number | null;
@@ -203,6 +211,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     events,
     movements,
     packages,
+    manifests,
     outbox,
     remoteRev,
     catalogAt,
@@ -215,6 +224,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     dbGetAll<CountEvent>('events'),
     dbGetAll<StockMovement>('movements'),
     dbGetAll<PackageScan>('packages'),
+    dbGetAll<ManifestShipment>('manifests'),
     dbGetAll<OutboxItem>('outbox'),
     metaGet<number>('remoteRev', 0),
     metaGet<number | null>('catalogAt', null),
@@ -228,6 +238,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     events,
     movements,
     packages,
+    manifests,
     outbox,
     remoteRev,
     catalogAt,
@@ -243,18 +254,27 @@ export async function replaceAllData(input: {
   events?: CountEvent[];
   movements?: StockMovement[];
   packages?: PackageScan[];
+  manifests?: ManifestShipment[];
 }): Promise<void> {
-  const stores: StoreName[] = ['products', 'sessions', 'events', 'movements', 'packages'];
+  const stores: StoreName[] = ['products', 'sessions', 'events', 'movements', 'packages', 'manifests'];
   for (const name of stores) await dbClear(name);
   if (input.products) await dbPutMany('products', input.products);
   if (input.sessions) await dbPutMany('sessions', input.sessions);
   if (input.events) await dbPutMany('events', input.events);
   if (input.movements) await dbPutMany('movements', input.movements);
   if (input.packages) await dbPutMany('packages', input.packages);
+  if (input.manifests) await dbPutMany('manifests', input.manifests);
 }
 
 export async function clearLocalData(): Promise<void> {
-  await replaceAllData({ products: [], sessions: [], events: [], movements: [], packages: [] });
+  await replaceAllData({
+    products: [],
+    sessions: [],
+    events: [],
+    movements: [],
+    packages: [],
+    manifests: [],
+  });
   await dbClear('outbox');
   await dbClear('meta');
 }

@@ -1,4 +1,4 @@
-import type { PackageScan } from '../types';
+import type { ManifestShipment, PackageScan } from '../types';
 import { eanCheckDigit, normalizeCode } from './barcode';
 import { safeFilename, toCsv } from './format';
 
@@ -187,6 +187,27 @@ export interface ShipmentSequenceSummary {
   firstDate: string;
   lastDate: string;
   lastAt: number;
+  manifestRecipient?: string;
+  manifestCommune?: string;
+  manifestReference?: string;
+  manifestNumber?: string;
+  manifestDate?: string;
+  manifestProduct?: string;
+  manifestExpectedPackages?: number;
+}
+
+export function buildManifestByShipmentMap(
+  manifests: ManifestShipment[],
+): Map<string, ManifestShipment> {
+  const byShipment = new Map<string, ManifestShipment>();
+  for (const entry of manifests) {
+    if (entry.deletedAt || !entry.shipment) continue;
+    const prev = byShipment.get(entry.shipment);
+    if (!prev || entry.importedAt >= prev.importedAt) {
+      byShipment.set(entry.shipment, entry);
+    }
+  }
+  return byShipment;
 }
 
 export function formatPackageNumber(num: number): string {
@@ -232,7 +253,9 @@ export function formatMissingPackageRanges(missingNumbers: number[], maxSegments
 export function summarizePackageShipments(
   packages: PackageScan[],
   expectedByShipment?: Record<string, number>,
+  manifests?: ManifestShipment[],
 ): ShipmentSequenceSummary[] {
+  const manifestMap = manifests?.length ? buildManifestByShipmentMap(manifests) : undefined;
   const byShipment = new Map<
     string,
     {
@@ -283,7 +306,15 @@ export function summarizePackageShipments(
       typeof rawDeclared === 'number' && Number.isFinite(rawDeclared) && rawDeclared >= 1
         ? Math.min(999, Math.floor(rawDeclared))
         : undefined;
-    const expectedTotal = Math.max(group.highestScanned, declaredTotal ?? 0);
+    const manifest = manifestMap?.get(group.shipment);
+    const manifestExpectedPackages =
+      manifest &&
+      Number.isFinite(manifest.expectedPackages) &&
+      manifest.expectedPackages >= 1
+        ? Math.min(999, Math.floor(manifest.expectedPackages))
+        : undefined;
+    const targetFromRule = declaredTotal ?? manifestExpectedPackages ?? 0;
+    const expectedTotal = Math.max(group.highestScanned, targetFromRule);
     const missingNumbers: number[] = [];
     for (let n = 1; n <= expectedTotal; n += 1) {
       if (!group.nums.has(n)) missingNumbers.push(n);
@@ -304,6 +335,17 @@ export function summarizePackageShipments(
       firstDate: dates[0] ?? '',
       lastDate: dates[dates.length - 1] ?? '',
       lastAt: group.lastAt,
+      ...(manifest
+        ? {
+            manifestRecipient: manifest.recipient,
+            manifestCommune: manifest.commune,
+            manifestReference: manifest.reference,
+            manifestNumber: manifest.manifestNumber,
+            manifestDate: manifest.manifestDate,
+            manifestProduct: manifest.product,
+            manifestExpectedPackages,
+          }
+        : {}),
     });
   }
 
@@ -350,13 +392,18 @@ export function formatPackageDayHeading(dateLabel: string): string {
   return dateLabel === today ? `Hoy (${formatted})` : formatted;
 }
 
-export function packageReportCsv(packages: PackageScan[]): string {
+export function packageReportCsv(
+  packages: PackageScan[],
+  manifests?: ManifestShipment[],
+): string {
+  const manifestMap = manifests?.length ? buildManifestByShipmentMap(manifests) : undefined;
   const rows = packages
     .filter((item) => !item.deletedAt)
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((item) => {
       const parts = resolvePackageParts(item);
       const formatted = parsePackageBarcode(item.barcode).formatted || item.barcode;
+      const manifest = parts.shipment ? manifestMap?.get(parts.shipment) : undefined;
       return [
         new Date(item.createdAt).toISOString(),
         item.dateLabel,
@@ -368,6 +415,10 @@ export function packageReportCsv(packages: PackageScan[]): string {
         parts.packageNumber ?? '',
         parts.containerCode ?? '',
         parts.orderNumber ?? '',
+        manifest?.recipient ?? '',
+        manifest?.commune ?? '',
+        manifest?.reference ?? '',
+        manifest?.manifestNumber ?? '',
       ];
     });
   return toCsv(
@@ -382,6 +433,10 @@ export function packageReportCsv(packages: PackageScan[]): string {
       'N° Bulto',
       'Contenedor SSCC',
       'Orden',
+      'Destinatario',
+      'Comuna',
+      'Referencia',
+      'Manifiesto',
     ],
     rows,
   );

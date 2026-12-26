@@ -11,10 +11,12 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FileText,
   FlaskConical,
   Hash,
   Keyboard,
   Link2,
+  MapPin,
   PackageCheck,
   Printer,
   RotateCcw,
@@ -31,12 +33,14 @@ import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
+import { ManifestImportModal } from '../ManifestImportModal';
 import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
 import { useApp, store } from '../../store/appStore';
 import { cn } from '../../lib/cn';
 import { feedback } from '../../lib/feedback';
 import { downloadFile, formatNumber } from '../../lib/format';
 import {
+  buildManifestByShipmentMap,
   formatContainerDisplay,
   formatContainerShort,
   formatPackageDayHeading,
@@ -84,6 +88,7 @@ export function PackagesScreen() {
   const [expectedInput, setExpectedInput] = useState('');
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [manifestModalOpen, setManifestModalOpen] = useState(false);
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
@@ -93,6 +98,16 @@ export function PackagesScreen() {
   const livePackages = useMemo(
     () => state.packages.filter((item) => !item.deletedAt),
     [state.packages],
+  );
+
+  const liveManifests = useMemo(
+    () => state.manifests.filter((item) => !item.deletedAt),
+    [state.manifests],
+  );
+
+  const manifestByShipment = useMemo(
+    () => buildManifestByShipmentMap(liveManifests),
+    [liveManifests],
   );
 
   const availableDates = useMemo(() => {
@@ -154,8 +169,18 @@ export function PackagesScreen() {
   );
 
   const allShipmentSummaries = useMemo(
-    () => summarizePackageShipments(livePackages, config.packageExpectedByShipment),
-    [livePackages, config.packageExpectedByShipment],
+    () =>
+      summarizePackageShipments(
+        livePackages,
+        config.packageExpectedByShipment,
+        liveManifests,
+      ),
+    [livePackages, config.packageExpectedByShipment, liveManifests],
+  );
+
+  const scannedShipmentsSet = useMemo(
+    () => new Set(allShipmentSummaries.map((entry) => entry.shipment)),
+    [allShipmentSummaries],
   );
 
   // En vista por día mostramos los envíos con movimiento ese día MÁS los que siguen incompletos de días anteriores.
@@ -194,6 +219,7 @@ export function PackagesScreen() {
         const containerDisplay = parts.containerCode
           ? formatContainerDisplay(parts.containerCode).toLowerCase()
           : '';
+        const manifest = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
         return (
           item.barcode.toLowerCase().includes(needle) ||
           (compactNeedle.length > 0 && key.includes(compactNeedle)) ||
@@ -203,6 +229,10 @@ export function PackagesScreen() {
           Boolean(parts.shipment?.toLowerCase().includes(needle)) ||
           Boolean(parts.packageNumber?.toLowerCase().includes(needle)) ||
           Boolean(parts.orderNumber?.toLowerCase().includes(needle)) ||
+          Boolean(manifest?.recipient.toLowerCase().includes(needle)) ||
+          Boolean(manifest?.commune?.toLowerCase().includes(needle)) ||
+          Boolean(manifest?.reference?.toLowerCase().includes(needle)) ||
+          Boolean(manifest?.manifestNumber.toLowerCase().includes(needle)) ||
           item.dayLabel.toLowerCase().includes(needle) ||
           item.dateLabel.toLowerCase().includes(needle)
         );
@@ -225,7 +255,7 @@ export function PackagesScreen() {
         }
         return a.createdAt - b.createdAt;
       });
-  }, [livePackages, dateFilter, query, listSort]);
+  }, [livePackages, manifestByShipment, dateFilter, query, listSort]);
 
   const lastScanned = useMemo(() => {
     if (filteredPackages.length === 0) return null;
@@ -408,9 +438,11 @@ export function PackagesScreen() {
         if (attached) {
           const snapshot = store.getSnapshot();
           const allLive = snapshot.packages.filter((item) => !item.deletedAt);
+          const liveMf = snapshot.manifests.filter((item) => !item.deletedAt);
           const allSummaries = summarizePackageShipments(
             allLive,
             snapshot.config.packageExpectedByShipment,
+            liveMf,
           );
           const activeShipment = parsed.shipment
             ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
@@ -478,11 +510,13 @@ export function PackagesScreen() {
 
       const snapshot = store.getSnapshot();
       const allLive = snapshot.packages.filter((item) => !item.deletedAt);
+      const liveMf = snapshot.manifests.filter((item) => !item.deletedAt);
       const dayPackages = allLive.filter((item) => item.dateLabel === created.dateLabel);
       const nextCount = dayPackages.length;
       const allSummaries = summarizePackageShipments(
         allLive,
         snapshot.config.packageExpectedByShipment,
+        liveMf,
       );
       const activeShipment = parsed.shipment
         ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
@@ -506,6 +540,9 @@ export function PackagesScreen() {
           ? 'match'
           : 'ok';
 
+      const recipientPrefix = activeShipment?.manifestRecipient
+        ? `${activeShipment.manifestRecipient} · `
+        : '';
       let flashTitle: string;
       if (isDuplicate) {
         flashTitle = `Repetido hoy · ${shortCode} (#${formatNumber(nextCount)})`;
@@ -515,11 +552,13 @@ export function PackagesScreen() {
           missingCount === 1
             ? `Falta 1 (${activeShipment.missingSummary})`
             : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
-        flashTitle = `Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
+        flashTitle = `${recipientPrefix}Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
       } else if (activeShipment && activeShipment.expectedTotal > 1) {
         const spanNote =
           activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
-        flashTitle = `Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
+        flashTitle = `${recipientPrefix}Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
+      } else if (activeShipment?.manifestRecipient) {
+        flashTitle = `${activeShipment.manifestRecipient} · Bulto #${formatNumber(nextCount)}`;
       } else if (parsed.kind === 'container') {
         flashTitle = `Contenedor #${formatNumber(nextCount)} · ${parsed.formatted}`;
       } else if (parsed.kind === 'order') {
@@ -692,7 +731,7 @@ export function PackagesScreen() {
     }
     downloadFile(
       packageReportFilename(dateFilter),
-      packageReportCsv(rows),
+      packageReportCsv(rows, liveManifests),
       'text/csv;charset=utf-8',
     );
   };
@@ -813,6 +852,20 @@ export function PackagesScreen() {
               <span className="sm:hidden">Simular</span>
             </Button>
           ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setManifestModalOpen(true)}
+            className="whitespace-nowrap shrink-0"
+            icon={<FileText className="h-4 w-4 text-brand" />}
+          >
+            <span className="hidden sm:inline">
+              Manifiestos{manifestByShipment.size > 0 ? ` (${manifestByShipment.size})` : ''}
+            </span>
+            <span className="sm:hidden">
+              Manif.{manifestByShipment.size > 0 ? ` (${manifestByShipment.size})` : ''}
+            </span>
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -1129,11 +1182,33 @@ export function PackagesScreen() {
                               <span className="tabular text-xs font-semibold text-muted">
                                 {formatNumber(entry.scannedNumbers.length)}/
                                 {formatNumber(entry.expectedTotal)} bultos
-                                {entry.declaredTotal ? ' (total fijado)' : ''}
+                                {entry.declaredTotal
+                                  ? ' (total fijado)'
+                                  : entry.manifestExpectedPackages
+                                    ? ' (manifiesto)'
+                                    : ''}
                                 {spansMultipleDays ? ` · ${entry.dates.length} días` : ''}
                                 {onlyOlderDay ? ` · desde ${entry.firstDate}` : ''}
                               </span>
                             </div>
+                            {entry.manifestRecipient ||
+                            entry.manifestCommune ||
+                            entry.manifestReference ? (
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs font-semibold text-brand-strong dark:text-brand">
+                                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  {[
+                                    entry.manifestRecipient,
+                                    entry.manifestCommune,
+                                    entry.manifestReference
+                                      ? `Ref. ${entry.manifestReference}`
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              </p>
+                            ) : null}
                             {hasMissing ? (
                               <p className="mt-1 text-[15px] font-bold leading-snug text-warning sm:text-base">
                                 {entry.missingNumbers.length === 1
@@ -1279,6 +1354,20 @@ export function PackagesScreen() {
                         </span>
                       </p>
                     ) : null}
+                    {(() => {
+                      const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
+                      if (!mf) return null;
+                      return (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
+                          <MapPin className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </p>
+                      );
+                    })()}
                     {parts.containerCode && !isContainerOnly ? (
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                         <span className="inline-flex items-center gap-1 font-medium text-ink">
@@ -1371,8 +1460,10 @@ export function PackagesScreen() {
                 lastScanned
                   ? (() => {
                       const parts = resolvePackageParts(lastScanned);
+                      const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
                       if (parts.shipment && parts.packageNumber) {
                         const extras = [
+                          mf?.recipient ?? '',
                           parts.containerCode ? 'SSCC' : '',
                           parts.orderNumber ? `Ord. ${parts.orderNumber}` : '',
                         ]
@@ -1512,7 +1603,7 @@ export function PackagesScreen() {
             <SearchInput
               value={query}
               onChange={setQuery}
-              placeholder="Buscar envío, bulto, contenedor u orden…"
+              placeholder="Buscar envío, local, comuna, ref., bulto u orden…"
               className="flex-1"
             />
           </div>
@@ -1602,6 +1693,20 @@ export function PackagesScreen() {
                             </span>
                           </p>
                         ) : null}
+                        {(() => {
+                          const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
+                          if (!mf) return null;
+                          return (
+                            <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
+                              <MapPin className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">
+                                {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </p>
+                          );
+                        })()}
                         {parts.containerCode && !isContainerOnly ? (
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                             <span className="inline-flex items-center gap-1">
@@ -1683,6 +1788,16 @@ export function PackagesScreen() {
         onChangeSelected={setSelectedShipments}
         operatorName={config.userName}
         deviceName={config.deviceName}
+      />
+
+      <ManifestImportModal
+        open={manifestModalOpen}
+        onClose={() => setManifestModalOpen(false)}
+        scannedShipments={scannedShipmentsSet}
+        onSelectShipment={(shipment) => {
+          setQuery(shipment);
+          setDateFilter('all');
+        }}
       />
     </AppShell>
   );
