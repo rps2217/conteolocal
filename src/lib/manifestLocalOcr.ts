@@ -456,7 +456,7 @@ export async function readScannedManifestLocally(
   const manifestDate = subjectInfo.manifestDate;
 
   const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(bytes),
+    data: bytes.slice(),
     verbosity: 0,
     useWorkerFetch: false,
     isOffscreenCanvasSupported: false,

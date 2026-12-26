@@ -363,7 +363,10 @@ export async function parseCorreosManifestPdf(
     communeOnly?: boolean;
   } = {},
 ): Promise<ParsedManifestPdf> {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const bytes =
+    input instanceof Uint8Array
+      ? input.slice()
+      : new Uint8Array(input).slice();
   const loadingTask = pdfjsLib.getDocument({
     data: bytes,
     verbosity: 0,

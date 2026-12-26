@@ -901,11 +901,14 @@ async function testAsync(name: string, fn: () => Promise<void>): Promise<void> {
 async function runAsyncSuites(): Promise<void> {
   section('PDF de manifiestos CorreosChile');
   await testAsync('parseCorreosManifestPdf extrae las 13 filas y sus códigos Code-128 reales', async () => {
-    const bytes = readFileSync('public/assets/aistudio/Manifiesto_17.12.26_e6e0ca79.pdf');
-    const parsed = await parseCorreosManifestPdf(new Uint8Array(bytes), {
+    const raw = readFileSync('public/assets/aistudio/Manifiesto_17.12.26_e6e0ca79.pdf');
+    const sharedBytes = new Uint8Array(raw);
+    const parsed = await parseCorreosManifestPdf(sharedBytes, {
       source: 'pdf',
       importedAt: 1_700_000_000_000,
     });
+    assert.equal(sharedBytes.byteLength, raw.byteLength, 'parseCorreosManifestPdf no debe desconectar el ArrayBuffer original');
+    assert.equal(new Uint8Array(sharedBytes).byteLength, raw.byteLength);
     assert.equal(parsed.meta.manifestNumber, '17-12-2026_514130_0013');
     assert.equal(parsed.meta.account, '514130');
     assert.equal(parsed.meta.communeOrigin, 'QUILPUE');
