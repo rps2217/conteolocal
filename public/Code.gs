@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.6.1';
+var APP_VERSION = '1.6.2';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -658,7 +658,8 @@ function pull_(spreadsheet, sinceRev) {
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(manifestFromRow_);
 
-  return {
+  var manifestSenders = parseManifestSendersMeta_(getMeta_(spreadsheet, 'manifestSenders'));
+  var payload = {
     ok: true,
     rev: getRev_(),
     sessions: sessions,
@@ -667,6 +668,10 @@ function pull_(spreadsheet, sinceRev) {
     packages: packages,
     manifests: manifests,
   };
+  if (manifestSenders.length) {
+    payload.manifestSenders = manifestSenders;
+  }
+  return payload;
 }
 
 function findSessionByCode_(spreadsheet, code) {
@@ -869,6 +874,19 @@ function push_(spreadsheet, body) {
     }
     if (newManifestRows.length) {
       appendRows_(manifestsSheet, HEADERS.manifests, newManifestRows);
+    }
+
+    if (Array.isArray(body.manifestSenders)) {
+      var incomingSenders = parseManifestSendersMeta_(body.manifestSenders);
+      var existingSendersJson = JSON.stringify(
+        parseManifestSendersMeta_(getMeta_(spreadsheet, 'manifestSenders')),
+      );
+      var nextSendersJson = JSON.stringify(incomingSenders);
+      if (incomingSenders.length && existingSendersJson !== nextSendersJson) {
+        setMeta_(spreadsheet, 'manifestSenders', nextSendersJson);
+        rev += 1;
+      }
+      acked.manifestSenders = true;
     }
 
     setRev_(rev);
@@ -1362,6 +1380,25 @@ function setMeta_(spreadsheet, key, value) {
     }
   }
   sheet.appendRow([key, value === null || value === undefined ? '' : String(value)]);
+}
+
+function parseManifestSendersMeta_(raw) {
+  if (!raw) return [];
+  try {
+    var list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    var result = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var email = String(list[i] || '').trim().toLowerCase();
+      if (!email || email.indexOf('@') === -1 || seen[email]) continue;
+      seen[email] = true;
+      result.push(email);
+    }
+    return result;
+  } catch (ignored) {
+    return [];
+  }
 }
 
 function getMeta_(spreadsheet, key) {

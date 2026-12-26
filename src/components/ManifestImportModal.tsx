@@ -19,7 +19,11 @@ import { useConfirm } from './ui/Confirm';
 import { useApp, store } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
 import { matchesManifestTarget, parseCorreosManifestPdf } from '../lib/manifestPdf';
-import { DEFAULT_GMAIL_MANIFEST_QUERY } from '../lib/storage';
+import {
+  DEFAULT_MANIFEST_SENDERS,
+  buildGmailManifestQuery,
+  parseManifestSenders,
+} from '../lib/storage';
 import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
 import { formatDateTime, formatNumber } from '../lib/format';
@@ -43,8 +47,6 @@ interface ManifestGroup {
   matchedCount: number;
 }
 
-const DEFAULT_GMAIL_QUERY = DEFAULT_GMAIL_MANIFEST_QUERY;
-
 export function ManifestImportModal({
   open,
   onClose,
@@ -59,11 +61,12 @@ export function ManifestImportModal({
   const [syncingGmail, setSyncingGmail] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
+  const [savingSenders, setSavingSenders] = useState(false);
   const [pendingManifestOutbox, setPendingManifestOutbox] = useState(0);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [days, setDays] = useState('30');
-  const [queryDraft, setQueryDraft] = useState(
-    () => config.gmailManifestQuery || DEFAULT_GMAIL_QUERY,
+  const [days, setDays] = useState('60');
+  const [sendersDraft, setSendersDraft] = useState(
+    () => (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
   );
   const [expandedManifest, setExpandedManifest] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
@@ -72,8 +75,8 @@ export function ManifestImportModal({
   } | null>(null);
 
   useEffect(() => {
-    setQueryDraft(config.gmailManifestQuery || DEFAULT_GMAIL_QUERY);
-  }, [config.gmailManifestQuery]);
+    setSendersDraft((config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '));
+  }, [config.manifestEmailSenders]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,19 +162,53 @@ export function ManifestImportModal({
     [groupedManifests],
   );
 
-  const runGmailSync = async (includeProcessed = false) => {
-    const cleanQuery = queryDraft.trim() || DEFAULT_GMAIL_QUERY;
-    if (cleanQuery !== (config.gmailManifestQuery || DEFAULT_GMAIL_QUERY)) {
-      store.updateConfig({
-        gmailManifestQuery: cleanQuery,
-      });
+  const parsedDraftSenders = useMemo(
+    () => parseManifestSenders(sendersDraft),
+    [sendersDraft],
+  );
+  const savedSenders = useMemo(
+    () => parseManifestSenders(config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS),
+    [config.manifestEmailSenders],
+  );
+  const sendersDirty =
+    JSON.stringify(parsedDraftSenders) !== JSON.stringify(savedSenders);
+
+  const saveSenders = async () => {
+    if (parsedDraftSenders.length === 0) {
+      toast.warning(
+        'Correo no válido',
+        'Ingresa al menos una dirección de correo válida separada por coma.',
+      );
+      return;
     }
+    setSavingSenders(true);
+    try {
+      const res = await store.saveManifestSenders(parsedDraftSenders);
+      setSendersDraft(res.senders.join(', '));
+      toast.success(
+        'Correos guardados',
+        res.syncedRemote
+          ? `${res.senders.length} dirección(es) guardadas en este equipo y en Google Sheets.`
+          : `${res.senders.length} dirección(es) guardadas en este equipo.`,
+      );
+    } finally {
+      setSavingSenders(false);
+    }
+  };
+
+  const runGmailSync = async (includeProcessed = false) => {
+    const activeSenders =
+      parsedDraftSenders.length > 0 ? parsedDraftSenders : savedSenders;
+    if (sendersDirty && parsedDraftSenders.length > 0) {
+      await store.saveManifestSenders(parsedDraftSenders);
+    }
+    const cleanQuery = buildGmailManifestQuery(activeSenders);
     setStatusMessage(null);
     setSyncingGmail(true);
     try {
       const result = await store.syncManifestsFromGmail({
         q: cleanQuery,
-        days: Number(days) || 30,
+        days: Number(days) || 60,
         includeProcessed,
         silent: false,
       });
@@ -476,23 +513,45 @@ export function ManifestImportModal({
                 </div>
 
                 {optionsOpen ? (
-                  <div className="grid gap-2.5 rounded-xl border border-line bg-surface p-3 sm:grid-cols-[120px_1fr]">
-                    <Select
-                      label="Antigüedad"
-                      value={days}
-                      onChange={setDays}
-                      options={[
-                        { value: '7', label: 'Últimos 7 días' },
-                        { value: '30', label: 'Últimos 30 días' },
-                        { value: '90', label: 'Últimos 90 días' },
-                      ]}
-                    />
-                    <Input
-                      label="Búsqueda en Gmail"
-                      value={queryDraft}
-                      onChange={(event) => setQueryDraft(event.target.value)}
-                      placeholder={DEFAULT_GMAIL_QUERY}
-                    />
+                  <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
+                    <div className="grid gap-2.5 sm:grid-cols-[135px_1fr]">
+                      <Select
+                        label="Antigüedad"
+                        value={days}
+                        onChange={setDays}
+                        options={[
+                          { value: '30', label: 'Últimos 30 días' },
+                          { value: '60', label: 'Últimos 60 días' },
+                          { value: '90', label: 'Últimos 90 días' },
+                          { value: '180', label: 'Últimos 180 días' },
+                        ]}
+                      />
+                      <Input
+                        label="Correos de origen (separados por coma)"
+                        value={sendersDraft}
+                        onChange={(event) => setSendersDraft(event.target.value)}
+                        placeholder="bodegamaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl"
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted">
+                        {sendersDirty
+                          ? `${parsedDraftSenders.length} correo(s) listos para guardar en este equipo`
+                          : `Guardado en este equipo (${savedSenders.length} remitentes activos)`}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={savingSenders}
+                        disabled={!sendersDirty || parsedDraftSenders.length === 0}
+                        onClick={() => void saveSenders()}
+                      >
+                        Guardar correos
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </div>

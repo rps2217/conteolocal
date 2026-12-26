@@ -71,8 +71,10 @@ import {
 import { lockDevice } from '../../lib/authLock';
 import {
   DEFAULT_ADMIN_PIN,
-  DEFAULT_GMAIL_MANIFEST_QUERY,
+  DEFAULT_MANIFEST_SENDERS,
   DEFAULT_OPERATOR_PIN,
+  buildGmailManifestQuery,
+  parseManifestSenders,
   resolveAccessPins,
 } from '../../lib/storage';
 import type { UserRole } from '../../types';
@@ -98,7 +100,7 @@ export function SettingsScreen() {
     catalogSheet: config.catalogSheet,
     gmailBridgeUrl: config.gmailBridgeUrl ?? '',
     gmailBridgeToken: config.gmailBridgeToken ?? '',
-    gmailManifestQuery: config.gmailManifestQuery ?? DEFAULT_GMAIL_MANIFEST_QUERY,
+    manifestSendersText: (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
     manifestFilterRecipient: config.manifestFilterRecipient ?? '',
     manifestFilterCommune: config.manifestFilterCommune ?? '',
   });
@@ -151,6 +153,29 @@ export function SettingsScreen() {
   }, [config.role]);
 
   useEffect(() => {
+    setDraft((current) => ({
+      ...current,
+      apiUrl: config.apiUrl,
+      token: config.token,
+      catalogSheet: config.catalogSheet,
+      gmailBridgeUrl: config.gmailBridgeUrl ?? '',
+      gmailBridgeToken: config.gmailBridgeToken ?? '',
+      manifestSendersText: (config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '),
+      manifestFilterRecipient: config.manifestFilterRecipient ?? '',
+      manifestFilterCommune: config.manifestFilterCommune ?? '',
+    }));
+  }, [
+    config.apiUrl,
+    config.token,
+    config.catalogSheet,
+    config.gmailBridgeUrl,
+    config.gmailBridgeToken,
+    config.manifestEmailSenders,
+    config.manifestFilterRecipient,
+    config.manifestFilterCommune,
+  ]);
+
+  useEffect(() => {
     setAdminPinDraft(effectiveAdminPin);
     setOperatorPinDraft(effectiveOperatorPin);
   }, [effectiveAdminPin, effectiveOperatorPin]);
@@ -186,6 +211,22 @@ export function SettingsScreen() {
     return `${base}GmailBridge.gs`.replace(/\/+/g, '/').replace(':/', '://');
   }, []);
 
+  const parsedDraftSenders = useMemo(
+    () => parseManifestSenders(draft.manifestSendersText),
+    [draft.manifestSendersText],
+  );
+  const currentConfigSenders = useMemo(
+    () => parseManifestSenders(config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS),
+    [config.manifestEmailSenders],
+  );
+  const generatedGmailQuery = useMemo(
+    () =>
+      buildGmailManifestQuery(
+        parsedDraftSenders.length > 0 ? parsedDraftSenders : currentConfigSenders,
+      ),
+    [parsedDraftSenders, currentConfigSenders],
+  );
+
   const identityDirty =
     draft.userName.trim() !== config.userName ||
     draft.role !== config.role ||
@@ -197,8 +238,7 @@ export function SettingsScreen() {
   const bridgeDirty =
     draft.gmailBridgeUrl.trim() !== (config.gmailBridgeUrl ?? '').trim() ||
     draft.gmailBridgeToken.trim() !== (config.gmailBridgeToken ?? '').trim() ||
-    draft.gmailManifestQuery.trim() !==
-      (config.gmailManifestQuery ?? DEFAULT_GMAIL_MANIFEST_QUERY).trim() ||
+    JSON.stringify(parsedDraftSenders) !== JSON.stringify(currentConfigSenders) ||
     draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
     draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
 
@@ -209,6 +249,9 @@ export function SettingsScreen() {
       .trim()
       .replace(/^TOKEN:\s*/i, '')
       .replace(/^['"]+|['"]+$/g, '');
+    const nextSenders = parseManifestSenders(next.manifestSendersText);
+    const resolvedSenders =
+      nextSenders.length > 0 ? nextSenders : currentConfigSenders;
     store.updateConfig({
       apiUrl: next.apiUrl.trim(),
       token: next.token.trim(),
@@ -218,10 +261,29 @@ export function SettingsScreen() {
       catalogSheet: next.catalogSheet,
       gmailBridgeUrl: cleanBridgeUrl,
       gmailBridgeToken: cleanBridgeToken,
-      gmailManifestQuery: next.gmailManifestQuery.trim() || DEFAULT_GMAIL_MANIFEST_QUERY,
+      manifestEmailSenders: resolvedSenders,
+      gmailManifestQuery: buildGmailManifestQuery(resolvedSenders),
       manifestFilterRecipient: next.manifestFilterRecipient.trim(),
       manifestFilterCommune: next.manifestFilterCommune.trim(),
     });
+  };
+
+  const saveManifestBridgeSettings = async () => {
+    if (parsedDraftSenders.length === 0) {
+      toast.warning(
+        'Ingresa al menos un correo válido',
+        'Ejemplo: bodegamaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl',
+      );
+      return;
+    }
+    persist();
+    const res = await store.saveManifestSenders(parsedDraftSenders);
+    toast.success(
+      'Configuración de manifiestos guardada',
+      res.syncedRemote
+        ? `${res.senders.length} remitente(s) guardados en este equipo y sincronizados con Google Sheets.`
+        : `${res.senders.length} remitente(s) guardados en este equipo.`,
+    );
   };
 
   const saveIdentity = () => {
@@ -1367,21 +1429,33 @@ export function SettingsScreen() {
                       />
                     </div>
 
-                    <Input
-                      label="Búsqueda en Gmail (remitentes y asunto)"
-                      value={draft.gmailManifestQuery}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          gmailManifestQuery: event.target.value,
-                        }))
-                      }
-                      disabled={!canManageConnection(config.role)}
-                      placeholder={DEFAULT_GMAIL_MANIFEST_QUERY}
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
+                    <div className="space-y-1.5">
+                      <label className="block space-y-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
+                          Correos de origen de manifiestos (separados por coma o línea)
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={draft.manifestSendersText}
+                          onChange={(event) =>
+                            setDraft((current) => ({
+                              ...current,
+                              manifestSendersText: event.target.value,
+                            }))
+                          }
+                          disabled={!canManageConnection(config.role)}
+                          placeholder="bodegamaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013] lg:text-sm"
+                        />
+                      </label>
+                      <p className="text-[11px] text-muted">
+                        Se guarda automáticamente en este equipo (y se comparte con otros dispositivos vía Google Sheets al usar Code.gs v1.6.2). Filtro generado:{' '}
+                        <span className="font-mono text-ink/80">{generatedGmailQuery}</span>
+                      </p>
+                    </div>
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Input
@@ -1429,10 +1503,7 @@ export function SettingsScreen() {
                         size="sm"
                         variant="secondary"
                         disabled={!bridgeDirty || !canManageConnection(config.role)}
-                        onClick={() => {
-                          persist();
-                          toast.success('Configuración de manifiestos guardada');
-                        }}
+                        onClick={() => void saveManifestBridgeSettings()}
                         icon={<Save className="h-4 w-4" />}
                       >
                         Guardar

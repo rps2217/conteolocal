@@ -144,6 +144,8 @@ export interface AppConfig {
   /** Solo en el equipo de oficina: al sincronizar busca nuevos PDFs de manifiestos en Gmail. */
   autoImportGmailManifests?: boolean;
   gmailManifestQuery?: string;
+  /** Lista estructurada de correos remitentes de manifiestos (ej. bodegamaquilas@farmaciasknop.cl). */
+  manifestEmailSenders?: string[];
   /** Filtro opcional de Destinatario al leer manifiestos (por defecto FARMACIAS KNOP LOCAL 121). */
   manifestFilterRecipient?: string;
   /** Filtro opcional de Comuna al leer manifiestos (por defecto ANTOFAGASTA). */

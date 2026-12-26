@@ -47,7 +47,15 @@ import {
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
 import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
-import { DEFAULT_CONFIG, DEFAULT_GMAIL_MANIFEST_QUERY, loadConfig, saveConfig } from '../lib/storage';
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_GMAIL_MANIFEST_QUERY,
+  DEFAULT_MANIFEST_SENDERS,
+  buildGmailManifestQuery,
+  loadConfig,
+  parseManifestSenders,
+  saveConfig,
+} from '../lib/storage';
 import { toast } from '../lib/toast';
 import { canCloseSession, canDeleteSession } from '../lib/permissions';
 
@@ -1118,6 +1126,62 @@ class AppStore {
     return targets.length;
   }
 
+  async saveManifestSenders(
+    raw: string | string[],
+  ): Promise<{ senders: string[]; query: string; updated: boolean; syncedRemote: boolean }> {
+    const senders = parseManifestSenders(raw);
+    if (senders.length === 0) {
+      const current = parseManifestSenders(
+        this.state.config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+      );
+      return {
+        senders: current,
+        query: buildGmailManifestQuery(current),
+        updated: false,
+        syncedRemote: false,
+      };
+    }
+
+    const query = buildGmailManifestQuery(senders);
+    const prevSenders = parseManifestSenders(
+      this.state.config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+    );
+    const changed =
+      JSON.stringify(senders) !== JSON.stringify(prevSenders) ||
+      (this.state.config.gmailManifestQuery ?? '').trim() !== query;
+
+    this.updateConfig({
+      manifestEmailSenders: senders,
+      gmailManifestQuery: query,
+    });
+
+    if (!this.state.config.demo) {
+      await metaSet('pendingManifestSendersSync', true);
+    }
+
+    let syncedRemote = false;
+    const { config, online } = this.state;
+    if (!config.demo && config.apiUrl && online && !this.syncing) {
+      try {
+        const res = await pushChanges(
+          { url: config.apiUrl, token: config.token },
+          {
+            sessions: [],
+            counts: [],
+            movements: [],
+            manifestSenders: senders,
+          },
+        );
+        await metaSet('pendingManifestSendersSync', false);
+        syncedRemote = res.hasManifestSendersAck;
+      } catch {
+        // Queda marcado en pendingManifestSendersSync para el próximo ciclo de syncNow
+      }
+    }
+
+    return { senders, query, updated: changed, syncedRemote };
+  }
+
   async syncManifestsFromGmail(options: {
     q?: string;
     days?: number;
@@ -1183,68 +1247,109 @@ class AppStore {
       };
     }
 
+    const senders = parseManifestSenders(
+      config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+    );
     const effectiveQuery =
-      options.q?.trim() || config.gmailManifestQuery?.trim() || DEFAULT_GMAIL_MANIFEST_QUERY;
+      options.q?.trim() ||
+      config.gmailManifestQuery?.trim() ||
+      buildGmailManifestQuery(senders) ||
+      DEFAULT_GMAIL_MANIFEST_QUERY;
+    const lookbackDays = options.days ?? 60;
     const filterSig = `${normalizeManifestMatchText(config.manifestFilterRecipient)}|${normalizeManifestMatchText(config.manifestFilterCommune)}|${effectiveQuery}`;
     const storedProcessed = await metaGet<{ filterSig?: string; ids?: string[] } | string[]>(
       'gmailProcessedMessageIds',
       { filterSig, ids: [] },
     );
-    const cachedProcessedIds = Array.isArray(storedProcessed)
+    let cachedProcessedIds = Array.isArray(storedProcessed)
       ? storedProcessed
       : storedProcessed.filterSig === filterSig
         ? (storedProcessed.ids ?? [])
         : [];
 
-    const excludeMessageIds = [
-      ...new Set([
-        ...cachedProcessedIds,
-        ...this.state.manifests
-          .filter((item) => !item.deletedAt && item.gmailMessageId)
-          .map((item) => item.gmailMessageId as string),
-      ]),
-    ];
+    const excludeSet = new Set<string>([
+      ...cachedProcessedIds,
+      ...this.state.manifests
+        .filter((item) => !item.deletedAt && item.gmailMessageId)
+        .map((item) => item.gmailMessageId as string),
+    ]);
 
     try {
-      const batch = await fetchGmailManifests(
-        { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
-        {
-          q: effectiveQuery,
-          days: options.days ?? 30,
-          limit: 5,
-          includeProcessed: options.includeProcessed ?? false,
-          excludeMessageIds,
-        },
-      );
-      const parsedEntries: ManifestShipment[] = [];
+      const includeProcessed = Boolean(options.includeProcessed);
+      const maxBatches = includeProcessed ? 1 : 12;
+      const batchLimit = includeProcessed ? 10 : 5;
+      let totalFiles = 0;
+      let totalImported = 0;
+      let skippedProcessed = 0;
+      let finalHasMore = false;
       const warnings: string[] = [];
-      const inspectedIds: string[] = [];
-      for (const att of batch.attachments) {
-        try {
-          const bytes = decodeBase64ToBytes(att.base64);
-          const parsed = await parseCorreosManifestPdf(bytes, {
-            source: 'gmail',
-            gmailMessageId: att.messageId,
-            filename: att.filename,
-            importedAt: Date.now(),
-            recipientFilter: config.manifestFilterRecipient,
-            communeFilter: config.manifestFilterCommune,
-          });
-          parsedEntries.push(...parsed.entries);
-          warnings.push(...parsed.warnings);
-          if (att.messageId) inspectedIds.push(att.messageId);
-        } catch (err) {
-          warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
+
+      for (let batchIdx = 0; batchIdx < maxBatches; batchIdx += 1) {
+        const batch = await fetchGmailManifests(
+          { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() },
+          {
+            q: effectiveQuery,
+            days: lookbackDays,
+            limit: batchLimit,
+            includeProcessed,
+            excludeMessageIds: includeProcessed ? undefined : [...excludeSet],
+          },
+        );
+        if (batchIdx === 0) {
+          skippedProcessed = batch.skippedProcessed;
+        }
+        totalFiles += batch.attachments.length;
+        finalHasMore = batch.hasMore;
+
+        if (batch.attachments.length === 0) {
+          finalHasMore = false;
+          break;
+        }
+
+        const parsedEntries: ManifestShipment[] = [];
+        const attemptedIds = new Set<string>();
+        const failedIds = new Set<string>();
+
+        for (const att of batch.attachments) {
+          if (att.messageId) {
+            attemptedIds.add(att.messageId);
+            excludeSet.add(att.messageId);
+          }
+          try {
+            const bytes = decodeBase64ToBytes(att.base64);
+            const parsed = await parseCorreosManifestPdf(bytes, {
+              source: 'gmail',
+              gmailMessageId: att.messageId,
+              filename: att.filename,
+              importedAt: Date.now(),
+              recipientFilter: config.manifestFilterRecipient,
+              communeFilter: config.manifestFilterCommune,
+            });
+            parsedEntries.push(...parsed.entries);
+            warnings.push(...parsed.warnings);
+          } catch (err) {
+            if (att.messageId) failedIds.add(att.messageId);
+            warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
+          }
+        }
+
+        const importedCount = await this.importManifestEntries(parsedEntries);
+        totalImported += importedCount;
+
+        const cleanInspectedIds = [...attemptedIds].filter((id) => !failedIds.has(id));
+        if (cleanInspectedIds.length > 0) {
+          cachedProcessedIds = [...new Set([...cachedProcessedIds, ...cleanInspectedIds])].slice(-400);
+          await metaSet('gmailProcessedMessageIds', { filterSig, ids: cachedProcessedIds });
+        }
+
+        if (!batch.hasMore || includeProcessed) {
+          break;
         }
       }
-      const importedCount = await this.importManifestEntries(parsedEntries);
-      if (inspectedIds.length > 0) {
-        const mergedIds = [...new Set([...cachedProcessedIds, ...inspectedIds])].slice(-200);
-        await metaSet('gmailProcessedMessageIds', { filterSig, ids: mergedIds });
-      }
+
       let missingManifestsBackend = false;
       let pendingManifests = 0;
-      if (importedCount > 0 && !this.syncing && config.apiUrl) {
+      if (totalImported > 0 && !this.syncing && config.apiUrl) {
         try {
           const flushRes = await this.flushOutbox(true);
           missingManifestsBackend = flushRes.missingManifestsBackend;
@@ -1261,10 +1366,10 @@ class AppStore {
       await metaSet('gmailManifestCheckedAt', Date.now());
       return {
         ok: true,
-        files: batch.attachments.length,
-        entries: importedCount,
-        skippedProcessed: batch.skippedProcessed,
-        hasMore: batch.hasMore,
+        files: totalFiles,
+        entries: totalImported,
+        skippedProcessed,
+        hasMore: finalHasMore,
         warnings,
         syncedToSheets: Boolean(config.apiUrl && !config.demo && pendingManifests === 0),
         missingManifestsBackend,
@@ -1414,6 +1519,11 @@ class AppStore {
     }
 
     let missingManifestsBackend = false;
+    let pendingSendersSync = await metaGet<boolean>('pendingManifestSendersSync', false);
+    const localSenders = parseManifestSenders(
+      config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+    );
+
     for (let batchIdx = 0; batchIdx < 10; batchIdx += 1) {
       const all = await dbGetAll<OutboxItem>('outbox');
       const now = Date.now();
@@ -1421,6 +1531,19 @@ class AppStore {
         .filter((item) => force || item.nextAttemptAt <= now)
         .slice(0, 200);
       if (eligible.length === 0) {
+        if (pendingSendersSync && localSenders.length > 0) {
+          await pushChanges(
+            { url: config.apiUrl, token: config.token },
+            {
+              sessions: [],
+              counts: [],
+              movements: [],
+              manifestSenders: localSenders,
+            },
+          );
+          await metaSet('pendingManifestSendersSync', false);
+          pendingSendersSync = false;
+        }
         return {
           missingManifestsBackend,
           pendingManifests: countPendingManifests(all),
@@ -1445,11 +1568,16 @@ class AppStore {
           .map((item) => item.payload as StockMovement),
         ...(packageItems.length > 0 ? { packages: packageItems } : {}),
         ...(manifestItems.length > 0 ? { manifests: manifestItems } : {}),
+        ...(pendingSendersSync && localSenders.length > 0 ? { manifestSenders: localSenders } : {}),
       };
       const result = await pushChanges(
         { url: config.apiUrl, token: config.token },
         payload,
       );
+      if (pendingSendersSync) {
+        await metaSet('pendingManifestSendersSync', false);
+        pendingSendersSync = false;
+      }
       const ackedSessions = new Set(result.acked.sessions);
       const ackedCounts = new Set(result.acked.counts);
       const ackedMovements = new Set(result.acked.movements);
@@ -1633,6 +1761,25 @@ class AppStore {
     if (updatedPackages.length) await dbPutMany('packages', updatedPackages);
     if (updatedManifests.length) await dbPutMany('manifests', updatedManifests);
     if (outboxToDelete.length) await dbDeleteMany('outbox', outboxToDelete);
+
+    if (remote.manifestSenders?.length) {
+      const pendingSendersSync = await metaGet<boolean>('pendingManifestSendersSync', false);
+      if (!pendingSendersSync) {
+        const remoteSenders = parseManifestSenders(remote.manifestSenders);
+        const localSenders = parseManifestSenders(
+          this.state.config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS,
+        );
+        if (
+          remoteSenders.length > 0 &&
+          JSON.stringify(remoteSenders) !== JSON.stringify(localSenders)
+        ) {
+          this.updateConfig({
+            manifestEmailSenders: remoteSenders,
+            gmailManifestQuery: buildGmailManifestQuery(remoteSenders),
+          });
+        }
+      }
+    }
 
     const nextRev = Math.max(remote.rev, remoteRev);
     await metaSet('remoteRev', nextRev);

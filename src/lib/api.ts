@@ -35,6 +35,7 @@ export interface PullResult {
   movements: StockMovement[];
   packages: PackageScan[];
   manifests: ManifestShipment[];
+  manifestSenders?: string[];
 }
 
 export interface PushPayload {
@@ -43,6 +44,7 @@ export interface PushPayload {
   movements: StockMovement[];
   packages?: PackageScan[];
   manifests?: ManifestShipment[];
+  manifestSenders?: string[];
 }
 
 export interface CatalogMeta {
@@ -71,6 +73,7 @@ export interface PushResult {
   };
   hasPackagesAck: boolean;
   hasManifestsAck: boolean;
+  hasManifestSendersAck: boolean;
 }
 
 export interface GmailManifestAttachment {
@@ -605,6 +608,9 @@ export async function pullChanges(
   sinceRev: number,
 ): Promise<PullResult> {
   const json = await request(connection, 'GET', 'pull', { sinceRev });
+  const manifestSenders = Array.isArray(json.manifestSenders)
+    ? json.manifestSenders.map((item) => asString(item).trim().toLowerCase()).filter(Boolean)
+    : undefined;
   return {
     rev: asNumber(json.rev, sinceRev),
     sessions: (Array.isArray(json.sessions) ? json.sessions : [])
@@ -622,6 +628,7 @@ export async function pullChanges(
     manifests: (Array.isArray(json.manifests) ? json.manifests : [])
       .map((item) => normalizeManifestShipment(item as RawRecord))
       .filter((item): item is ManifestShipment => item !== null),
+    ...(manifestSenders?.length ? { manifestSenders } : {}),
   };
 }
 
@@ -644,6 +651,7 @@ export async function pushChanges(
     },
     hasPackagesAck: Array.isArray(ackedRaw.packages),
     hasManifestsAck: Array.isArray(ackedRaw.manifests),
+    hasManifestSendersAck: Boolean(ackedRaw.manifestSenders),
   };
 }
 
@@ -658,7 +666,7 @@ export async function fetchGmailManifests(
   } = {},
 ): Promise<GmailManifestBatchResult> {
   const body: Record<string, unknown> = {
-    days: options.days ?? 30,
+    days: options.days ?? 60,
     limit: options.limit ?? 5,
     includeProcessed: options.includeProcessed ? 1 : 0,
   };

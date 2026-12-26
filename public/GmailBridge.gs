@@ -17,7 +17,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.0.1';
+var GMAIL_BRIDGE_VERSION = '1.0.2';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -100,8 +100,8 @@ function handleGmailRequest_(action, params, body) {
 
 function searchManifestAttachments_(params, body) {
   var rawQuery = String((body && body.q) || params.q || '').trim();
-  var daysNum = Number((body && body.days) || params.days || 30);
-  var days = isFinite(daysNum) ? Math.min(365, Math.max(1, Math.floor(daysNum))) : 30;
+  var daysNum = Number((body && body.days) || params.days || 60);
+  var days = isFinite(daysNum) ? Math.min(365, Math.max(1, Math.floor(daysNum))) : 60;
   var limitNum = Number((body && body.limit) || params.limit || 5);
   var limit = isFinite(limitNum) ? Math.min(10, Math.max(1, Math.floor(limitNum))) : 5;
   var includeProcessedRaw = (body && body.includeProcessed) !== undefined ? body.includeProcessed : params.includeProcessed;
@@ -109,7 +109,7 @@ function searchManifestAttachments_(params, body) {
 
   var baseQuery =
     rawQuery ||
-    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (subject:manifiesto OR subject:manifiestos) has:attachment filename:pdf';
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf';
   var query = /\bnewer_than:/i.test(baseQuery) ? baseQuery : baseQuery + ' newer_than:' + days + 'd';
 
   var processedIds = {};
@@ -120,7 +120,7 @@ function searchManifestAttachments_(params, body) {
     }
   }
 
-  var threads = GmailApp.search(query, 0, 25);
+  var threads = GmailApp.search(query, 0, 100);
   var attachments = [];
   var skippedProcessed = 0;
   var hasMore = false;
@@ -135,6 +135,7 @@ function searchManifestAttachments_(params, body) {
         continue;
       }
       var files = message.getAttachments({ includeInlineImages: false, includeAttachments: true });
+      var messagePdfs = [];
       for (var f = 0; f < files.length; f += 1) {
         var file = files[f];
         var name = String(file.getName() || '');
@@ -143,22 +144,25 @@ function searchManifestAttachments_(params, body) {
         if (!isPdf) continue;
         var bytes = file.getBytes();
         if (!bytes || bytes.length === 0 || bytes.length > 6 * 1024 * 1024) continue;
-        if (attachments.length >= limit) {
-          hasMore = true;
-          break;
-        }
+        messagePdfs.push({ name: name, bytes: bytes });
+      }
+      if (!messagePdfs.length) continue;
+      if (attachments.length >= limit) {
+        hasMore = true;
+        break;
+      }
+      for (var p = 0; p < messagePdfs.length; p += 1) {
         attachments.push({
           messageId: messageId,
           threadId: String(threads[t].getId() || ''),
           subject: String(message.getSubject() || ''),
           from: String(message.getFrom() || ''),
           dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
-          filename: name,
-          size: bytes.length,
-          base64: Utilities.base64Encode(bytes),
+          filename: messagePdfs[p].name,
+          size: messagePdfs[p].bytes.length,
+          base64: Utilities.base64Encode(messagePdfs[p].bytes),
         });
       }
-      if (hasMore) break;
     }
     if (hasMore) break;
   }

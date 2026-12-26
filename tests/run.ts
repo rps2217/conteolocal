@@ -41,7 +41,16 @@ import {
   summarizePackageShipments,
 } from '../src/lib/packages';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
-import { DEFAULT_ADMIN_PIN, DEFAULT_CONFIG, DEFAULT_OPERATOR_PIN, resolveAccessPins } from '../src/lib/storage';
+import {
+  DEFAULT_ADMIN_PIN,
+  DEFAULT_CONFIG,
+  DEFAULT_MANIFEST_SENDERS,
+  DEFAULT_OPERATOR_PIN,
+  buildGmailManifestQuery,
+  loadConfig,
+  parseManifestSenders,
+  resolveAccessPins,
+} from '../src/lib/storage';
 import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import { parseCatalogRows } from '../src/lib/excelCatalog';
@@ -728,9 +737,66 @@ test('DEFAULT_CONFIG está en español y sin conexión', () => {
   assert.equal(DEFAULT_CONFIG.askQuantityOnScan, false);
   assert.equal(DEFAULT_CONFIG.manifestFilterRecipient, 'FARMACIAS KNOP LOCAL 121');
   assert.equal(DEFAULT_CONFIG.manifestFilterCommune, 'ANTOFAGASTA');
+  assert.deepEqual(DEFAULT_CONFIG.manifestEmailSenders, DEFAULT_MANIFEST_SENDERS);
   assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /bodegamaquilas@farmaciasknop\.cl/);
   assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /recetario1@farmaciasknop\.cl/);
-  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /subject:manifiesto/);
+  assert.match(DEFAULT_CONFIG.gmailManifestQuery ?? '', /\(manifiesto OR manifiestos\)/);
+});
+
+test('parseManifestSenders, buildGmailManifestQuery y loadConfig preservan remitentes agregados manualmente', () => {
+  assert.deepEqual(
+    parseManifestSenders(
+      'from:BodegaMaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl\n nuevo@farmaciasknop.cl; invalid-token; recetario1@farmaciasknop.cl',
+    ),
+    [
+      'bodegamaquilas@farmaciasknop.cl',
+      'recetario1@farmaciasknop.cl',
+      'nuevo@farmaciasknop.cl',
+    ],
+  );
+  assert.equal(
+    buildGmailManifestQuery([
+      'bodegamaquilas@farmaciasknop.cl',
+      'recetario1@farmaciasknop.cl',
+      'tercero@farmaciasknop.cl',
+    ]),
+    '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl OR from:tercero@farmaciasknop.cl) (manifiesto OR manifiestos) has:attachment filename:pdf',
+  );
+
+  // Simular localStorage con un 3er correo agregado manualmente dentro del query antiguo
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  const storeMap = new Map<string, string>();
+  (globalThis as { localStorage?: Partial<Storage> }).localStorage = {
+    getItem: (key: string) => storeMap.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storeMap.set(key, value);
+    },
+    removeItem: (key: string) => {
+      storeMap.delete(key);
+    },
+  };
+  try {
+    storeMap.set(
+      'conteopro.config.v1',
+      JSON.stringify({
+        gmailManifestQuery:
+          '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl), extra.despacho@farmaciasknop.cl (subject:manifiesto OR subject:manifiestos)',
+      }),
+    );
+    const loaded = loadConfig();
+    assert.deepEqual(loaded.manifestEmailSenders, [
+      'bodegamaquilas@farmaciasknop.cl',
+      'recetario1@farmaciasknop.cl',
+      'extra.despacho@farmaciasknop.cl',
+    ]);
+    assert.match(loaded.gmailManifestQuery ?? '', /OR from:extra\.despacho@farmaciasknop\.cl\)/);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });
 
 test('resolveAccessPins y permisos por rol distinguen admin y operador', () => {
@@ -860,6 +926,14 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(
       matchesManifestTarget(
         { recipient: 'farmacias knop local 121', commune: 'Antofágasta' },
+        'FARMACIAS KNOP LOCAL 121',
+        'ANTOFAGASTA',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIAS KNOP - LOCAL 121.', commune: 'ANTOFAGASTA:' },
         'FARMACIAS KNOP LOCAL 121',
         'ANTOFAGASTA',
       ),

@@ -289,6 +289,7 @@ export function normalizeManifestMatchText(value?: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/[-_,.;:/]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -434,6 +435,8 @@ export async function parseCorreosManifestPdf(
 
       interface ParsedPageRow {
         anchor: PdfTextBox;
+        topY: number;
+        bottomY: number;
         rowNumber: number;
         product: string;
         recipient: string;
@@ -492,6 +495,8 @@ export async function parseCorreosManifestPdf(
 
         parsedRows.push({
           anchor,
+          topY,
+          bottomY,
           rowNumber: Number.parseInt(anchor.str.trim(), 10) || r + 1,
           product,
           recipient,
@@ -531,10 +536,15 @@ export async function parseCorreosManifestPdf(
             if (centerY >= headerY) continue;
             if (centerX < (colPos.reference + colPos.tracking) / 2 - 40) continue;
 
+            const bandPad = rowAnchors.length === 1 ? 12 : 4;
+            const maxBarcodeFilterGap =
+              rowAnchors.length === 1 ? Math.max(55, avgRowGap * 1.2) : avgRowGap * 0.85;
             if (
               hasTargetFilter &&
               !rowsNeedingBarcode.some(
-                (row) => Math.abs(centerY - row.anchor.y) <= avgRowGap * 0.85,
+                (row) =>
+                  (centerY <= row.topY + bandPad && centerY >= row.bottomY - bandPad) ||
+                  Math.abs(centerY - row.anchor.y) <= maxBarcodeFilterGap,
               )
             ) {
               continue;
@@ -589,11 +599,17 @@ export async function parseCorreosManifestPdf(
         if (!matchedBarcode) {
           let bestIdx = -1;
           let bestDist = Infinity;
+          const bandPad = rowAnchors.length === 1 ? 12 : 4;
+          const maxBarcodePairGap =
+            rowAnchors.length === 1 ? Math.max(55, avgRowGap * 1.2) : avgRowGap * 0.85;
           for (let bi = 0; bi < barcodeCandidates.length; bi += 1) {
             if (usedBarcodes.has(bi)) continue;
             const candidate = barcodeCandidates[bi];
+            const insideRowBand =
+              candidate.centerY <= row.topY + bandPad &&
+              candidate.centerY >= row.bottomY - bandPad;
             const dist = Math.abs(candidate.centerY - row.anchor.y);
-            if (dist <= avgRowGap * 0.75 && dist < bestDist) {
+            if ((insideRowBand || dist <= maxBarcodePairGap) && dist < bestDist) {
               bestDist = dist;
               bestIdx = bi;
             }
