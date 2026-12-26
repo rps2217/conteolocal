@@ -344,9 +344,26 @@ export async function parseCorreosManifestPdf(
             kind?: number;
             data: Uint8ClampedArray | Uint8Array;
           } | null>((resolve) => {
+            const timer = setTimeout(() => resolve(null), 1000);
             try {
-              page.objs.get(imgId, (val: unknown) => resolve(val as never));
+              const targetPool =
+                imgId.startsWith('g_') &&
+                (page as unknown as { commonObjs?: typeof page.objs }).commonObjs
+                  ? (page as unknown as { commonObjs: typeof page.objs }).commonObjs
+                  : page.objs;
+              targetPool.get(
+                imgId,
+                (val: unknown) => {
+                  clearTimeout(timer);
+                  resolve(val as never);
+                },
+                () => {
+                  clearTimeout(timer);
+                  resolve(null);
+                },
+              );
             } catch {
+              clearTimeout(timer);
               resolve(null);
             }
           });

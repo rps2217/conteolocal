@@ -192,7 +192,11 @@ export function SettingsScreen() {
 
   const persist = (patch: Partial<typeof draft> = {}) => {
     const next = { ...draft, ...patch };
-    setDraft(next);
+    const cleanBridgeUrl = next.gmailBridgeUrl.trim().replace(/^['"]+|['"]+$/g, '');
+    const cleanBridgeToken = next.gmailBridgeToken
+      .trim()
+      .replace(/^TOKEN:\s*/i, '')
+      .replace(/^['"]+|['"]+$/g, '');
     store.updateConfig({
       apiUrl: next.apiUrl.trim(),
       token: next.token.trim(),
@@ -200,8 +204,8 @@ export function SettingsScreen() {
       role: next.role,
       deviceName: next.deviceName.trim(),
       catalogSheet: next.catalogSheet,
-      gmailBridgeUrl: next.gmailBridgeUrl.trim(),
-      gmailBridgeToken: next.gmailBridgeToken.trim(),
+      gmailBridgeUrl: cleanBridgeUrl,
+      gmailBridgeToken: cleanBridgeToken,
     });
   };
 
@@ -401,8 +405,11 @@ export function SettingsScreen() {
       toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede probar esta conexión.');
       return;
     }
-    const url = draft.gmailBridgeUrl.trim();
-    const token = draft.gmailBridgeToken.trim();
+    const url = draft.gmailBridgeUrl.trim().replace(/^['"]+|['"]+$/g, '');
+    const token = draft.gmailBridgeToken
+      .trim()
+      .replace(/^TOKEN:\s*/i, '')
+      .replace(/^['"]+|['"]+$/g, '');
     if (!url) {
       setBridgeStatus({ tone: 'error', text: 'Pega primero la URL /exec de GmailBridge.gs.' });
       return;
