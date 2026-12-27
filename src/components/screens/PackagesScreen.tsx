@@ -248,6 +248,10 @@ export function PackagesScreen() {
           ? formatContainerDisplay(parts.containerCode).toLowerCase()
           : '';
         const manifest = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
+        const dispatch =
+          parts.orderNumber || parts.containerCode
+            ? findDispatchForPackage(parts, dispatchByOrder, dispatchByContainer)
+            : undefined;
         return (
           item.barcode.toLowerCase().includes(needle) ||
           (compactNeedle.length > 0 && key.includes(compactNeedle)) ||
@@ -257,6 +261,7 @@ export function PackagesScreen() {
           Boolean(parts.shipment?.toLowerCase().includes(needle)) ||
           Boolean(parts.packageNumber?.toLowerCase().includes(needle)) ||
           Boolean(parts.orderNumber?.toLowerCase().includes(needle)) ||
+          Boolean(dispatch?.reference?.toLowerCase().includes(needle)) ||
           Boolean(manifest?.recipient.toLowerCase().includes(needle)) ||
           Boolean(manifest?.commune?.toLowerCase().includes(needle)) ||
           Boolean(manifest?.reference?.toLowerCase().includes(needle)) ||
@@ -283,7 +288,15 @@ export function PackagesScreen() {
         }
         return a.createdAt - b.createdAt;
       });
-  }, [livePackages, manifestByShipment, dateFilter, query, listSort]);
+  }, [
+    livePackages,
+    manifestByShipment,
+    dispatchByOrder,
+    dispatchByContainer,
+    dateFilter,
+    query,
+    listSort,
+  ]);
 
   const lastScanned = useMemo(() => {
     if (filteredPackages.length === 0) return null;
@@ -921,7 +934,7 @@ export function PackagesScreen() {
         </div>
       }
     >
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_1fr] lg:items-start lg:gap-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,320px)_1fr] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,380px)_1fr] xl:gap-6">
         {/* Columna de escaneo continuo */}
         <div className="space-y-2.5 lg:sticky lg:top-24 lg:space-y-3">
           <div className="flex items-center justify-between gap-2">

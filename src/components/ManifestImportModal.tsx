@@ -42,6 +42,7 @@ import {
 } from '../lib/knopDispatchPdf';
 import {
   buildDispatchByOrderMap,
+  formatContainerDisplay,
   resolvePackageParts,
 } from '../lib/packages';
 import { canDeleteSession } from '../lib/permissions';
@@ -1077,7 +1078,7 @@ export function ManifestImportModal({
                 size="sm"
                 variant="primary"
                 loading={parsingPdf}
-                disabled={syncingGmail}
+                disabled={syncingGmail || syncingOrders}
                 onClick={() => pdfInputRef.current?.click()}
                 icon={<FileUp className="h-4 w-4" />}
               >
@@ -1126,7 +1127,7 @@ export function ManifestImportModal({
               </div>
               <p className="text-xs leading-relaxed text-muted">
                 {gmailEnabled && hasBridgeUrl
-                  ? 'Lee PDFs digitales y fotos escaneadas automáticamente usando el OCR de Google Drive con tablas HTML (GmailBridge.gs v1.2.0).'
+                  ? 'Lee PDFs digitales y fotos escaneadas automáticamente usando el OCR de Google Drive con tablas HTML.'
                   : 'Activa y configura Manifiestos en Gmail desde Ajustes → Configuración avanzada y administrador.'}
               </p>
             </div>
@@ -1945,8 +1946,8 @@ export function ManifestImportModal({
                           )}
                         </td>
                         <td className="px-3 py-2 text-ink">{entry.recipient}</td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-muted">
-                          {entry.communeOrigin || '—'}
+                        <td className="px-3 py-2 font-mono text-[11px] text-muted whitespace-nowrap">
+                          {entry.communeOrigin ? formatContainerDisplay(entry.communeOrigin) : '—'}
                         </td>
                         <td className="px-3 py-2 text-muted">{entry.manifestDate || '—'}</td>
                         {canDelete ? (

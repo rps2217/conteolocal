@@ -639,8 +639,9 @@ export function ShipmentGroupBoard({
                             code={missingCode}
                             label={label}
                             compact
+                            tone="warning"
                             title={`Bulto faltante ${label}: copiar código de 26 dígitos (${missingCode}) y abrir seguimiento en Correos de Chile`}
-                            className="h-8 min-w-[44px] justify-center border-dashed border-warning/80 bg-surface/85 font-mono text-xs font-bold text-warning hover:border-warning hover:bg-warning-soft hover:text-warning"
+                            className="h-8 min-w-[52px] justify-center font-mono text-xs font-bold tabular"
                           />
                         );
                       }
@@ -734,7 +735,7 @@ export function ShipmentGroupBoard({
               {/* Detalle tabular limpio de los bultos dentro del envío */}
               {expanded && pkgs.length > 0 ? (
                 <div className="border-t border-line/70 bg-surface/80 dark:bg-surface/65">
-                  <div className="hidden md:grid md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.1fr)_112px_120px_40px] md:gap-3 border-b border-line/60 px-4 py-2 text-[11px] font-semibold text-muted">
+                  <div className="hidden xl:grid xl:grid-cols-[78px_minmax(0,1.15fr)_minmax(0,1.15fr)_98px_112px_36px] xl:gap-3 border-b border-line/60 px-4 py-2 text-[11px] font-semibold text-muted">
                     <span>Bulto</span>
                     <span>Contenedor Knop</span>
                     <span>Orden / Factura</span>
@@ -762,7 +763,7 @@ export function ShipmentGroupBoard({
                         <div
                           key={pkg.id}
                           className={cn(
-                            'grid grid-cols-1 gap-1.5 px-4 py-2.5 text-xs transition md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.1fr)_112px_120px_40px] md:items-center md:gap-3',
+                            'grid grid-cols-1 gap-1.5 px-4 py-2.5 text-xs transition sm:grid-cols-2 sm:gap-x-4 xl:grid-cols-[78px_minmax(0,1.15fr)_minmax(0,1.15fr)_98px_112px_36px] xl:items-center xl:gap-3',
                             isSlotHighlighted
                               ? 'bg-brand-soft/75'
                               : 'hover:bg-surface-2/65',

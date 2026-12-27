@@ -11,6 +11,7 @@ interface CorreosTrackingLinkProps {
   className?: string;
   compact?: boolean;
   showCode?: boolean;
+  tone?: 'brand' | 'warning';
 }
 
 /**
@@ -27,6 +28,7 @@ export function CorreosTrackingLink({
   className,
   compact = false,
   showCode = false,
+  tone = 'brand',
 }: CorreosTrackingLinkProps) {
   const cleanCode = code ? code.replace(/[\s+()-]+/g, '') : '';
   if (!cleanCode) return null;
@@ -42,6 +44,15 @@ export function CorreosTrackingLink({
     );
   };
 
+  const toneClasses =
+    tone === 'warning'
+      ? compact
+        ? 'rounded-lg border border-dashed border-warning/80 bg-surface/85 px-2 py-0.5 text-[11px] text-warning hover:border-warning hover:bg-warning-soft'
+        : 'rounded-lg border border-dashed border-warning/70 bg-warning-soft/50 px-2 py-1 text-xs text-warning hover:border-warning hover:bg-warning-soft'
+      : compact
+        ? 'rounded-md border border-brand/35 bg-brand-soft/70 px-1.5 py-0.5 text-[11px] text-brand-strong hover:border-brand hover:bg-brand-soft dark:text-brand'
+        : 'rounded-lg border border-brand/30 bg-surface px-2 py-1 text-xs text-brand-strong shadow-2xs hover:border-brand hover:bg-brand-soft/40 dark:text-brand';
+
   return (
     <a
       href={url}
@@ -53,10 +64,8 @@ export function CorreosTrackingLink({
         `Copiar código completo ${cleanCode} y abrir seguimiento en línea de Correos de Chile`
       }
       className={cn(
-        'inline-flex items-center gap-1 font-semibold transition active:scale-95',
-        compact
-          ? 'rounded-md border border-brand/35 bg-brand-soft/70 px-1.5 py-0.5 text-[11px] text-brand-strong hover:border-brand hover:bg-brand-soft dark:text-brand'
-          : 'rounded-lg border border-brand/30 bg-surface px-2 py-1 text-xs text-brand-strong shadow-2xs hover:border-brand hover:bg-brand-soft/40 dark:text-brand',
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold transition active:scale-95',
+        toneClasses,
         className,
       )}
     >
