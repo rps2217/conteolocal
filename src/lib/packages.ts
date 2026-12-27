@@ -1,6 +1,7 @@
 import type { ManifestShipment, PackageScan } from '../types';
 import { eanCheckDigit, normalizeCode } from './barcode';
 import { safeFilename, toCsv } from './format';
+import { extractOrderNumberFromDispatch, isOrderDispatchManifest } from './knopDispatchPdf';
 
 const WEEKDAYS_ES = [
   'Domingo',
@@ -194,6 +195,8 @@ export interface ShipmentSequenceSummary {
   manifestDate?: string;
   manifestProduct?: string;
   manifestExpectedPackages?: number;
+  dispatchOrders?: string[];
+  dispatchInvoices?: string[];
 }
 
 export function buildManifestByShipmentMap(
@@ -201,13 +204,66 @@ export function buildManifestByShipmentMap(
 ): Map<string, ManifestShipment> {
   const byShipment = new Map<string, ManifestShipment>();
   for (const entry of manifests) {
-    if (entry.deletedAt || !entry.shipment) continue;
+    if (entry.deletedAt || !entry.shipment || isOrderDispatchManifest(entry)) continue;
     const prev = byShipment.get(entry.shipment);
     if (!prev || entry.importedAt >= prev.importedAt) {
       byShipment.set(entry.shipment, entry);
     }
   }
   return byShipment;
+}
+
+export function buildDispatchByOrderMap(
+  manifests: ManifestShipment[],
+): Map<string, ManifestShipment> {
+  const byOrder = new Map<string, ManifestShipment>();
+  for (const entry of manifests) {
+    if (entry.deletedAt || !isOrderDispatchManifest(entry)) continue;
+    const orderNumber = extractOrderNumberFromDispatch(entry);
+    if (!orderNumber) continue;
+    const prev = byOrder.get(orderNumber);
+    if (!prev || entry.importedAt >= prev.importedAt) {
+      byOrder.set(orderNumber, entry);
+    }
+  }
+  return byOrder;
+}
+
+export function buildDispatchByContainerMap(
+  manifests: ManifestShipment[],
+): Map<string, ManifestShipment> {
+  const byContainer = new Map<string, ManifestShipment>();
+  for (const entry of manifests) {
+    if (entry.deletedAt || !isOrderDispatchManifest(entry)) continue;
+    const raw = (entry.communeOrigin ?? '').replace(/\D+/g, '');
+    if (raw.length < 18) continue;
+    const keys = raw.startsWith('00') && raw.length === 20 ? [raw, raw.slice(2)] : [raw, `00${raw}`];
+    for (const key of keys) {
+      const prev = byContainer.get(key);
+      if (!prev || entry.importedAt >= prev.importedAt) {
+        byContainer.set(key, entry);
+      }
+    }
+  }
+  return byContainer;
+}
+
+export function findDispatchForPackage(
+  parts: { orderNumber?: string; containerCode?: string },
+  dispatchByOrder: Map<string, ManifestShipment>,
+  dispatchByContainer?: Map<string, ManifestShipment>,
+): ManifestShipment | undefined {
+  if (parts.orderNumber) {
+    const cleanOrder = parts.orderNumber.replace(/\D+/g, '');
+    const match = dispatchByOrder.get(cleanOrder);
+    if (match) return match;
+  }
+  if (parts.containerCode && dispatchByContainer) {
+    const cleanContainer = parts.containerCode.replace(/\D+/g, '');
+    const match = dispatchByContainer.get(cleanContainer);
+    if (match) return match;
+  }
+  return undefined;
 }
 
 /**
@@ -290,6 +346,10 @@ export function summarizePackageShipments(
   manifests?: ManifestShipment[],
 ): ShipmentSequenceSummary[] {
   const manifestMap = manifests?.length ? buildManifestByShipmentMap(manifests) : undefined;
+  const dispatchByOrder = manifests?.length ? buildDispatchByOrderMap(manifests) : undefined;
+  const dispatchByContainer = manifests?.length
+    ? buildDispatchByContainerMap(manifests)
+    : undefined;
   const byShipment = new Map<
     string,
     {
@@ -297,6 +357,8 @@ export function summarizePackageShipments(
       routing?: string;
       nums: Set<number>;
       dates: Set<string>;
+      orders: Set<string>;
+      invoices: Set<string>;
       totalScans: number;
       highestScanned: number;
       lastAt: number;
@@ -310,10 +372,23 @@ export function summarizePackageShipments(
     const num = Number.parseInt(parts.packageNumber, 10);
     if (!Number.isFinite(num) || num < 1) continue;
 
+    const dispatch = dispatchByOrder
+      ? findDispatchForPackage(parts, dispatchByOrder, dispatchByContainer)
+      : undefined;
+    const dispatchOrder = parts.orderNumber || (dispatch ? extractOrderNumberFromDispatch(dispatch) : '');
+    const dispatchInvoiceList = dispatch?.reference
+      ? dispatch.reference
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
     const existing = byShipment.get(parts.shipment);
     if (existing) {
       existing.nums.add(num);
       if (item.dateLabel) existing.dates.add(item.dateLabel);
+      if (dispatchOrder) existing.orders.add(dispatchOrder);
+      for (const inv of dispatchInvoiceList) existing.invoices.add(inv);
       existing.totalScans += 1;
       if (num > existing.highestScanned) existing.highestScanned = num;
       if (item.createdAt > existing.lastAt) existing.lastAt = item.createdAt;
@@ -321,11 +396,16 @@ export function summarizePackageShipments(
     } else {
       const dates = new Set<string>();
       if (item.dateLabel) dates.add(item.dateLabel);
+      const orders = new Set<string>();
+      if (dispatchOrder) orders.add(dispatchOrder);
+      const invoices = new Set<string>(dispatchInvoiceList);
       byShipment.set(parts.shipment, {
         shipment: parts.shipment,
         routing: parts.routing,
         nums: new Set([num]),
         dates,
+        orders,
+        invoices,
         totalScans: 1,
         highestScanned: num,
         lastAt: item.createdAt,
@@ -355,6 +435,8 @@ export function summarizePackageShipments(
     }
     const scannedNumbers = [...group.nums].sort((a, b) => a - b);
     const dates = [...group.dates].sort((a, b) => a.localeCompare(b));
+    const dispatchOrders = [...group.orders];
+    const dispatchInvoices = [...group.invoices];
     summaries.push({
       shipment: group.shipment,
       routing: group.routing,
@@ -369,6 +451,8 @@ export function summarizePackageShipments(
       firstDate: dates[0] ?? '',
       lastDate: dates[dates.length - 1] ?? '',
       lastAt: group.lastAt,
+      ...(dispatchOrders.length > 0 ? { dispatchOrders } : {}),
+      ...(dispatchInvoices.length > 0 ? { dispatchInvoices } : {}),
       ...(manifest
         ? {
             manifestRecipient: manifest.recipient,

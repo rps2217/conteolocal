@@ -49,10 +49,17 @@ import {
 } from '../src/lib/packages';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
 import {
+  buildDispatchManifestEntry,
+  extractInvoiceNumbers,
+  isOrderDispatchManifest,
+  parseKnopDispatchPdf,
+} from '../src/lib/knopDispatchPdf';
+import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
   DEFAULT_MANIFEST_SENDERS,
   DEFAULT_OPERATOR_PIN,
+  buildGmailDispatchQuery,
   buildGmailManifestQuery,
   loadConfig,
   parseManifestSenders,
@@ -1338,6 +1345,63 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.entries[0].shipment, '777004001952');
     assert.equal(parsed.entries[0].reference, '600083');
     assert.equal(parsed.entries[0].expectedPackages, 1);
+  });
+
+  section('Avisos de despacho Knop (Orden → Factura)');
+
+  await testAsync('parseKnopDispatchPdf extrae orden 257118, FACTURA/S 554409, contenedor y local desde el PDF real', async () => {
+    const raw = readFileSync('public/assets/aistudio/export_1705271220261797278727750_9c4d2358.pdf');
+    const sharedBytes = new Uint8Array(raw);
+    const parsed = await parseKnopDispatchPdf(sharedBytes, {
+      subject: 'Aviso de despacho de la orden Nro. 257118 - Código ERP: 499482 - Cliente: FK LOCAL 121',
+    });
+    assert.equal(sharedBytes.byteLength, raw.byteLength);
+    assert.equal(parsed.isDispatchPdf, true);
+    assert.equal(parsed.orderNumber, '257118');
+    assert.equal(parsed.erpCode, '499482');
+    assert.equal(parsed.dispatchDate, '14-12-2026');
+    assert.deepEqual(parsed.invoices, ['554409']);
+    assert.equal(parsed.recipient, 'FK LOCAL 121');
+    assert.equal(parsed.commune, 'ANTOFAGASTA');
+    assert.deepEqual(parsed.containerCodes, ['678025500004190665']);
+
+    assert.deepEqual(extractInvoiceNumbers('FACTURA/S: 554409, 554410, (Total: $ 0)'), ['554409', '554410']);
+
+    const entry = buildDispatchManifestEntry(parsed, { source: 'gmail', gmailMessageId: 'msg-ord-1' });
+    assert.ok(entry);
+    assert.equal(isOrderDispatchManifest(entry!), true);
+    assert.equal(entry!.reference, '554409');
+
+    const pkg: PackageScan = {
+      id: 'pkg_ord_1',
+      barcode: '14112434017 + 770003763597 + 001',
+      routing: '14112434017',
+      shipment: '770003763597',
+      packageNumber: '001',
+      containerCode: '00678025500004190665',
+      orderNumber: '257118',
+      createdAt: 1000,
+      dateLabel: '2026-12-18',
+      dayLabel: 'Viernes',
+      timeLabel: '15:44:26',
+    };
+    const summaries = summarizePackageShipments([pkg], undefined, [entry!]);
+    assert.equal(summaries.length, 1);
+    assert.deepEqual(summaries[0].dispatchOrders, ['257118']);
+    assert.deepEqual(summaries[0].dispatchInvoices, ['554409']);
+    // El aviso de despacho NO debe contaminar el destinatario/referencia del manifiesto de CorreosChile
+    assert.equal(summaries[0].manifestReference, undefined);
+  });
+
+  test('buildGmailDispatchQuery arma búsqueda exacta para aclientes@knop.cl', () => {
+    assert.equal(
+      buildGmailDispatchQuery(['257118', '257120']),
+      'from:aclientes@knop.cl ("257118" OR "257120") has:attachment filename:pdf',
+    );
+    assert.equal(
+      buildGmailDispatchQuery([]),
+      'from:aclientes@knop.cl "Aviso de despacho de la orden Nro." has:attachment filename:pdf',
+    );
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

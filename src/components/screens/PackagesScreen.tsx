@@ -41,7 +41,10 @@ import { cn } from '../../lib/cn';
 import { feedback } from '../../lib/feedback';
 import { downloadFile, formatNumber } from '../../lib/format';
 import {
+  buildDispatchByContainerMap,
+  buildDispatchByOrderMap,
   buildManifestByShipmentMap,
+  findDispatchForPackage,
   formatContainerDisplay,
   formatContainerShort,
   formatPackageDayHeading,
@@ -108,6 +111,16 @@ export function PackagesScreen() {
 
   const manifestByShipment = useMemo(
     () => buildManifestByShipmentMap(liveManifests),
+    [liveManifests],
+  );
+
+  const dispatchByOrder = useMemo(
+    () => buildDispatchByOrderMap(liveManifests),
+    [liveManifests],
+  );
+
+  const dispatchByContainer = useMemo(
+    () => buildDispatchByContainerMap(liveManifests),
     [liveManifests],
   );
 
@@ -1234,6 +1247,28 @@ export function PackagesScreen() {
                               className="mt-1.5"
                             />
                           ) : null}
+                          {entry.dispatchInvoices && entry.dispatchInvoices.length > 0 ? (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                              <span className="inline-flex items-center gap-1 font-semibold text-success">
+                                <FileText className="h-3.5 w-3.5 shrink-0" />
+                                Factura/s:{' '}
+                                <span className="font-mono font-bold">
+                                  {entry.dispatchInvoices.join(', ')}
+                                </span>
+                              </span>
+                              <ReferenceGmailLinks
+                                reference={entry.dispatchInvoices.join(', ')}
+                              />
+                            </div>
+                          ) : entry.dispatchOrders && entry.dispatchOrders.length > 0 ? (
+                            <p className="mt-1 text-[11px] text-muted">
+                              Orden{' '}
+                              <span className="font-mono font-semibold text-ink">
+                                {entry.dispatchOrders.join(', ')}
+                              </span>{' '}
+                              · Sin factura vinculada aún
+                            </p>
+                          ) : null}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -1402,23 +1437,41 @@ export function PackagesScreen() {
                         Contenedor Knop · escanea etiqueta de transporte u orden para vincular
                       </p>
                     ) : null}
-                    {parts.orderNumber && !isOrderOnly ? (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                        <span className="inline-flex items-center gap-1 font-medium text-ink">
-                          <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
-                          Orden <span className="font-mono font-semibold">{parts.orderNumber}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void unlinkOrder(lastScanned)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                          title="Quitar vínculo con esta orden"
-                        >
-                          <Unlink className="h-3 w-3" />
-                          Desvincular
-                        </button>
-                      </div>
-                    ) : isOrderOnly ? (
+                    {parts.orderNumber && !isOrderOnly ? (() => {
+                      const dispatch = findDispatchForPackage(
+                        parts,
+                        dispatchByOrder,
+                        dispatchByContainer,
+                      );
+                      return (
+                        <div className="mt-0.5 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                            <span className="inline-flex items-center gap-1 font-medium text-ink">
+                              <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
+                              Orden <span className="font-mono font-semibold">{parts.orderNumber}</span>
+                            </span>
+                            {dispatch?.reference ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-success">
+                                · Factura{' '}
+                                <span className="font-mono font-bold">{dispatch.reference}</span>
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void unlinkOrder(lastScanned)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
+                              title="Quitar vínculo con esta orden"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              Desvincular
+                            </button>
+                          </div>
+                          {dispatch?.reference ? (
+                            <ReferenceGmailLinks reference={dispatch.reference} />
+                          ) : null}
+                        </div>
+                      );
+                    })() : isOrderOnly ? (
                       <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
                         <Hash className="h-3.5 w-3.5 shrink-0" />
                         Orden de Despacho Knop · escanea contenedor o envío para vincular
@@ -1744,26 +1797,46 @@ export function PackagesScreen() {
                             Contenedor Knop · SSCC válido
                           </p>
                         ) : null}
-                        {parts.orderNumber && !isOrderOnly ? (
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                            <span className="inline-flex items-center gap-1">
-                              <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
-                              Orden{' '}
-                              <span className="font-mono font-semibold text-ink">
-                                {parts.orderNumber}
-                              </span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void unlinkOrder(item)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                              title="Desvincular esta orden"
-                            >
-                              <Unlink className="h-3 w-3" />
-                              Desvincular
-                            </button>
-                          </div>
-                        ) : isOrderOnly ? (
+                        {parts.orderNumber && !isOrderOnly ? (() => {
+                          const dispatch = findDispatchForPackage(
+                            parts,
+                            dispatchByOrder,
+                            dispatchByContainer,
+                          );
+                          return (
+                            <div className="mt-0.5 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                                <span className="inline-flex items-center gap-1">
+                                  <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
+                                  Orden{' '}
+                                  <span className="font-mono font-semibold text-ink">
+                                    {parts.orderNumber}
+                                  </span>
+                                </span>
+                                {dispatch?.reference ? (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-success">
+                                    · Factura{' '}
+                                    <span className="font-mono font-bold">
+                                      {dispatch.reference}
+                                    </span>
+                                  </span>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => void unlinkOrder(item)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
+                                  title="Desvincular esta orden"
+                                >
+                                  <Unlink className="h-3 w-3" />
+                                  Desvincular
+                                </button>
+                              </div>
+                              {dispatch?.reference ? (
+                                <ReferenceGmailLinks reference={dispatch.reference} />
+                              ) : null}
+                            </div>
+                          );
+                        })() : isOrderOnly ? (
                           <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-info">
                             <Hash className="h-3.5 w-3.5 shrink-0" />
                             Orden de Despacho Knop · escanea contenedor o envío

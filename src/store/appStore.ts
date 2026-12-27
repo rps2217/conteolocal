@@ -51,11 +51,22 @@ import {
   parseCorreosManifestPdf,
 } from '../lib/manifestPdf';
 import { parseDriveOcrResponse } from '../lib/manifestLocalOcr';
-import { formatPackageDateParts, parsePackageBarcode } from '../lib/packages';
+import {
+  buildDispatchManifestEntry,
+  parseKnopDispatchPdf,
+} from '../lib/knopDispatchPdf';
+import {
+  buildDispatchByOrderMap,
+  formatPackageDateParts,
+  parsePackageBarcode,
+  resolvePackageParts,
+} from '../lib/packages';
 import {
   DEFAULT_CONFIG,
   DEFAULT_GMAIL_MANIFEST_QUERY,
+  DEFAULT_KNOP_DISPATCH_SENDER,
   DEFAULT_MANIFEST_SENDERS,
+  buildGmailDispatchQuery,
   buildGmailManifestQuery,
   loadConfig,
   parseManifestSenders,
@@ -2004,6 +2015,214 @@ class AppStore {
         syncedToSheets: false,
         missingManifestsBackend: false,
         pendingManifests: await countPending(),
+        message: getErrorMessage(error),
+      };
+    }
+  }
+
+  async syncOrderDispatchesFromGmail(options: {
+    days?: number;
+    includeMatched?: boolean;
+    onProgress?: (status: string) => void;
+  } = {}): Promise<{
+    ok: boolean;
+    ordersChecked: number;
+    pendingOrders: number;
+    emailsFound: number;
+    matchedOrders: number;
+    entriesAdded: number;
+    invoices: Array<{ orderNumber: string; invoices: string[] }>;
+    warnings: string[];
+    syncedToSheets: boolean;
+    missingManifestsBackend: boolean;
+    message?: string;
+  }> {
+    const empty = {
+      ok: false,
+      ordersChecked: 0,
+      pendingOrders: 0,
+      emailsFound: 0,
+      matchedOrders: 0,
+      entriesAdded: 0,
+      invoices: [] as Array<{ orderNumber: string; invoices: string[] }>,
+      warnings: [] as string[],
+      syncedToSheets: false,
+      missingManifestsBackend: false,
+    };
+    const { config, online } = this.state;
+    if (!config.gmailManifestsEnabled) {
+      return { ...empty, message: 'La lectura de Gmail está desactivada en este equipo.' };
+    }
+    const bridgeUrl = (config.gmailBridgeUrl ?? '').trim();
+    if (!bridgeUrl) {
+      return {
+        ...empty,
+        message:
+          'Falta configurar la URL de GmailBridge.gs en Ajustes → Configuración avanzada y administrador.',
+      };
+    }
+    if (config.demo || !online) {
+      return {
+        ...empty,
+        message: config.demo ? 'Sal del modo demo para consultar Gmail.' : 'Sin conexión a internet.',
+      };
+    }
+
+    const activeOrders = new Set<string>();
+    const activeContainers = new Set<string>();
+    for (const pkg of this.state.packages) {
+      if (pkg.deletedAt) continue;
+      const parts = resolvePackageParts(pkg);
+      if (parts.orderNumber) {
+        const clean = parts.orderNumber.replace(/\D+/g, '').trim();
+        if (clean.length >= 4) activeOrders.add(clean);
+      }
+      if (parts.containerCode) {
+        const clean = parts.containerCode.replace(/\D+/g, '').trim();
+        if (clean.length >= 18) {
+          activeContainers.add(clean);
+          if (clean.startsWith('00') && clean.length === 20) {
+            activeContainers.add(clean.slice(2));
+          } else if (clean.length === 18) {
+            activeContainers.add(`00${clean}`);
+          }
+        }
+      }
+    }
+
+    const allOrders = [...activeOrders];
+    const existingDispatchByOrder = buildDispatchByOrderMap(this.state.manifests);
+    const pendingOrders = options.includeMatched
+      ? allOrders
+      : allOrders.filter((orderNum) => {
+          const existing = existingDispatchByOrder.get(orderNum);
+          return !existing || !existing.reference;
+        });
+
+    if (allOrders.length === 0 && activeContainers.size === 0) {
+      return {
+        ...empty,
+        ok: true,
+        message: 'Aún no hay bultos pistoleados con número de Orden o Contenedor SSCC.',
+      };
+    }
+
+    if (pendingOrders.length === 0 && activeContainers.size === 0 && !options.includeMatched) {
+      return {
+        ...empty,
+        ok: true,
+        ordersChecked: allOrders.length,
+        pendingOrders: 0,
+        message: `Las ${allOrders.length} orden(es) pistoleadas ya tienen factura vinculada.`,
+      };
+    }
+
+    const lookbackDays = options.days ?? 90;
+    const queries: string[] = [];
+    if (pendingOrders.length > 0) {
+      const chunkSize = 12;
+      for (let i = 0; i < pendingOrders.length; i += chunkSize) {
+        queries.push(
+          buildGmailDispatchQuery(pendingOrders.slice(i, i + chunkSize), DEFAULT_KNOP_DISPATCH_SENDER),
+        );
+      }
+    } else {
+      queries.push(buildGmailDispatchQuery(undefined, DEFAULT_KNOP_DISPATCH_SENDER));
+    }
+
+    const connection = { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() };
+    const matchedEntries: ManifestShipment[] = [];
+    const invoiceSummary: Array<{ orderNumber: string; invoices: string[] }> = [];
+    const seenOrders = new Set<string>();
+    const warnings: string[] = [];
+    let emailsFound = 0;
+
+    try {
+      for (let qIdx = 0; qIdx < queries.length; qIdx += 1) {
+        const q = queries[qIdx];
+        const excludeSet = new Set<string>();
+        for (let batchIdx = 0; batchIdx < 6; batchIdx += 1) {
+          options.onProgress?.(
+            `Buscando avisos de despacho en ${DEFAULT_KNOP_DISPATCH_SENDER} (${qIdx + 1}/${queries.length})…`,
+          );
+          const batch = await fetchGmailManifests(connection, {
+            q,
+            days: lookbackDays,
+            limit: 5,
+            includeProcessed: false,
+            excludeMessageIds: [...excludeSet],
+          });
+          if (batch.attachments.length === 0) break;
+          emailsFound += batch.attachments.length;
+
+          for (const att of batch.attachments) {
+            if (att.messageId) excludeSet.add(att.messageId);
+            try {
+              options.onProgress?.(`Leyendo aviso ${att.filename}…`);
+              const bytes = decodeBase64ToBytes(att.base64);
+              const parsed = await parseKnopDispatchPdf(bytes, { subject: att.subject });
+              if (!parsed.isDispatchPdf || !parsed.orderNumber) continue;
+
+              const matchesOrder = activeOrders.has(parsed.orderNumber);
+              const matchesContainer = parsed.containerCodes.some((code) =>
+                activeContainers.has(code),
+              );
+              if (!matchesOrder && !matchesContainer) continue;
+
+              const entry = buildDispatchManifestEntry(parsed, {
+                source: 'gmail',
+                gmailMessageId: att.messageId,
+                importedAt: Date.now(),
+              });
+              if (entry && !seenOrders.has(parsed.orderNumber)) {
+                seenOrders.add(parsed.orderNumber);
+                matchedEntries.push(entry);
+                invoiceSummary.push({
+                  orderNumber: parsed.orderNumber,
+                  invoices: parsed.invoices,
+                });
+              }
+            } catch (err) {
+              warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
+            }
+          }
+
+          if (!batch.hasMore) break;
+        }
+      }
+
+      const entriesAdded = await this.importManifestEntries(matchedEntries);
+      let syncedToSheets = false;
+      let missingManifestsBackend = false;
+      if (entriesAdded > 0 && !this.syncing && config.apiUrl) {
+        try {
+          const flushRes = await this.flushOutbox(true);
+          missingManifestsBackend = flushRes.missingManifestsBackend;
+          syncedToSheets = flushRes.pendingManifests === 0;
+        } catch (flushErr) {
+          warnings.push(`Sheets: ${getErrorMessage(flushErr)}`);
+        }
+      }
+
+      return {
+        ok: true,
+        ordersChecked: allOrders.length,
+        pendingOrders: pendingOrders.length,
+        emailsFound,
+        matchedOrders: matchedEntries.length,
+        entriesAdded,
+        invoices: invoiceSummary,
+        warnings,
+        syncedToSheets,
+        missingManifestsBackend,
+      };
+    } catch (error) {
+      return {
+        ...empty,
+        ordersChecked: allOrders.length,
+        pendingOrders: pendingOrders.length,
+        emailsFound,
+        warnings,
         message: getErrorMessage(error),
       };
     }

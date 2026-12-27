@@ -34,6 +34,16 @@ import {
   buildGmailManifestQuery,
   parseManifestSenders,
 } from '../lib/storage';
+import {
+  buildDispatchManifestEntry,
+  extractOrderNumberFromDispatch,
+  isOrderDispatchManifest,
+  parseKnopDispatchPdf,
+} from '../lib/knopDispatchPdf';
+import {
+  buildDispatchByOrderMap,
+  resolvePackageParts,
+} from '../lib/packages';
 import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
 import { formatDateTime, formatNumber } from '../lib/format';
@@ -124,6 +134,7 @@ export function ManifestImportModal({
   const blobUrlsRef = useRef<string[]>([]);
 
   const [syncingGmail, setSyncingGmail] = useState(false);
+  const [syncingOrders, setSyncingOrders] = useState(false);
   const [listingEmails, setListingEmails] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
@@ -197,10 +208,33 @@ export function ManifestImportModal({
   const activeRecipientFilter = (config.manifestFilterRecipient ?? '').trim();
   const activeCommuneFilter = (config.manifestFilterCommune ?? '').trim();
 
+  const dispatchEntries = useMemo(
+    () =>
+      state.manifests
+        .filter((item) => !item.deletedAt && isOrderDispatchManifest(item))
+        .sort((a, b) => b.importedAt - a.importedAt),
+    [state.manifests],
+  );
+
+  const linkedOrdersStats = useMemo(() => {
+    const orderSet = new Set<string>();
+    for (const pkg of state.packages) {
+      if (pkg.deletedAt) continue;
+      const parts = resolvePackageParts(pkg);
+      if (parts.orderNumber) {
+        const clean = parts.orderNumber.replace(/\D+/g, '').trim();
+        if (clean.length >= 4) orderSet.add(clean);
+      }
+    }
+    const dispatchByOrder = buildDispatchByOrderMap(state.manifests);
+    const pending = [...orderSet].filter((ord) => !dispatchByOrder.get(ord)?.reference).length;
+    return { total: orderSet.size, pending };
+  }, [state.packages, state.manifests]);
+
   const groupedManifests = useMemo<ManifestGroup[]>(() => {
     const byManifest = new Map<string, ManifestShipment[]>();
     for (const item of state.manifests) {
-      if (item.deletedAt) continue;
+      if (item.deletedAt || isOrderDispatchManifest(item)) continue;
       if (
         !matchesManifestTarget(
           item,
@@ -383,6 +417,67 @@ export function ManifestImportModal({
       }
     } finally {
       setSyncingGmail(false);
+      setOcrProgress('');
+    }
+  };
+
+  const runOrderDispatchSync = async () => {
+    setStatusMessage(null);
+    setOcrProgress('Buscando avisos de despacho en Gmail…');
+    setSyncingOrders(true);
+    try {
+      const res = await store.syncOrderDispatchesFromGmail({
+        days: Math.max(90, Number(days) || 60),
+        onProgress: (status) => setOcrProgress(status),
+      });
+      if (!res.ok) {
+        const text = res.message || 'No se pudieron buscar avisos de despacho en Gmail.';
+        setStatusMessage({ tone: 'error', text });
+        toast.error('Error buscando facturas Knop', text);
+        return;
+      }
+
+      const examplePairs = res.invoices
+        .slice(0, 4)
+        .map((item) =>
+          item.invoices.length > 0
+            ? `${item.orderNumber} → ${item.invoices.join(', ')}`
+            : item.orderNumber,
+        );
+      const examplesNote = examplePairs.length > 0 ? ` (${examplePairs.join(' · ')})` : '';
+      const warningNote = res.warnings[0] ? ` · ${res.warnings[0]}` : '';
+
+      if (res.entriesAdded > 0) {
+        if (res.missingManifestsBackend) {
+          const text = `Se vincularon ${formatNumber(res.entriesAdded)} orden(es)/factura(s) en este equipo${examplesNote}, pero Code.gs necesita actualizarse a v1.6.1 para compartirlas en CONTEO_MANIFIESTOS.`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.warning('Falta actualizar Code.gs', text);
+        } else if (!res.syncedToSheets) {
+          const text = `Se vincularon ${formatNumber(res.entriesAdded)} orden(es)/factura(s)${examplesNote} en este equipo (pendientes de subir a Google Sheets).`;
+          setStatusMessage({ tone: 'warn', text });
+          toast.warning('Pendiente de subir a Sheets', text);
+        } else {
+          const text = `Se vincularon ${formatNumber(res.entriesAdded)} orden(es) con su factura desde aclientes@knop.cl${examplesNote} y se guardaron en CONTEO_MANIFIESTOS.`;
+          setStatusMessage({ tone: 'ok', text });
+          toast.success('Facturas Knop vinculadas', text);
+        }
+      } else if (res.matchedOrders > 0) {
+        const text = `Se revisaron ${formatNumber(res.emailsFound)} correo(s): las ${formatNumber(res.matchedOrders)} orden(es) coincidentes${examplesNote} ya estaban registradas.${warningNote}`;
+        setStatusMessage({ tone: 'ok', text });
+        toast.info('Sin facturas nuevas', text);
+      } else if (res.message) {
+        setStatusMessage({ tone: 'warn', text: res.message });
+        toast.info('Búsqueda de facturas Knop', res.message);
+      } else {
+        const text =
+          res.emailsFound === 0
+            ? `No se encontraron avisos de despacho en aclientes@knop.cl para tus ${formatNumber(res.ordersChecked)} orden(es) pistoleadas en los últimos ${Math.max(90, Number(days) || 60)} días.`
+            : `Se revisaron ${formatNumber(res.emailsFound)} PDF(s) de aclientes@knop.cl, pero ninguno coincidió con tus órdenes o contenedores pistoleados.${warningNote}`;
+        setStatusMessage({ tone: 'warn', text });
+        toast.info('Sin coincidencias de órdenes', text);
+      }
+    } finally {
+      setSyncingOrders(false);
       setOcrProgress('');
     }
   };
@@ -784,6 +879,20 @@ export function ManifestImportModal({
         try {
           const bytes = await file.arrayBuffer();
           const uint8 = new Uint8Array(bytes);
+          // Detectar primero si el PDF es un "Aviso de despacho de la orden Nro." de Laboratorios Knop
+          const dispatchParsed = await parseKnopDispatchPdf(uint8);
+          if (dispatchParsed.isDispatchPdf && dispatchParsed.orderNumber) {
+            const dispatchEntry = buildDispatchManifestEntry(dispatchParsed, {
+              source: 'pdf',
+              importedAt: Date.now(),
+            });
+            if (dispatchEntry) {
+              allEntries.push(dispatchEntry);
+              totalRowsDetected += 1;
+              continue;
+            }
+          }
+
           const recipientFilter = filterLocalOnly ? config.manifestFilterRecipient : '';
           const communeFilter = filterLocalOnly ? config.manifestFilterCommune : '';
           const parsed = await parseCorreosManifestPdf(uint8, {
@@ -1029,7 +1138,7 @@ export function ManifestImportModal({
                     size="sm"
                     variant="primary"
                     loading={syncingGmail}
-                    disabled={!isGmailReady || parsingPdf || listingEmails}
+                    disabled={!isGmailReady || syncingOrders || parsingPdf || listingEmails}
                     onClick={() => void runGmailSync(false)}
                     icon={<RefreshCw className="h-4 w-4" />}
                   >
@@ -1039,7 +1148,7 @@ export function ManifestImportModal({
                     size="sm"
                     variant="secondary"
                     loading={listingEmails}
-                    disabled={!isGmailReady || syncingGmail || parsingPdf}
+                    disabled={!isGmailReady || syncingGmail || syncingOrders || parsingPdf}
                     onClick={() => void handleListEmails()}
                     icon={<List className="h-4 w-4" />}
                   >
@@ -1048,7 +1157,19 @@ export function ManifestImportModal({
                   <Button
                     size="sm"
                     variant="secondary"
+                    loading={syncingOrders}
                     disabled={!isGmailReady || syncingGmail || parsingPdf || listingEmails}
+                    onClick={() => void runOrderDispatchSync()}
+                    icon={<Search className="h-4 w-4" />}
+                  >
+                    {linkedOrdersStats.pending > 0
+                      ? `Buscar facturas (${linkedOrdersStats.pending})`
+                      : 'Buscar facturas'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!isGmailReady || syncingGmail || syncingOrders || parsingPdf || listingEmails}
                     onClick={() => void runGmailSync(true)}
                   >
                     Releer últimos
@@ -1784,6 +1905,70 @@ export function ManifestImportModal({
             </div>
           )}
         </div>
+
+        {/* Órdenes de despacho Knop y facturas vinculadas (aclientes@knop.cl) */}
+        {dispatchEntries.length > 0 ? (
+          <div className="space-y-2">
+            <h3 className="px-0.5 text-xs font-bold uppercase tracking-wide text-muted">
+              Órdenes / Facturas Knop ({formatNumber(dispatchEntries.length)})
+            </h3>
+            <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line bg-surface-2 text-[11px] font-bold uppercase tracking-wide text-muted">
+                    <th className="px-3 py-2">Orden</th>
+                    <th className="px-3 py-2">Factura/s</th>
+                    <th className="px-3 py-2">Local</th>
+                    <th className="px-3 py-2">Contenedor</th>
+                    <th className="px-3 py-2">Fecha</th>
+                    {canDelete ? <th className="px-3 py-2 text-right" /> : null}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line/70">
+                  {dispatchEntries.map((entry) => {
+                    const orderNumber = extractOrderNumberFromDispatch(entry);
+                    return (
+                      <tr key={entry.id}>
+                        <td className="px-3 py-2 font-mono font-bold text-ink">
+                          {orderNumber || entry.manifestNumber}
+                        </td>
+                        <td className="px-3 py-2">
+                          {entry.reference ? (
+                            <div className="space-y-1">
+                              <span className="font-mono font-bold text-success">
+                                {entry.reference}
+                              </span>
+                              <ReferenceGmailLinks reference={entry.reference} />
+                            </div>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-ink">{entry.recipient}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-muted">
+                          {entry.communeOrigin || '—'}
+                        </td>
+                        <td className="px-3 py-2 text-muted">{entry.manifestDate || '—'}</td>
+                        {canDelete ? (
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void store.deleteManifestBatch(entry.manifestNumber)}
+                              aria-label={`Eliminar orden ${orderNumber}`}
+                              className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

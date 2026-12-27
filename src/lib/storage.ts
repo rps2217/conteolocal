@@ -51,6 +51,29 @@ export function buildGmailManifestQuery(
 }
 
 export const DEFAULT_GMAIL_MANIFEST_QUERY = buildGmailManifestQuery(DEFAULT_MANIFEST_SENDERS, false);
+export const DEFAULT_KNOP_DISPATCH_SENDER = 'aclientes@knop.cl';
+export const DEFAULT_KNOP_DISPATCH_SUBJECT = 'Aviso de despacho de la orden Nro.';
+
+export function buildGmailDispatchQuery(
+  orderNumbers?: string[],
+  sender = DEFAULT_KNOP_DISPATCH_SENDER,
+): string {
+  const cleanSender = parseManifestSenders(sender)[0] || DEFAULT_KNOP_DISPATCH_SENDER;
+  const cleanOrders = [
+    ...new Set(
+      (orderNumbers ?? [])
+        .map((n) => n.replace(/\D+/g, '').trim())
+        .filter((n) => n.length >= 4 && n.length <= 10),
+    ),
+  ];
+  if (cleanOrders.length === 1) {
+    return `from:${cleanSender} "${cleanOrders[0]}" has:attachment filename:pdf`;
+  }
+  if (cleanOrders.length > 1) {
+    return `from:${cleanSender} (${cleanOrders.map((n) => `"${n}"`).join(' OR ')}) has:attachment filename:pdf`;
+  }
+  return `from:${cleanSender} "${DEFAULT_KNOP_DISPATCH_SUBJECT}" has:attachment filename:pdf`;
+}
 const LEGACY_DEFAULT_GMAIL_QUERY = 'Manifiesto has:attachment filename:pdf';
 const PREV_DEFAULT_GMAIL_QUERY =
   '(from:bodegamaquilas@farmaciasknop.cl OR from:recetario1@farmaciasknop.cl) (subject:manifiesto OR subject:manifiestos) has:attachment filename:pdf';
