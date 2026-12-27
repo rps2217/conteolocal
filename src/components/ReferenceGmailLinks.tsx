@@ -4,6 +4,7 @@ import { cn } from '../lib/cn';
 
 interface ReferenceGmailLinksProps {
   reference?: string;
+  label?: string;
   className?: string;
 }
 
@@ -11,7 +12,11 @@ interface ReferenceGmailLinksProps {
  * Muestra chips clicables con los números limpios de una referencia (sin guiones ni slash)
  * para abrir una búsqueda directa en la bandeja de Gmail en una pestaña nueva.
  */
-export function ReferenceGmailLinks({ reference, className }: ReferenceGmailLinksProps) {
+export function ReferenceGmailLinks({
+  reference,
+  label = 'Gmail:',
+  className,
+}: ReferenceGmailLinksProps) {
   const tokens = extractReferenceSearchTokens(reference);
   if (tokens.length === 0) return null;
 
@@ -24,7 +29,7 @@ export function ReferenceGmailLinks({ reference, className }: ReferenceGmailLink
     >
       <span className="inline-flex items-center gap-1 font-medium text-muted">
         <Mail className="h-3 w-3 shrink-0" />
-        <span>Gmail:</span>
+        <span>{label}</span>
       </span>
       {tokens.map((token) => (
         <a

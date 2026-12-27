@@ -1,0 +1,960 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Hash,
+  Link2,
+  MapPin,
+  Package,
+  Trash2,
+  Unlink,
+} from 'lucide-react';
+import { Button } from './ui/Button';
+import { ReferenceGmailLinks } from './ReferenceGmailLinks';
+import { cn } from '../lib/cn';
+import { formatNumber } from '../lib/format';
+import {
+  findDispatchForPackage,
+  formatContainerDisplay,
+  formatPackageNumber,
+  parsePackageBarcode,
+  resolvePackageParts,
+  type ShipmentSequenceSummary,
+} from '../lib/packages';
+import type { ManifestShipment, PackageScan } from '../types';
+
+export type ShipmentVisualState = 'complete' | 'incomplete' | 'single';
+export type ShipmentStatusFilter = 'all' | 'incomplete' | 'complete' | 'single';
+
+export function classifyShipmentState(entry: ShipmentSequenceSummary): ShipmentVisualState {
+  if (entry.missingNumbers.length > 0) return 'incomplete';
+  if (entry.expectedTotal > 1 || entry.manifestExpectedPackages || entry.declaredTotal) {
+    return 'complete';
+  }
+  return 'single';
+}
+
+interface ShipmentGroupBoardProps {
+  summaries: ShipmentSequenceSummary[];
+  allPackages: PackageScan[];
+  orderedByDay: Map<string, { indexInDay: number; duplicateInDay: boolean }>;
+  dispatchByOrder: Map<string, ManifestShipment>;
+  dispatchByContainer: Map<string, ManifestShipment>;
+  selectedShipments: string[];
+  editingShipment: string | null;
+  expectedInput: string;
+  query: string;
+  dateFilter: string;
+  canDeleteBatch: boolean;
+  onToggleSelect: (shipment: string) => void;
+  onOpenExpected: (shipment: string, currentValue: number) => void;
+  onExpectedInputChange: (value: string) => void;
+  onSaveExpected: (shipment: string) => void;
+  onRemoveExpected: (shipment: string) => void;
+  onCancelExpected: () => void;
+  onRemoveShipment: (shipment: string) => void;
+  onRemoveScan: (item: PackageScan) => void;
+  onUnlinkContainer: (item: PackageScan) => void;
+  onUnlinkOrder: (item: PackageScan) => void;
+}
+
+export function ShipmentGroupBoard({
+  summaries,
+  allPackages,
+  orderedByDay,
+  dispatchByOrder,
+  dispatchByContainer,
+  selectedShipments,
+  editingShipment,
+  expectedInput,
+  query,
+  dateFilter,
+  canDeleteBatch,
+  onToggleSelect,
+  onOpenExpected,
+  onExpectedInputChange,
+  onSaveExpected,
+  onRemoveExpected,
+  onCancelExpected,
+  onRemoveShipment,
+  onRemoveScan,
+  onUnlinkContainer,
+  onUnlinkOrder,
+}: ShipmentGroupBoardProps) {
+  const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
+  const [highlightedSlot, setHighlightedSlot] = useState<string | null>(null);
+  const [unassignedExpanded, setUnassignedExpanded] = useState(true);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const compactQuery = normalizedQuery.replace(/[\s+()-]+/g, '');
+
+  const packagesByShipment = useMemo(() => {
+    const map = new Map<string, PackageScan[]>();
+    for (const pkg of allPackages) {
+      const shipment = resolvePackageParts(pkg).shipment;
+      if (!shipment) continue;
+      const list = map.get(shipment);
+      if (list) list.push(pkg);
+      else map.set(shipment, [pkg]);
+    }
+    for (const [, list] of map) {
+      list.sort((a, b) => {
+        const numA = Number.parseInt(resolvePackageParts(a).packageNumber ?? '0', 10);
+        const numB = Number.parseInt(resolvePackageParts(b).packageNumber ?? '0', 10);
+        if (numA !== numB) return numA - numB;
+        return a.createdAt - b.createdAt;
+      });
+    }
+    return map;
+  }, [allPackages]);
+
+  const unassignedPackages = useMemo(() => {
+    return allPackages
+      .filter((pkg) => {
+        if (dateFilter !== 'all' && pkg.dateLabel !== dateFilter) return false;
+        const parts = resolvePackageParts(pkg);
+        if (parts.shipment) return false;
+        if (!normalizedQuery) return true;
+        const containerDisplay = parts.containerCode
+          ? formatContainerDisplay(parts.containerCode).toLowerCase()
+          : '';
+        return (
+          pkg.barcode.toLowerCase().includes(normalizedQuery) ||
+          Boolean(parts.containerCode?.toLowerCase().includes(compactQuery)) ||
+          containerDisplay.includes(normalizedQuery) ||
+          Boolean(parts.orderNumber?.toLowerCase().includes(normalizedQuery))
+        );
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [allPackages, dateFilter, normalizedQuery, compactQuery]);
+
+  const matchingSummaries = useMemo(() => {
+    return summaries.filter((entry) => {
+      if (!normalizedQuery) return true;
+      const pkgs = packagesByShipment.get(entry.shipment) ?? [];
+      if (entry.shipment.toLowerCase().includes(normalizedQuery)) return true;
+      if (entry.manifestRecipient?.toLowerCase().includes(normalizedQuery)) return true;
+      if (entry.manifestCommune?.toLowerCase().includes(normalizedQuery)) return true;
+      if (entry.manifestReference?.toLowerCase().includes(normalizedQuery)) return true;
+      if (entry.manifestNumber?.toLowerCase().includes(normalizedQuery)) return true;
+      if (entry.dispatchOrders?.some((ord) => ord.toLowerCase().includes(normalizedQuery))) {
+        return true;
+      }
+      if (entry.dispatchInvoices?.some((inv) => inv.toLowerCase().includes(normalizedQuery))) {
+        return true;
+      }
+      return pkgs.some((pkg) => {
+        const parts = resolvePackageParts(pkg);
+        return (
+          pkg.barcode.toLowerCase().includes(normalizedQuery) ||
+          Boolean(parts.containerCode?.toLowerCase().includes(compactQuery)) ||
+          Boolean(parts.orderNumber?.toLowerCase().includes(normalizedQuery)) ||
+          Boolean(parts.packageNumber?.toLowerCase().includes(normalizedQuery))
+        );
+      });
+    });
+  }, [summaries, packagesByShipment, normalizedQuery, compactQuery]);
+
+  const counts = useMemo(() => {
+    let incomplete = 0;
+    let complete = 0;
+    let single = 0;
+    let missingPackages = 0;
+    for (const entry of matchingSummaries) {
+      const state = classifyShipmentState(entry);
+      if (state === 'incomplete') {
+        incomplete += 1;
+        missingPackages += entry.missingNumbers.length;
+      } else if (state === 'complete') {
+        complete += 1;
+      } else {
+        single += 1;
+      }
+    }
+    return {
+      all: matchingSummaries.length,
+      incomplete,
+      complete,
+      single,
+      missingPackages,
+    };
+  }, [matchingSummaries]);
+
+  const visibleSummaries = useMemo(() => {
+    const filtered =
+      statusFilter === 'all'
+        ? matchingSummaries
+        : matchingSummaries.filter((entry) => classifyShipmentState(entry) === statusFilter);
+    const rank: Record<ShipmentVisualState, number> = {
+      incomplete: 0,
+      complete: 1,
+      single: 2,
+    };
+    return [...filtered].sort((a, b) => {
+      const diff = rank[classifyShipmentState(a)] - rank[classifyShipmentState(b)];
+      if (diff !== 0) return diff;
+      const pkgsA = packagesByShipment.get(a.shipment) ?? [];
+      const pkgsB = packagesByShipment.get(b.shipment) ?? [];
+      const lastA = pkgsA.length > 0 ? Math.max(...pkgsA.map((p) => p.createdAt)) : 0;
+      const lastB = pkgsB.length > 0 ? Math.max(...pkgsB.map((p) => p.createdAt)) : 0;
+      return lastB - lastA;
+    });
+  }, [matchingSummaries, statusFilter, packagesByShipment]);
+
+  const isCardExpanded = (entry: ShipmentSequenceSummary, state: ShipmentVisualState) => {
+    if (normalizedQuery.length > 0) return true;
+    if (entry.shipment in expandedMap) return expandedMap[entry.shipment];
+    return state === 'incomplete';
+  };
+
+  const toggleExpanded = (shipment: string, currentlyExpanded: boolean) => {
+    setExpandedMap((prev) => ({ ...prev, [shipment]: !currentlyExpanded }));
+  };
+
+  const handleSlotClick = (shipment: string, pkgNumStr: string, currentlyExpanded: boolean) => {
+    if (!currentlyExpanded) {
+      setExpandedMap((prev) => ({ ...prev, [shipment]: true }));
+    }
+    const key = `${shipment}:${pkgNumStr}`;
+    setHighlightedSlot(key);
+    window.setTimeout(() => {
+      setHighlightedSlot((current) => (current === key ? null : current));
+    }, 1800);
+  };
+
+  const filterOptions: Array<{
+    key: ShipmentStatusFilter;
+    label: string;
+    count: number;
+    tone?: 'warning' | 'success';
+  }> = [
+    { key: 'all', label: 'Todos', count: counts.all },
+    {
+      key: 'incomplete',
+      label: 'Incompletos',
+      count: counts.incomplete,
+      tone: counts.incomplete > 0 ? 'warning' : undefined,
+    },
+    {
+      key: 'complete',
+      label: 'Completos',
+      count: counts.complete,
+      tone: counts.complete > 0 ? 'success' : undefined,
+    },
+    { key: 'single', label: 'Sin total fijo', count: counts.single },
+  ];
+
+  return (
+    <div className="space-y-3">
+      {/* Barra de estado por grupo (filtros interactivos) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-line bg-surface p-1"
+          role="tablist"
+          aria-label="Filtrar envíos por estado"
+        >
+          {filterOptions.map((opt) => {
+            const active = statusFilter === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStatusFilter(opt.key)}
+                className={cn(
+                  'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
+                  active
+                    ? opt.tone === 'warning'
+                      ? 'bg-warning-soft text-warning ring-1 ring-warning/35'
+                      : opt.tone === 'success'
+                        ? 'bg-success-soft text-success ring-1 ring-success/35'
+                        : 'bg-surface-2 text-ink shadow-2xs ring-1 ring-line'
+                    : 'text-muted hover:bg-surface-2/70 hover:text-ink',
+                )}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={cn(
+                    'tabular font-mono text-[11px]',
+                    active ? 'opacity-100' : 'opacity-75',
+                  )}
+                >
+                  {formatNumber(opt.count)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+          {counts.incomplete > 0 ? (
+            <span className="font-semibold text-warning tabular">
+              {formatNumber(counts.missingPackages)}{' '}
+              {counts.missingPackages === 1 ? 'bulto faltante' : 'bultos faltantes'}
+            </span>
+          ) : counts.complete > 0 ? (
+            <span className="font-semibold text-success">Todo completo en pantalla</span>
+          ) : null}
+          {unassignedPackages.length > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular font-semibold text-info">
+                {formatNumber(unassignedPackages.length)} sin envío aún
+              </span>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Tarjetas agrupadas por envío */}
+      {visibleSummaries.length === 0 && unassignedPackages.length === 0 ? (
+        <div className="rounded-2xl border border-line bg-surface px-5 py-8 text-center">
+          <p className="text-sm font-semibold text-ink">
+            Sin envíos en esta categoría
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Cambia el filtro de estado o de fecha para ver otros bultos registrados.
+          </p>
+        </div>
+      ) : null}
+
+      <div className="space-y-3">
+        {visibleSummaries.map((entry) => {
+          const visualState = classifyShipmentState(entry);
+          const isComplete = visualState === 'complete';
+          const isIncomplete = visualState === 'incomplete';
+          const pkgs = packagesByShipment.get(entry.shipment) ?? [];
+          const expanded = isCardExpanded(entry, visualState);
+          const isSelected = selectedShipments.includes(entry.shipment);
+          const isEditing = editingShipment === entry.shipment;
+          const spansMultipleDays = entry.dates.length > 1;
+          const scannedSet = new Set(entry.scannedNumbers);
+          const missingSet = new Set(entry.missingNumbers);
+
+          const pkgByNumber = new Map<number, PackageScan>();
+          let linkedContainerCount = 0;
+          let linkedOrderCount = 0;
+          for (const pkg of pkgs) {
+            const parts = resolvePackageParts(pkg);
+            if (parts.packageNumber) {
+              const num = Number.parseInt(parts.packageNumber, 10);
+              if (Number.isFinite(num) && !pkgByNumber.has(num)) {
+                pkgByNumber.set(num, pkg);
+              }
+            }
+            if (parts.containerCode) linkedContainerCount += 1;
+            if (parts.orderNumber) linkedOrderCount += 1;
+          }
+
+          const showSlotMatrix =
+            entry.expectedTotal > 0 &&
+            entry.expectedTotal <= 36 &&
+            (isComplete || isIncomplete);
+          const progressPct =
+            entry.expectedTotal > 0
+              ? Math.min(100, Math.round((entry.scannedNumbers.length / entry.expectedTotal) * 100))
+              : 0;
+
+          return (
+            <section
+              key={entry.shipment}
+              aria-label={`Envío ${entry.shipment}`}
+              className={cn(
+                'overflow-hidden rounded-2xl border transition-colors',
+                isComplete
+                  ? 'border-success/40 bg-success-soft/55 dark:border-success/35 dark:bg-success-soft/45'
+                  : isIncomplete
+                    ? 'border-warning/45 bg-warning-soft/65 dark:border-warning/40 dark:bg-warning-soft/45'
+                    : 'border-line bg-surface',
+                isSelected && 'ring-2 ring-brand/50',
+              )}
+            >
+              {/* Cabecera del envío */}
+              <div className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleSelect(entry.shipment)}
+                      aria-label={`Seleccionar envío ${entry.shipment} para imprimir`}
+                      aria-pressed={isSelected}
+                      title={
+                        isSelected
+                          ? 'Quitar de la impresión 80 mm'
+                          : 'Seleccionar para imprimir en ticket 80 mm'
+                      }
+                      className="hidden md:flex mt-0.5 h-7 w-7 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface/80"
+                    >
+                      <span
+                        className={cn(
+                          'flex h-5 w-5 items-center justify-center rounded border transition',
+                          isSelected
+                            ? 'border-brand bg-brand text-on-brand'
+                            : 'border-line bg-surface text-transparent',
+                        )}
+                      >
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <h3 className="font-mono text-base font-bold tracking-tight text-ink tabular">
+                          Envío {entry.shipment}
+                        </h3>
+                        <span aria-hidden="true" className="text-muted/60">
+                          ·
+                        </span>
+                        {isComplete ? (
+                          <span className="inline-flex items-center gap-1 text-sm font-bold text-success">
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            Completo ({formatNumber(entry.scannedNumbers.length)}/
+                            {formatNumber(entry.expectedTotal)})
+                          </span>
+                        ) : isIncomplete ? (
+                          <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
+                            <AlertTriangle className="h-4 w-4 shrink-0" />
+                            Incompleto · {formatNumber(entry.scannedNumbers.length)}/
+                            {formatNumber(entry.expectedTotal)}
+                          </span>
+                        ) : (
+                          <span className="text-sm font-semibold text-muted tabular">
+                            {formatNumber(entry.scannedNumbers.length)} bulto
+                            {entry.scannedNumbers.length === 1 ? '' : 's'}
+                          </span>
+                        )}
+                        {entry.declaredTotal ? (
+                          <span className="text-xs text-muted">· total fijado</span>
+                        ) : entry.manifestExpectedPackages ? (
+                          <span className="text-xs text-muted">· según manifiesto</span>
+                        ) : null}
+                        {spansMultipleDays ? (
+                          <span className="text-xs text-muted tabular">
+                            · {entry.dates.length} días
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {/* Destino, referencia, factura y vínculos en texto limpio sin pastillas */}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        {entry.manifestRecipient || entry.manifestCommune ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-ink/90">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-brand" />
+                            {[entry.manifestRecipient, entry.manifestCommune]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        ) : null}
+                        {entry.manifestReference ? (
+                          <>
+                            {(entry.manifestRecipient || entry.manifestCommune) ? (
+                              <span aria-hidden="true">·</span>
+                            ) : null}
+                            <span>
+                              Ref.{' '}
+                              <span className="font-mono font-semibold text-ink">
+                                {entry.manifestReference}
+                              </span>
+                            </span>
+                          </>
+                        ) : null}
+                        {linkedContainerCount > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Link2 className="h-3 w-3 text-brand" />
+                              {linkedContainerCount} contenedor
+                              {linkedContainerCount === 1 ? '' : 'es'}
+                            </span>
+                          </>
+                        ) : null}
+                        {linkedOrderCount > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Hash className="h-3 w-3 text-brand" />
+                              {linkedOrderCount} orden
+                              {linkedOrderCount === 1 ? '' : 'es'}
+                            </span>
+                          </>
+                        ) : null}
+                        {entry.dispatchInvoices && entry.dispatchInvoices.length > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-success">
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                              Factura{' '}
+                              <span className="font-mono font-bold">
+                                {entry.dispatchInvoices.join(', ')}
+                              </span>
+                            </span>
+                          </>
+                        ) : entry.dispatchOrders && entry.dispatchOrders.length > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              Orden{' '}
+                              <span className="font-mono font-semibold text-ink">
+                                {entry.dispatchOrders.join(', ')}
+                              </span>{' '}
+                              (sin factura aún)
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+
+                      {/* Accesos directos a Gmail para Ref. y Factura/s */}
+                      {entry.manifestReference ||
+                      (entry.dispatchInvoices && entry.dispatchInvoices.length > 0) ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                          {entry.manifestReference ? (
+                            <ReferenceGmailLinks
+                              reference={entry.manifestReference}
+                              label="Gmail ref.:"
+                            />
+                          ) : null}
+                          {entry.dispatchInvoices && entry.dispatchInvoices.length > 0 ? (
+                            <ReferenceGmailLinks
+                              reference={entry.dispatchInvoices.join(', ')}
+                              label="Gmail fact.:"
+                            />
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Acciones compactas del envío */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenExpected(
+                          entry.shipment,
+                          entry.declaredTotal ?? entry.expectedTotal,
+                        )
+                      }
+                      className={cn(
+                        'inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition',
+                        entry.declaredTotal
+                          ? 'border-brand/40 bg-brand-soft text-brand-strong dark:text-brand'
+                          : 'border-line bg-surface text-muted hover:text-ink',
+                      )}
+                      title="Fijar cantidad total impresa en la guía (ej. 16 de 1/16)"
+                    >
+                      <Hash className="h-3.5 w-3.5" />
+                      <span>
+                        {entry.declaredTotal ? `Total: ${entry.declaredTotal}` : 'Total guía'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(entry.shipment, expanded)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink whitespace-nowrap transition hover:bg-surface-2"
+                    >
+                      <span>
+                        {expanded
+                          ? 'Ocultar'
+                          : `Ver ${pkgs.length} ${pkgs.length === 1 ? 'bulto' : 'bultos'}`}
+                      </span>
+                      {expanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-muted" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-muted" />
+                      )}
+                    </button>
+                    {canDeleteBatch ? (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveShipment(entry.shipment)}
+                        aria-label={`Eliminar envío ${entry.shipment}`}
+                        title="Eliminar todas las lecturas de este envío"
+                        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Mapa visual de bultos (001, 002, ..., 00N) */}
+                {showSlotMatrix ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    {Array.from({ length: entry.expectedTotal }, (_, idx) => {
+                      const num = idx + 1;
+                      const label = formatPackageNumber(num);
+                      const isScanned = scannedSet.has(num);
+                      const isMissing = missingSet.has(num);
+                      const slotPkg = pkgByNumber.get(num);
+                      const slotParts = slotPkg ? resolvePackageParts(slotPkg) : null;
+                      const hasLink = Boolean(slotParts?.containerCode || slotParts?.orderNumber);
+                      if (isScanned) {
+                        return (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => handleSlotClick(entry.shipment, label, expanded)}
+                            title={[
+                              `Bulto ${label} pistoleado`,
+                              slotPkg ? `${slotPkg.dateLabel} ${slotPkg.timeLabel}` : '',
+                              slotParts?.containerCode
+                                ? `Contenedor ${formatContainerDisplay(slotParts.containerCode)}`
+                                : '',
+                              slotParts?.orderNumber ? `Orden ${slotParts.orderNumber}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                            className="inline-flex h-8 min-w-[44px] items-center justify-center gap-1 rounded-lg border border-success/45 bg-success/15 px-2 font-mono text-xs font-bold text-success tabular transition hover:bg-success/25"
+                          >
+                            <span>{label}</span>
+                            {hasLink ? (
+                              <Link2 className="h-3 w-3 shrink-0 opacity-85" />
+                            ) : (
+                              <Check className="h-3 w-3 shrink-0 stroke-[2.5] opacity-85" />
+                            )}
+                          </button>
+                        );
+                      }
+                      if (isMissing) {
+                        return (
+                          <span
+                            key={num}
+                            title={`Falta pistolear bulto ${label}`}
+                            className="inline-flex h-8 min-w-[44px] items-center justify-center rounded-lg border border-dashed border-warning/80 bg-surface/85 px-2 font-mono text-xs font-bold text-warning tabular"
+                          >
+                            {label}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })}
+                    {isIncomplete ? (
+                      <span className="ml-1 text-xs font-semibold text-warning">
+                        Falta{entry.missingNumbers.length === 1 ? '' : 'n'}:{' '}
+                        <span className="font-mono font-bold">{entry.missingSummary}</span>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : entry.expectedTotal > 36 ? (
+                  <div className="mt-3 space-y-1.5">
+                    <div className="flex items-center gap-3">
+                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface/90 ring-1 ring-line/60">
+                        <div
+                          className={cn(
+                            'h-full transition-all',
+                            isComplete ? 'bg-success' : 'bg-warning',
+                          )}
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-xs font-bold text-ink tabular">
+                        {progressPct}%
+                      </span>
+                    </div>
+                    {isIncomplete ? (
+                      <p className="text-xs font-semibold text-warning">
+                        Faltan {formatNumber(entry.missingNumbers.length)} bultos:{' '}
+                        <span className="font-mono font-bold">{entry.missingSummary}</span>
+                      </p>
+                    ) : null}
+                  </div>
+                ) : !isComplete ? (
+                  <p className="mt-2 text-xs text-muted">
+                    Bulto 001 registrado. Si la guía trae más cajas, pulsa{' '}
+                    <span className="font-semibold text-ink">Total guía</span> para que el tablero
+                    controle los faltantes.
+                  </p>
+                ) : null}
+
+                {/* Editor inline de total de guía */}
+                {isEditing ? (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      onSaveExpected(entry.shipment);
+                    }}
+                    className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/70 pt-3"
+                  >
+                    <label className="text-xs font-semibold text-muted">
+                      Total impreso en etiqueta (ej. 16):
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={999}
+                      value={expectedInput}
+                      onChange={(event) => onExpectedInputChange(event.target.value)}
+                      autoFocus
+                      className="h-9 w-20 rounded-lg border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none focus:border-brand"
+                    />
+                    <Button type="submit" size="sm" variant="primary">
+                      Guardar
+                    </Button>
+                    {entry.declaredTotal ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onRemoveExpected(entry.shipment)}
+                      >
+                        Quitar
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={onCancelExpected}
+                    >
+                      Cancelar
+                    </Button>
+                  </form>
+                ) : null}
+              </div>
+
+              {/* Detalle tabular limpio de los bultos dentro del envío */}
+              {expanded && pkgs.length > 0 ? (
+                <div className="border-t border-line/70 bg-surface/80 dark:bg-surface/65">
+                  <div className="hidden md:grid md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.2fr)_128px_40px] md:gap-3 border-b border-line/60 px-4 py-2 text-[11px] font-semibold text-muted">
+                    <span>Bulto</span>
+                    <span>Contenedor Knop</span>
+                    <span>Orden / Factura</span>
+                    <span>Registrado</span>
+                    <span className="sr-only">Acción</span>
+                  </div>
+                  <div className="divide-y divide-line/55">
+                    {pkgs.map((pkg) => {
+                      const meta = orderedByDay.get(pkg.id);
+                      const parts = resolvePackageParts(pkg);
+                      const parsedMain = parsePackageBarcode(pkg.barcode);
+                      const formatted = parsedMain.formatted || pkg.barcode;
+                      const bultoLabel = parts.packageNumber || '—';
+                      const isSlotHighlighted =
+                        highlightedSlot === `${entry.shipment}:${bultoLabel}`;
+                      const dispatch =
+                        parts.orderNumber || parts.containerCode
+                          ? findDispatchForPackage(parts, dispatchByOrder, dispatchByContainer)
+                          : undefined;
+
+                      return (
+                        <div
+                          key={pkg.id}
+                          className={cn(
+                            'grid grid-cols-1 gap-1.5 px-4 py-2.5 text-xs transition md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.2fr)_128px_40px] md:items-center md:gap-3',
+                            isSlotHighlighted
+                              ? 'bg-brand-soft/75'
+                              : 'hover:bg-surface-2/65',
+                          )}
+                        >
+                          {/* Bulto + índice del día */}
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-ink tabular">
+                              {bultoLabel}
+                            </span>
+                            <span className="tabular text-[11px] font-semibold text-muted">
+                              #{meta?.indexInDay ?? 1}
+                            </span>
+                            {meta?.duplicateInDay ? (
+                              <span className="text-[11px] font-semibold text-warning">
+                                Repetido
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {/* Contenedor vinculado */}
+                          <div className="min-w-0">
+                            {parts.containerCode ? (
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span
+                                  className="inline-flex min-w-0 items-center gap-1 font-mono text-xs font-semibold text-ink"
+                                  title={formatted}
+                                >
+                                  <Link2 className="h-3.5 w-3.5 shrink-0 text-brand" />
+                                  <span className="truncate">
+                                    {formatContainerDisplay(parts.containerCode)}
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onUnlinkContainer(pkg)}
+                                  title="Desvincular este contenedor"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-muted hover:text-danger hover:underline"
+                                >
+                                  <Unlink className="h-3 w-3" />
+                                  Quitar
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-muted/60">Sin contenedor</span>
+                            )}
+                          </div>
+
+                          {/* Orden y Factura */}
+                          <div className="min-w-0 space-y-0.5">
+                            {parts.orderNumber ? (
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="inline-flex items-center gap-1 font-medium text-ink">
+                                  <Hash className="h-3 w-3 shrink-0 text-brand" />
+                                  <span className="font-mono font-semibold">
+                                    {parts.orderNumber}
+                                  </span>
+                                </span>
+                                {dispatch?.reference ? (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-success">
+                                    · Factura{' '}
+                                    <span className="font-mono font-bold">
+                                      {dispatch.reference}
+                                    </span>
+                                  </span>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => onUnlinkOrder(pkg)}
+                                  title="Desvincular esta orden"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-muted hover:text-danger hover:underline"
+                                >
+                                  <Unlink className="h-3 w-3" />
+                                  Quitar
+                                </button>
+                              </div>
+                            ) : dispatch?.reference ? (
+                              <span className="font-semibold text-success">
+                                Factura{' '}
+                                <span className="font-mono font-bold">{dispatch.reference}</span>
+                              </span>
+                            ) : (
+                              <span className="text-muted/60">Sin orden</span>
+                            )}
+                            {dispatch?.reference ? (
+                              <ReferenceGmailLinks reference={dispatch.reference} />
+                            ) : null}
+                          </div>
+
+                          {/* Fecha / hora */}
+                          <div className="tabular text-[11px] text-muted">
+                            <span className="font-medium text-ink/85">{pkg.timeLabel}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{pkg.dateLabel}</span>
+                          </div>
+
+                          {/* Eliminar lectura */}
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => onRemoveScan(pkg)}
+                              aria-label={`Anular bulto ${bultoLabel} del envío ${entry.shipment}`}
+                              title="Anular lectura"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Etiquetas sueltas (Contenedor u Orden aún sin etiqueta de transporte) */}
+      {unassignedPackages.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl border border-info/35 bg-info-soft/45 dark:bg-info-soft/35">
+          <div className="flex items-center justify-between gap-2 px-4 py-3">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                <Package className="h-4 w-4 shrink-0 text-info" />
+                Sin envío de transporte aún ({formatNumber(unassignedPackages.length)})
+              </h3>
+              <p className="mt-0.5 text-xs text-muted">
+                Escanea la etiqueta de CorreosChile para agruparlos dentro de su envío.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnassignedExpanded((prev) => !prev)}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink whitespace-nowrap"
+            >
+              <span>{unassignedExpanded ? 'Ocultar' : 'Ver'}</span>
+              {unassignedExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5 text-muted" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-muted" />
+              )}
+            </button>
+          </div>
+          {unassignedExpanded ? (
+            <div className="divide-y divide-line/60 border-t border-line/70 bg-surface/80 dark:bg-surface/65">
+              {unassignedPackages.map((pkg) => {
+                const meta = orderedByDay.get(pkg.id);
+                const parts = resolvePackageParts(pkg);
+                const parsedMain = parsePackageBarcode(pkg.barcode);
+                const formatted = parsedMain.formatted || pkg.barcode;
+                const dispatch = findDispatchForPackage(
+                  parts,
+                  dispatchByOrder,
+                  dispatchByContainer,
+                );
+                return (
+                  <div
+                    key={pkg.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="tabular font-semibold text-info">
+                          #{meta?.indexInDay ?? 1}
+                        </span>
+                        <span className="font-mono text-sm font-bold text-ink">
+                          {parsedMain.kind === 'order' ? `Orden ${formatted}` : formatted}
+                        </span>
+                        {parts.orderNumber && parsedMain.kind !== 'order' ? (
+                          <span className="text-muted">
+                            · Orden{' '}
+                            <span className="font-mono font-semibold text-ink">
+                              {parts.orderNumber}
+                            </span>
+                          </span>
+                        ) : null}
+                        {dispatch?.reference ? (
+                          <span className="font-semibold text-success">
+                            · Factura{' '}
+                            <span className="font-mono font-bold">{dispatch.reference}</span>
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[11px] text-muted tabular">
+                        {pkg.dayLabel} · {pkg.dateLabel} · {pkg.timeLabel}
+                      </p>
+                      {dispatch?.reference ? (
+                        <ReferenceGmailLinks reference={dispatch.reference} />
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveScan(pkg)}
+                      aria-label={`Anular lectura ${formatted}`}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}

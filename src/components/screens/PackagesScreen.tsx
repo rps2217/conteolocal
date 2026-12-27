@@ -15,7 +15,9 @@ import {
   FlaskConical,
   Hash,
   Keyboard,
+  LayoutGrid,
   Link2,
+  List,
   MapPin,
   PackageCheck,
   Printer,
@@ -35,6 +37,7 @@ import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { ManifestImportModal } from '../ManifestImportModal';
 import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
+import { ShipmentGroupBoard, classifyShipmentState } from '../ShipmentGroupBoard';
 import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
 import { useApp, store } from '../../store/appStore';
 import { cn } from '../../lib/cn';
@@ -93,6 +96,9 @@ export function PackagesScreen() {
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'grouped' | 'list'>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'grouped' : 'list',
+  );
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
@@ -207,6 +213,12 @@ export function PackagesScreen() {
 
   const incompleteShipments = useMemo(
     () => shipmentSummaries.filter((entry) => entry.missingNumbers.length > 0),
+    [shipmentSummaries],
+  );
+
+  const completeShipmentsCount = useMemo(
+    () =>
+      shipmentSummaries.filter((entry) => classifyShipmentState(entry) === 'complete').length,
     [shipmentSummaries],
   );
 
@@ -907,7 +919,7 @@ export function PackagesScreen() {
         </div>
       }
     >
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,440px)_1fr] lg:items-start lg:gap-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_1fr] lg:items-start lg:gap-6">
         {/* Columna de escaneo continuo */}
         <div className="space-y-2.5 lg:sticky lg:top-24 lg:space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -1036,11 +1048,11 @@ export function PackagesScreen() {
             </form>
           ) : null}
 
-          {/* Control por envío justo debajo de la cámara/lector para verlo sin hacer scroll */}
+          {/* Control por envío en móvil/tablet (en escritorio vive agrupado a la derecha) */}
           {shipmentSummaries.length > 0 ? (
             <Card
               className={cn(
-                'overflow-hidden',
+                'overflow-hidden lg:hidden',
                 incompleteShipments.length > 0 && 'border-warning/40',
               )}
             >
@@ -1495,11 +1507,107 @@ export function PackagesScreen() {
               );
             })()
           ) : null}
+
+          {/* Controles compactos fijos en la columna izquierda de escritorio */}
+          <div className="hidden space-y-3 lg:block">
+            <Card className="px-3.5 py-0.5">
+              <Toggle
+                checked={blockDuplicates}
+                onChange={(checked) => {
+                  store.updateConfig({ blockDuplicatePackages: checked });
+                  focusInput();
+                }}
+                icon={<ShieldCheck className="h-4 w-4 text-brand" />}
+                label="Bloquear repetidos hoy"
+                description={
+                  blockDuplicates
+                    ? 'Evita contar dos veces la misma etiqueta en el día.'
+                    : 'Permite contar códigos repetidos (solo muestra aviso).'
+                }
+              />
+            </Card>
+
+            {dailySummary.length > 0 ? (
+              <Card className="overflow-hidden">
+                <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+                  <span className="text-xs font-semibold text-muted">
+                    Totales por día
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {dateFilter !== 'all' ? (
+                      <button
+                        type="button"
+                        onClick={() => setDateFilter('all')}
+                        className="text-xs font-semibold text-brand hover:underline"
+                      >
+                        Ver todos
+                      </button>
+                    ) : null}
+                    {dailySummary.length > 4 ? (
+                      <button
+                        type="button"
+                        onClick={() => setSummaryExpanded((prev) => !prev)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
+                      >
+                        <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
+                        {summaryExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="divide-y divide-line">
+                  {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
+                    const selected = dateFilter === entry.dateLabel;
+                    return (
+                      <div
+                        key={entry.dateLabel}
+                        className={cn(
+                          'flex min-h-[40px] items-center justify-between gap-2 pl-4 pr-2 py-1 text-xs transition',
+                          selected
+                            ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
+                            : 'text-ink hover:bg-surface-2/60',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setDateFilter(entry.dateLabel)}
+                          className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left"
+                        >
+                          <span className="truncate">
+                            {entry.dateLabel === today ? 'Hoy · ' : ''}
+                            {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
+                          </span>
+                          <span className="tabular shrink-0 font-bold">
+                            {formatNumber(entry.count)}
+                          </span>
+                        </button>
+                        {canDeleteBatch ? (
+                          <button
+                            type="button"
+                            onClick={() => void removeDayBatch(entry)}
+                            aria-label={`Eliminar bultos del ${entry.dateLabel}`}
+                            title="Eliminar todas las lecturas de este día"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            ) : null}
+          </div>
         </div>
 
-        {/* Columna de resumen y listado por día */}
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+        {/* Columna principal: resumen visual y tablero de envíos / lecturas */}
+        <div className="min-w-0 space-y-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
             <StatCard
               compact
               label={activeTotalLabel}
@@ -1550,10 +1658,36 @@ export function PackagesScreen() {
               icon={<Calendar className="h-4 w-4" />}
               tone="neutral"
             />
+            <StatCard
+              compact
+              className="hidden xl:block"
+              label="Envíos completos"
+              value={formatNumber(completeShipmentsCount)}
+              hint={
+                shipmentSummaries.length > 0
+                  ? `de ${formatNumber(shipmentSummaries.length)} en vista`
+                  : 'Sin envíos aún'
+              }
+              icon={<CheckCircle2 className="h-4 w-4" />}
+              tone={completeShipmentsCount > 0 ? 'success' : 'neutral'}
+            />
+            <StatCard
+              compact
+              className="hidden xl:block"
+              label="Envíos incompletos"
+              value={formatNumber(incompleteShipments.length)}
+              hint={
+                incompleteShipments.length > 0
+                  ? `${formatNumber(totalMissingPackages)} bulto${totalMissingPackages === 1 ? '' : 's'} faltante${totalMissingPackages === 1 ? '' : 's'}`
+                  : 'Sin faltantes'
+              }
+              icon={<AlertTriangle className="h-4 w-4" />}
+              tone={incompleteShipments.length > 0 ? 'warning' : 'neutral'}
+            />
           </div>
 
-          {/* Control de duplicados del día */}
-          <Card className="px-3.5 py-0.5">
+          {/* Control de duplicados del día (móvil/tablet; en escritorio vive en la columna izquierda) */}
+          <Card className="px-3.5 py-0.5 lg:hidden">
             <Toggle
               checked={blockDuplicates}
               onChange={(checked) => {
@@ -1571,7 +1705,7 @@ export function PackagesScreen() {
           </Card>
 
           {dailySummary.length > 0 ? (
-            <Card className="overflow-hidden">
+            <Card className="overflow-hidden lg:hidden">
               <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted">
                   Totales por día
@@ -1646,8 +1780,9 @@ export function PackagesScreen() {
             </Card>
           ) : null}
 
+          {/* Barra unificada: fecha, búsqueda y selector de vista (Por envío | Lista) */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-2 sm:w-64">
+            <div className="flex items-center gap-2 sm:w-56">
               <select
                 value={dateFilter}
                 onChange={(event) => setDateFilter(event.target.value)}
@@ -1665,12 +1800,77 @@ export function PackagesScreen() {
             <SearchInput
               value={query}
               onChange={setQuery}
-              placeholder="Buscar envío, local, comuna, ref., bulto u orden…"
+              placeholder="Buscar envío, local, comuna, ref., factura u orden…"
               className="flex-1"
             />
+            <div
+              className="inline-flex h-11 shrink-0 items-center rounded-xl border border-line bg-surface p-1"
+              role="group"
+              aria-label="Modo de visualización"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('grouped')}
+                aria-pressed={viewMode === 'grouped'}
+                className={cn(
+                  'inline-flex h-full items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
+                  viewMode === 'grouped'
+                    ? 'bg-brand text-on-brand shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Por envío</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                aria-pressed={viewMode === 'list'}
+                className={cn(
+                  'inline-flex h-full items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
+                  viewMode === 'list'
+                    ? 'bg-brand text-on-brand shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                <List className="h-3.5 w-3.5" />
+                <span>Lista</span>
+              </button>
+            </div>
           </div>
 
-          {filteredPackages.length === 0 ? (
+          {/* Barra de selección para imprimir 80 mm en escritorio */}
+          {validSelectedShipments.length > 0 ? (
+            <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/35 bg-brand-soft/45 px-4 py-2 text-xs">
+              <span className="font-semibold text-brand-strong dark:text-brand">
+                {formatNumber(validSelectedShipments.length)}{' '}
+                {validSelectedShipments.length === 1
+                  ? 'envío seleccionado'
+                  : 'envíos seleccionados'}{' '}
+                para ticket 80 mm
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedShipments([])}
+                  className="rounded-lg px-2 py-1 font-semibold text-muted transition hover:text-ink"
+                >
+                  Limpiar
+                </button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={openThermalPrint}
+                  icon={<Printer className="h-3.5 w-3.5" />}
+                >
+                  Imprimir 80 mm
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {filteredPackages.length === 0 &&
+          (viewMode === 'list' || shipmentSummaries.length === 0) ? (
             <EmptyState
               icon={<PackageCheck className="h-7 w-7" />}
               title={query ? 'Sin bultos con ese código' : 'Listo para pistolear bultos'}
@@ -1679,6 +1879,34 @@ export function PackagesScreen() {
                   ? 'Prueba con otro número de envío, bulto o cambia el filtro de fecha.'
                   : 'Escanea cada bulto cerrado de forma continua. Cada lectura guarda fecha, día, hora y código desglosado en la hoja CONTEO_BULTOS.'
               }
+            />
+          ) : viewMode === 'grouped' ? (
+            <ShipmentGroupBoard
+              summaries={shipmentSummaries}
+              allPackages={livePackages}
+              orderedByDay={orderedByDay}
+              dispatchByOrder={dispatchByOrder}
+              dispatchByContainer={dispatchByContainer}
+              selectedShipments={validSelectedShipments}
+              editingShipment={editingShipment}
+              expectedInput={expectedInput}
+              query={query}
+              dateFilter={dateFilter}
+              canDeleteBatch={canDeleteBatch}
+              onToggleSelect={toggleSelectShipment}
+              onOpenExpected={openExpectedEditor}
+              onExpectedInputChange={setExpectedInput}
+              onSaveExpected={saveExpectedForShipment}
+              onRemoveExpected={(shipment) => {
+                store.savePackageShipmentExpected(shipment, null);
+                setEditingShipment(null);
+                focusInput();
+              }}
+              onCancelExpected={() => setEditingShipment(null)}
+              onRemoveShipment={(shipment) => void removeShipmentBatch(shipment)}
+              onRemoveScan={(item) => void removeScan(item)}
+              onUnlinkContainer={(item) => void unlinkContainer(item)}
+              onUnlinkOrder={(item) => void unlinkOrder(item)}
             />
           ) : (
             <Card className="overflow-hidden">
