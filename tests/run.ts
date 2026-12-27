@@ -35,6 +35,7 @@ import {
   parseOcrLinesToShipments,
 } from '../src/lib/manifestLocalOcr';
 import {
+  buildCorreosTrackingUrl,
   buildGmailSearchUrl,
   buildShipmentPrintDetails,
   extractReferenceSearchTokens,
@@ -45,6 +46,8 @@ import {
   packageMatchesScanKey,
   packageReportCsv,
   parsePackageBarcode,
+  resolveFullCarrierBarcode,
+  resolveMissingPackageBarcode,
   summarizePackageShipments,
 } from '../src/lib/packages';
 import { dimensionReportCsv, operatorReportCsv, sessionReportCsv } from '../src/lib/reports';
@@ -712,6 +715,33 @@ test('extractReferenceSearchTokens y buildGmailSearchUrl desglosan referencias l
   assert.equal(
     buildGmailSearchUrl('597871 OR 599980'),
     'https://mail.google.com/mail/u/0/#search/597871%20OR%20599980',
+  );
+});
+
+test('resolveFullCarrierBarcode y buildCorreosTrackingUrl generan el código de 26 dígitos y URL para CorreosChile', () => {
+  const scan1 = {
+    barcode: '14012715267 + 770004039665 + 001',
+    routing: '14012715267',
+    shipment: '770004039665',
+    packageNumber: '001',
+  };
+  assert.equal(resolveFullCarrierBarcode(scan1), '14012715267770004039665001');
+  assert.equal(
+    buildCorreosTrackingUrl(resolveFullCarrierBarcode(scan1)),
+    'https://www.correos.cl/seguimiento-en-linea?codigos=14012715267770004039665001',
+  );
+
+  const scan2 = { barcode: '14112434017770003763597001' };
+  assert.equal(resolveFullCarrierBarcode(scan2), '14112434017770003763597001');
+
+  const entry = {
+    shipment: '777003947317',
+    routing: '14012715267',
+  };
+  assert.equal(resolveMissingPackageBarcode(entry, 3), '14012715267777003947317003');
+  assert.equal(
+    buildCorreosTrackingUrl(resolveMissingPackageBarcode(entry, 3)),
+    'https://www.correos.cl/seguimiento-en-linea?codigos=14012715267777003947317003',
   );
 });
 

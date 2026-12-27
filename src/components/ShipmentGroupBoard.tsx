@@ -14,6 +14,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { Button } from './ui/Button';
+import { CorreosTrackingLink } from './CorreosTrackingLink';
 import { ReferenceGmailLinks } from './ReferenceGmailLinks';
 import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
@@ -22,6 +23,8 @@ import {
   formatContainerDisplay,
   formatPackageNumber,
   parsePackageBarcode,
+  resolveFullCarrierBarcode,
+  resolveMissingPackageBarcode,
   resolvePackageParts,
   type ShipmentSequenceSummary,
 } from '../lib/packages';
@@ -408,6 +411,13 @@ export function ShipmentGroupBoard({
                         <h3 className="font-mono text-base font-bold tracking-tight text-ink tabular">
                           Envío {entry.shipment}
                         </h3>
+                        <CorreosTrackingLink
+                          code={entry.shipment}
+                          label="Rastrear guía"
+                          compact
+                          className="text-[11px]"
+                          title={`Copiar envío ${entry.shipment} y abrir seguimiento en línea de Correos de Chile`}
+                        />
                         <span aria-hidden="true" className="text-muted/60">
                           ·
                         </span>
@@ -622,14 +632,16 @@ export function ShipmentGroupBoard({
                         );
                       }
                       if (isMissing) {
+                        const missingCode = resolveMissingPackageBarcode(entry, num);
                         return (
-                          <span
+                          <CorreosTrackingLink
                             key={num}
-                            title={`Falta pistolear bulto ${label}`}
-                            className="inline-flex h-8 min-w-[44px] items-center justify-center rounded-lg border border-dashed border-warning/80 bg-surface/85 px-2 font-mono text-xs font-bold text-warning tabular"
-                          >
-                            {label}
-                          </span>
+                            code={missingCode}
+                            label={label}
+                            compact
+                            title={`Bulto faltante ${label}: copiar código de 26 dígitos (${missingCode}) y abrir seguimiento en Correos de Chile`}
+                            className="h-8 min-w-[44px] justify-center border-dashed border-warning/80 bg-surface/85 font-mono text-xs font-bold text-warning hover:border-warning hover:bg-warning-soft hover:text-warning"
+                          />
                         );
                       }
                       return null;
@@ -722,10 +734,11 @@ export function ShipmentGroupBoard({
               {/* Detalle tabular limpio de los bultos dentro del envío */}
               {expanded && pkgs.length > 0 ? (
                 <div className="border-t border-line/70 bg-surface/80 dark:bg-surface/65">
-                  <div className="hidden md:grid md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.2fr)_128px_40px] md:gap-3 border-b border-line/60 px-4 py-2 text-[11px] font-semibold text-muted">
+                  <div className="hidden md:grid md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.1fr)_112px_120px_40px] md:gap-3 border-b border-line/60 px-4 py-2 text-[11px] font-semibold text-muted">
                     <span>Bulto</span>
                     <span>Contenedor Knop</span>
                     <span>Orden / Factura</span>
+                    <span>CorreosChile</span>
                     <span>Registrado</span>
                     <span className="sr-only">Acción</span>
                   </div>
@@ -743,11 +756,13 @@ export function ShipmentGroupBoard({
                           ? findDispatchForPackage(parts, dispatchByOrder, dispatchByContainer)
                           : undefined;
 
+                      const fullCarrierCode = resolveFullCarrierBarcode(pkg, entry.routing);
+
                       return (
                         <div
                           key={pkg.id}
                           className={cn(
-                            'grid grid-cols-1 gap-1.5 px-4 py-2.5 text-xs transition md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.2fr)_128px_40px] md:items-center md:gap-3',
+                            'grid grid-cols-1 gap-1.5 px-4 py-2.5 text-xs transition md:grid-cols-[96px_minmax(0,1.1fr)_minmax(0,1.1fr)_112px_120px_40px] md:items-center md:gap-3',
                             isSlotHighlighted
                               ? 'bg-brand-soft/75'
                               : 'hover:bg-surface-2/65',
@@ -835,6 +850,20 @@ export function ShipmentGroupBoard({
                             {dispatch?.reference ? (
                               <ReferenceGmailLinks reference={dispatch.reference} />
                             ) : null}
+                          </div>
+
+                          {/* Rastreo en línea CorreosChile (26 dígitos continuos) */}
+                          <div className="min-w-0">
+                            {fullCarrierCode ? (
+                              <CorreosTrackingLink
+                                code={fullCarrierCode}
+                                label="Rastrear"
+                                compact
+                                title={`Copiar código de 26 dígitos ${fullCarrierCode} y abrir seguimiento en Correos de Chile`}
+                              />
+                            ) : (
+                              <span className="text-muted/50">—</span>
+                            )}
                           </div>
 
                           {/* Fecha / hora */}

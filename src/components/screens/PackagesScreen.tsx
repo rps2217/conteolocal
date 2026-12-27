@@ -34,6 +34,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
+import { CorreosTrackingLink } from '../CorreosTrackingLink';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { ManifestImportModal } from '../ManifestImportModal';
 import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
@@ -57,6 +58,7 @@ import {
   packageReportCsv,
   packageReportFilename,
   parsePackageBarcode,
+  resolveFullCarrierBarcode,
   resolvePackageParts,
   summarizePackageShipments,
   todayDateLabel,
@@ -1399,13 +1401,21 @@ export function PackagesScreen() {
                       {isOrderOnly ? `Orden ${formatted}` : formatted}
                     </p>
                     {parts.routing && parts.shipment && parts.packageNumber ? (
-                      <p className="mt-0.5 text-xs text-muted">
-                        Encam. <span className="font-mono text-ink/90">{parts.routing}</span> · Envío{' '}
-                        <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
-                        <span className="font-mono font-semibold text-brand-strong dark:text-brand">
-                          {parts.packageNumber}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        <span>
+                          Encam. <span className="font-mono text-ink/90">{parts.routing}</span> · Envío{' '}
+                          <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
+                          <span className="font-mono font-semibold text-brand-strong dark:text-brand">
+                            {parts.packageNumber}
+                          </span>
                         </span>
-                      </p>
+                        <CorreosTrackingLink
+                          code={resolveFullCarrierBarcode(lastScanned)}
+                          label="Rastrear en Correos"
+                          compact
+                          title="Copiar código de 26 dígitos y abrir Correos de Chile"
+                        />
+                      </div>
                     ) : null}
                     {(() => {
                       const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
@@ -1975,13 +1985,21 @@ export function PackagesScreen() {
                           ) : null}
                         </div>
                         {parts.routing && parts.shipment && parts.packageNumber ? (
-                          <p className="mt-0.5 text-xs text-muted">
-                            Encam. <span className="font-mono">{parts.routing}</span> · Envío{' '}
-                            <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
-                            <span className="font-mono font-semibold text-brand-strong dark:text-brand">
-                              {parts.packageNumber}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                            <span>
+                              Encam. <span className="font-mono">{parts.routing}</span> · Envío{' '}
+                              <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
+                              <span className="font-mono font-semibold text-brand-strong dark:text-brand">
+                                {parts.packageNumber}
+                              </span>
                             </span>
-                          </p>
+                            <CorreosTrackingLink
+                              code={resolveFullCarrierBarcode(item)}
+                              label="Rastrear"
+                              compact
+                              title="Copiar código de 26 dígitos y abrir Correos de Chile"
+                            />
+                          </div>
                         ) : null}
                         {(() => {
                           const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;

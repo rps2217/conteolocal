@@ -300,6 +300,70 @@ export function buildGmailSearchUrl(term: string): string {
   return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(term.trim())}`;
 }
 
+/** URL de seguimiento en línea oficial de CorreosChile */
+export const CORREOS_CHILE_TRACKING_URL = 'https://www.correos.cl/seguimiento-en-linea';
+
+/** URL con parámetro para consultar directamente en CorreosChile (si su buscador web lo toma de inmediato) */
+export function buildCorreosTrackingUrl(code?: string): string {
+  if (!code) return CORREOS_CHILE_TRACKING_URL;
+  const clean = code.trim().replace(/[\s+()-]+/g, '');
+  return `${CORREOS_CHILE_TRACKING_URL}?codigos=${encodeURIComponent(clean)}`;
+}
+
+/**
+ * Recompone el código continuo de 26 dígitos de Correos de Chile
+ * (11 dígitos de encaminamiento + 12 dígitos de envío + 3 dígitos de bulto)
+ * sin separadores, espacios ni signos más, listo para pegarse en el rastreo en línea.
+ * Ejemplo: "14012715267770004039665001"
+ */
+export function resolveFullCarrierBarcode(
+  pkg: Pick<PackageScan, 'barcode' | 'routing' | 'shipment' | 'packageNumber'>,
+  fallbackRouting?: string,
+): string {
+  const parts = resolvePackageParts(pkg);
+  const routing = (parts.routing || fallbackRouting || '').replace(/\D+/g, '');
+  const shipment = (parts.shipment || '').replace(/\D+/g, '');
+  const packageNumber = (parts.packageNumber || '').replace(/\D+/g, '').padStart(3, '0');
+
+  if (routing.length === 11 && shipment.length === 12 && packageNumber.length === 3) {
+    return `${routing}${shipment}${packageNumber}`;
+  }
+
+  const rawDigits = (pkg.barcode || '').replace(/\D+/g, '');
+  if (rawDigits.length === 26) {
+    return rawDigits;
+  }
+
+  if (shipment.length === 12) {
+    if (routing.length === 11) {
+      return `${routing}${shipment}${packageNumber}`;
+    }
+    return shipment;
+  }
+
+  return rawDigits || (pkg.barcode ? pkg.barcode.replace(/[\s+()-]+/g, '') : '');
+}
+
+/**
+ * Obtiene el código continuo de 26 dígitos para un bulto faltante dentro de un envío conocido
+ * combinando el encaminamiento del envío, el número de envío y el número de bulto (ej. "003").
+ */
+export function resolveMissingPackageBarcode(
+  entry: Pick<ShipmentSequenceSummary, 'shipment' | 'routing'>,
+  packageNum: number,
+): string {
+  const routing = (entry.routing || '').replace(/\D+/g, '');
+  const shipment = (entry.shipment || '').replace(/\D+/g, '');
+  const pkgNum = formatPackageNumber(packageNum);
+  if (routing.length === 11 && shipment.length === 12) {
+    return `${routing}${shipment}${pkgNum}`;
+  }
+  if (shipment.length === 12) {
+    return shipment;
+  }
+  return `${entry.shipment}${pkgNum}`;
+}
+
 export function formatPackageNumber(num: number): string {
   return String(Math.max(0, Math.floor(num))).padStart(3, '0');
 }
