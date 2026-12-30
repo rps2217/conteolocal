@@ -26,6 +26,7 @@ import { aggregateEvents, formatDelta } from '../../lib/aggregation';
 import { formatDateTime, formatNumber, safeFilename, toCsv, downloadFile } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
+import { useIsDesktopViewport } from '../../lib/useMediaQuery';
 
 type Filter = 'todos' | 'escaneos' | 'ajustes';
 
@@ -69,10 +70,11 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
     });
   }, [events, filter, query]);
 
+  const isDesktop = useIsDesktopViewport();
   const virtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => (typeof window !== 'undefined' && window.innerWidth >= 1024 ? 98 : 78),
+    estimateSize: () => (isDesktop ? 98 : 78),
     overscan: 10,
   });
 

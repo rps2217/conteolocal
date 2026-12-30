@@ -15,7 +15,7 @@ import {
 import { Logo } from './ui/Logo';
 import { SyncPill } from './ui/SyncPill';
 import { Button } from './ui/Button';
-import { useApp, store } from '../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../store/appStore';
 import { go, type Route } from '../lib/router';
 import { cn } from '../lib/cn';
 import { relativeTime } from '../lib/format';
@@ -40,10 +40,10 @@ function initials(name: string): string {
 }
 
 function ThemeToggle() {
-  const { config } = useApp();
+  const theme = useAppSelector((s) => s.config.theme);
   const dark =
-    config.theme === 'dark' ||
-    (config.theme === 'system' &&
+    theme === 'dark' ||
+    (theme === 'system' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);
   return (
@@ -98,8 +98,10 @@ function NavLink({
 
 function MobileNav({ route }: { route: Route }) {
   const sessionActive = route.name === 'session';
-  const { phase, config } = useApp();
-  const syncing = phase === 'syncing';
+  const { syncing, demo } = useAppSelector(
+    (s) => ({ syncing: s.phase === 'syncing', demo: s.config.demo }),
+    shallowEqual,
+  );
   if (sessionActive) return null;
   return (
     <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-2 pt-1.5 shadow-[0_-8px_24px_-18px_rgb(15_23_42/0.35)] backdrop-blur-md lg:hidden" aria-label="Navegación principal">
@@ -146,7 +148,7 @@ function MobileNav({ route }: { route: Route }) {
         <button
           type="button"
           onClick={() => void store.syncNow('manual')}
-          disabled={syncing || config.demo}
+          disabled={syncing || demo}
           className="flex min-h-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold text-muted transition hover:bg-surface-2 hover:text-ink disabled:opacity-50"
           aria-label="Sincronizar"
         >
@@ -171,7 +173,15 @@ export function AppShell({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({
+      config: s.config,
+      phase: s.phase,
+      lastSyncAt: s.lastSyncAt,
+      outboxCount: s.outboxCount,
+    }),
+    shallowEqual,
+  );
   const { config } = state;
   const sessionActive = route.name === 'session';
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);

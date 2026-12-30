@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type {
   AppConfig,
   AppState,
@@ -48,13 +48,9 @@ import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
 import {
   decodeBase64ToBytes,
   normalizeManifestMatchText,
-  parseCorreosManifestPdf,
-} from '../lib/manifestPdf';
+} from '../lib/manifestText';
 import { parseDriveOcrResponse } from '../lib/manifestLocalOcr';
-import {
-  buildDispatchManifestEntry,
-  parseKnopDispatchPdf,
-} from '../lib/knopDispatchPdf';
+import { buildDispatchManifestEntry } from '../lib/knopDispatchShared';
 import {
   buildDispatchByOrderMap,
   formatPackageDateParts,
@@ -1391,6 +1387,7 @@ class AppStore {
           try {
             options.onProgress?.(`Revisando ${att.filename}…`);
             const bytes = decodeBase64ToBytes(att.base64);
+            const { parseCorreosManifestPdf } = await import('../lib/manifestPdf');
             const parsed = await parseCorreosManifestPdf(bytes, {
               source: 'gmail',
               gmailMessageId: att.messageId,
@@ -1790,6 +1787,7 @@ class AppStore {
       const communeOnly = Boolean(options.communeOnly) && !options.ignoreTargetFilter;
 
       const bytes = decodeBase64ToBytes(base64);
+      const { parseCorreosManifestPdf } = await import('../lib/manifestPdf');
       const parsed = await parseCorreosManifestPdf(bytes, {
         source: 'gmail',
         gmailMessageId: item.messageId,
@@ -2160,6 +2158,7 @@ class AppStore {
             try {
               options.onProgress?.(`Leyendo aviso ${att.filename}…`);
               const bytes = decodeBase64ToBytes(att.base64);
+              const { parseKnopDispatchPdf } = await import('../lib/knopDispatchPdf');
               const parsed = await parseKnopDispatchPdf(bytes, { subject: att.subject });
               if (!parsed.isDispatchPdf || !parsed.orderNumber) continue;
 
@@ -2884,6 +2883,42 @@ export const store = new AppStore();
 
 export function useApp(): AppState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+export { shallowEqual } from '../lib/shallowEqual';
+
+/**
+ * Suscripción selectiva al store global para evitar re-renders cuando cambian
+ * ramas no relacionadas del estado (ej. eventos de conteo mientras se pistolean bultos).
+ */
+export function useAppSelector<T>(
+  selector: (state: AppState) => T,
+  equalityFn: (a: T, b: T) => boolean = Object.is,
+): T {
+  const cacheRef = useRef<{ hasValue: boolean; state: AppState | null; value: T }>({
+    hasValue: false,
+    state: null,
+    value: undefined as T,
+  });
+
+  const getSelected = () => {
+    const nextState = store.getSnapshot();
+    const cache = cacheRef.current;
+    if (cache.hasValue && cache.state === nextState) {
+      return cache.value;
+    }
+    const nextValue = selector(nextState);
+    if (cache.hasValue && equalityFn(cache.value, nextValue)) {
+      cache.state = nextState;
+      return cache.value;
+    }
+    cache.hasValue = true;
+    cache.state = nextState;
+    cache.value = nextValue;
+    return nextValue;
+  };
+
+  return useSyncExternalStore(store.subscribe, getSelected, getSelected);
 }
 
 export function getSessionById(state: AppState, id: string | undefined): CountSession | undefined {

@@ -1,7 +1,7 @@
 import type { ManifestShipment, PackageScan } from '../types';
 import { eanCheckDigit, normalizeCode } from './barcode';
 import { safeFilename, toCsv } from './format';
-import { extractOrderNumberFromDispatch, isOrderDispatchManifest } from './knopDispatchPdf';
+import { extractOrderNumberFromDispatch, isOrderDispatchManifest } from './knopDispatchShared';
 
 const WEEKDAYS_ES = [
   'Domingo',

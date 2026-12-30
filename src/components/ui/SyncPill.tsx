@@ -6,7 +6,7 @@ import {
   RefreshCw,
   Wifi,
 } from 'lucide-react';
-import { useApp, store } from '../../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import { cn } from '../../lib/cn';
 
 export function SyncPill({
@@ -16,15 +16,25 @@ export function SyncPill({
   compact?: boolean;
   className?: string;
 }) {
-  const state = useApp();
-  const { phase, outboxCount, config, syncError } = state;
+  const state = useAppSelector(
+    (s) => ({
+      phase: s.phase,
+      outboxCount: s.outboxCount,
+      demo: s.config.demo,
+      syncError: s.syncError,
+      online: s.online,
+      lastSyncAt: s.lastSyncAt,
+    }),
+    shallowEqual,
+  );
+  const { phase, outboxCount, demo, syncError } = state;
   const syncing = phase === 'syncing';
 
   let tone = 'text-muted border-line bg-surface-2';
   let label = 'Listo';
   let icon = <Wifi className="h-3.5 w-3.5" />;
 
-  if (config.demo) {
+  if (demo) {
     tone = 'text-info border-info/25 bg-info-soft';
     label = 'Demo';
     icon = <FlaskConical className="h-3.5 w-3.5" />;

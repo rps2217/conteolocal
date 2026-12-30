@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ChevronDown,
   ChevronUp,
-  Cloud,
   Copy,
   Download,
   FileText,
@@ -14,7 +12,6 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
-  Trash2,
 } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
@@ -22,13 +19,14 @@ import { Badge } from './ui/Badge';
 import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
 import { ReferenceGmailLinks } from './ReferenceGmailLinks';
+import { KnopDispatchTable } from './manifest/KnopDispatchTable';
+import { ManifestBatchList, type ManifestGroup } from './manifest/ManifestBatchList';
 import { useApp, store } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
 import {
   decodeBase64ToBytes,
   matchesManifestTarget,
-  parseCorreosManifestPdf,
-} from '../lib/manifestPdf';
+} from '../lib/manifestText';
 import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
@@ -36,13 +34,10 @@ import {
 } from '../lib/storage';
 import {
   buildDispatchManifestEntry,
-  extractOrderNumberFromDispatch,
   isOrderDispatchManifest,
-  parseKnopDispatchPdf,
-} from '../lib/knopDispatchPdf';
+} from '../lib/knopDispatchShared';
 import {
   buildDispatchByOrderMap,
-  formatContainerDisplay,
   resolvePackageParts,
 } from '../lib/packages';
 import { canDeleteSession } from '../lib/permissions';
@@ -57,16 +52,6 @@ interface ManifestImportModalProps {
   onClose: () => void;
   scannedShipments: Set<string>;
   onSelectShipment?: (shipment: string) => void;
-}
-
-interface ManifestGroup {
-  manifestNumber: string;
-  manifestDate: string;
-  source: ManifestShipment['source'];
-  importedAt: number;
-  items: ManifestShipment[];
-  totalExpectedPackages: number;
-  matchedCount: number;
 }
 
 interface EmailAnalysisState {
@@ -881,6 +866,7 @@ export function ManifestImportModal({
           const bytes = await file.arrayBuffer();
           const uint8 = new Uint8Array(bytes);
           // Detectar primero si el PDF es un "Aviso de despacho de la orden Nro." de Laboratorios Knop
+          const { parseKnopDispatchPdf } = await import('../lib/knopDispatchPdf');
           const dispatchParsed = await parseKnopDispatchPdf(uint8);
           if (dispatchParsed.isDispatchPdf && dispatchParsed.orderNumber) {
             const dispatchEntry = buildDispatchManifestEntry(dispatchParsed, {
@@ -896,6 +882,7 @@ export function ManifestImportModal({
 
           const recipientFilter = filterLocalOnly ? config.manifestFilterRecipient : '';
           const communeFilter = filterLocalOnly ? config.manifestFilterCommune : '';
+          const { parseCorreosManifestPdf } = await import('../lib/manifestPdf');
           const parsed = await parseCorreosManifestPdf(uint8, {
             source: 'pdf',
             filename: file.name,
@@ -1725,251 +1712,29 @@ export function ManifestImportModal({
           </div>
         ) : null}
 
-        {/* Listado de manifiestos cargados */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-                Manifiestos cargados ({formatNumber(groupedManifests.length)})
-              </h3>
-              {activeRecipientFilter || activeCommuneFilter ? (
-                <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                  Solo: {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
-                </span>
-              ) : null}
-            </div>
-            {!config.demo && config.apiUrl ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                loading={syncingSheets}
-                disabled={!state.online || syncingGmail || parsingPdf}
-                onClick={() => void handleSyncSheets()}
-                icon={<Cloud className="h-3.5 w-3.5" />}
-              >
-                Sincronizar Sheets
-              </Button>
-            ) : null}
-          </div>
+        <ManifestBatchList
+          groups={groupedManifests}
+          expandedManifest={expandedManifest}
+          onToggleExpand={setExpandedManifest}
+          activeRecipientFilter={activeRecipientFilter}
+          activeCommuneFilter={activeCommuneFilter}
+          canDelete={canDelete}
+          showSyncSheets={Boolean(!config.demo && config.apiUrl)}
+          syncingSheets={syncingSheets}
+          syncSheetsDisabled={!state.online || syncingGmail || parsingPdf}
+          scannedShipments={scannedShipments}
+          onSyncSheets={() => void handleSyncSheets()}
+          onDeleteManifest={(group) => void deleteManifest(group)}
+          onCopyReference={(ref) => void copyReferenceText(ref)}
+          onSelectShipment={onSelectShipment}
+          onCloseModal={onClose}
+        />
 
-          {groupedManifests.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-line bg-surface-2/40 px-4 py-7 text-center">
-              <AlertTriangle className="mx-auto h-6 w-6 text-muted" />
-              <p className="mt-2 text-sm font-semibold text-ink">
-                Aún no hay manifiestos cargados
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                Sube un archivo PDF manualmente o activa el conector opcional de Gmail para cruzar
-                automáticamente cada envío con su local, comuna y referencia.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
-              {groupedManifests.map((group) => {
-                const isExpanded = expandedManifest === group.manifestNumber;
-                return (
-                  <div key={group.manifestNumber} className="p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedManifest(isExpanded ? null : group.manifestNumber)
-                        }
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-ink">
-                            {group.manifestNumber}
-                          </span>
-                          <Badge tone={group.source === 'gmail' ? 'info' : 'neutral'}>
-                            {group.source === 'gmail' ? 'Gmail' : 'PDF'}
-                          </Badge>
-                          {group.matchedCount > 0 ? (
-                            <Badge tone="success">
-                              {group.matchedCount}/{group.items.length} pistoleados
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <p className="mt-1 text-xs text-muted">
-                          {group.manifestDate ? `${group.manifestDate} · ` : ''}
-                          {formatNumber(group.items.length)} envíos ·{' '}
-                          {formatNumber(group.totalExpectedPackages)} bultos totales · Cargado{' '}
-                          {formatDateTime(group.importedAt)}
-                        </p>
-                      </button>
-
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setExpandedManifest(isExpanded ? null : group.manifestNumber)
-                          }
-                          icon={
-                            isExpanded ? (
-                              <ChevronUp className="h-4 w-4" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4" />
-                            )
-                          }
-                        >
-                          {isExpanded ? 'Ocultar' : 'Ver detalle'}
-                        </Button>
-                        {canDelete ? (
-                          <button
-                            type="button"
-                            onClick={() => void deleteManifest(group)}
-                            aria-label={`Eliminar manifiesto ${group.manifestNumber}`}
-                            title="Eliminar manifiesto"
-                            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-line bg-surface-2 text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {isExpanded ? (
-                      <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-surface-2/40">
-                        <table className="w-full min-w-[540px] border-collapse text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-line bg-surface-2 text-[11px] font-bold uppercase tracking-wide text-muted">
-                              <th className="px-3 py-2">N°</th>
-                              <th className="px-3 py-2">Destinatario</th>
-                              <th className="px-3 py-2">Comuna</th>
-                              <th className="px-3 py-2">Referencia</th>
-                              <th className="px-3 py-2">Seguimiento</th>
-                              <th className="px-3 py-2 text-right">Bultos</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-line/70">
-                            {group.items.map((item) => {
-                              const scanned = scannedShipments.has(item.shipment);
-                              return (
-                                <tr
-                                  key={item.id}
-                                  onClick={() => {
-                                    if (scanned && onSelectShipment) {
-                                      onSelectShipment(item.shipment);
-                                      onClose();
-                                    }
-                                  }}
-                                  className={cn(
-                                    scanned && 'bg-success-soft/45',
-                                    scanned && onSelectShipment && 'cursor-pointer hover:bg-success-soft/75',
-                                  )}
-                                >
-                                  <td className="tabular px-3 py-2 text-muted">
-                                    {item.rowNumber ?? '—'}
-                                  </td>
-                                  <td className="px-3 py-2 font-semibold text-ink">
-                                    {item.recipient}
-                                  </td>
-                                  <td className="px-3 py-2 text-muted">{item.commune || '—'}</td>
-                                  <td className="px-3 py-2 font-mono text-ink/90">
-                                    {item.reference ? (
-                                      <span className="inline-flex items-center gap-1.5">
-                                        <span>{item.reference}</span>
-                                        <button
-                                          type="button"
-                                          onClick={(event) => {
-                                            event.stopPropagation();
-                                            void copyReferenceText(item.reference!);
-                                          }}
-                                          aria-label={`Copiar referencia ${item.reference}`}
-                                          title="Copiar referencia para buscar la guía en Gmail"
-                                          className="inline-flex items-center justify-center rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-brand"
-                                        >
-                                          <Copy className="h-3 w-3" />
-                                        </button>
-                                      </span>
-                                    ) : (
-                                      '—'
-                                    )}
-                                  </td>
-                                  <td className="px-3 py-2 font-mono font-bold text-ink">
-                                    {item.shipment}
-                                  </td>
-                                  <td className="tabular px-3 py-2 text-right font-bold text-ink">
-                                    {formatNumber(item.expectedPackages)}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Órdenes de despacho Knop y facturas vinculadas (aclientes@knop.cl) */}
-        {dispatchEntries.length > 0 ? (
-          <div className="space-y-2">
-            <h3 className="px-0.5 text-xs font-bold uppercase tracking-wide text-muted">
-              Órdenes / Facturas Knop ({formatNumber(dispatchEntries.length)})
-            </h3>
-            <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
-              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-line bg-surface-2 text-[11px] font-bold uppercase tracking-wide text-muted">
-                    <th className="px-3 py-2">Orden</th>
-                    <th className="px-3 py-2">Factura/s</th>
-                    <th className="px-3 py-2">Local</th>
-                    <th className="px-3 py-2">Contenedor</th>
-                    <th className="px-3 py-2">Fecha</th>
-                    {canDelete ? <th className="px-3 py-2 text-right" /> : null}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line/70">
-                  {dispatchEntries.map((entry) => {
-                    const orderNumber = extractOrderNumberFromDispatch(entry);
-                    return (
-                      <tr key={entry.id}>
-                        <td className="px-3 py-2 font-mono font-bold text-ink">
-                          {orderNumber || entry.manifestNumber}
-                        </td>
-                        <td className="px-3 py-2">
-                          {entry.reference ? (
-                            <div className="space-y-1">
-                              <span className="font-mono font-bold text-success">
-                                {entry.reference}
-                              </span>
-                              <ReferenceGmailLinks reference={entry.reference} />
-                            </div>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-ink">{entry.recipient}</td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-muted whitespace-nowrap">
-                          {entry.communeOrigin ? formatContainerDisplay(entry.communeOrigin) : '—'}
-                        </td>
-                        <td className="px-3 py-2 text-muted">{entry.manifestDate || '—'}</td>
-                        {canDelete ? (
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => void store.deleteManifestBatch(entry.manifestNumber)}
-                              aria-label={`Eliminar orden ${orderNumber}`}
-                              className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        ) : null}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
+        <KnopDispatchTable
+          entries={dispatchEntries}
+          canDelete={canDelete}
+          onDelete={(manifestNumber) => void store.deleteManifestBatch(manifestNumber)}
+        />
       </div>
     </Modal>
   );

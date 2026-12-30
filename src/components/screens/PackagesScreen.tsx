@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowUp,
   Barcode,
   Calendar,
@@ -12,18 +11,12 @@ import {
   Download,
   FileText,
   FlaskConical,
-  Hash,
   Keyboard,
   LayoutGrid,
-  Link2,
   List,
-  MapPin,
   PackageCheck,
   Printer,
-  RotateCcw,
   ShieldCheck,
-  Trash2,
-  Unlink,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
 import { Button } from '../ui/Button';
@@ -33,18 +26,27 @@ import { SearchInput } from '../ui/SearchInput';
 import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
-import { CorreosTrackingLink } from '../CorreosTrackingLink';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
-import { ManifestImportModal } from '../ManifestImportModal';
-import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
+import { DailySummaryList } from '../packages/DailySummaryList';
+import { LastScannedCard } from '../packages/LastScannedCard';
+import { PackageListView, type PackageListSort } from '../packages/PackageListView';
 import {
   ShipmentGroupBoard,
   classifyShipmentState,
   type ShipmentStatusFilter,
 } from '../ShipmentGroupBoard';
-import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
-import { useApp, store } from '../../store/appStore';
+
+const ManifestImportModal = lazy(() =>
+  import('../ManifestImportModal').then((m) => ({ default: m.ManifestImportModal })),
+);
+const ThermalShipmentReceiptModal = lazy(() =>
+  import('../ThermalShipmentReceiptModal').then((m) => ({
+    default: m.ThermalShipmentReceiptModal,
+  })),
+);
+import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import { cn } from '../../lib/cn';
+import { useIsTouchDevice } from '../../lib/useMediaQuery';
 import { feedback } from '../../lib/feedback';
 import { downloadFile, formatNumber } from '../../lib/format';
 import {
@@ -60,7 +62,6 @@ import {
   packageReportCsv,
   packageReportFilename,
   parsePackageBarcode,
-  resolveFullCarrierBarcode,
   resolvePackageParts,
   summarizePackageShipments,
   todayDateLabel,
@@ -72,15 +73,20 @@ import type { PackageScan } from '../../types';
 const CONTAINER_PAIRING_WINDOW_MS = 3 * 60_000;
 
 type InputSource = 'camera' | 'pda';
-type PackageListSort = 'asc' | 'package' | 'desc';
 
 export function PackagesScreen() {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({
+      config: s.config,
+      packages: s.packages,
+      manifests: s.manifests,
+    }),
+    shallowEqual,
+  );
   const confirm = useConfirm();
   const { config } = state;
   const inputRef = useRef<HTMLInputElement>(null);
-  const isTouchDevice =
-    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const isTouchDevice = useIsTouchDevice();
 
   const [inputSource, setInputSource] = useState<InputSource>(() =>
     isTouchDevice ? 'camera' : 'pda',
@@ -1077,141 +1083,15 @@ export function PackagesScreen() {
 
           {/* Resumen rápido de último pistoleo */}
           {lastScanned ? (
-            (() => {
-              const parts = resolvePackageParts(lastScanned);
-              const parsedMain = parsePackageBarcode(lastScanned.barcode);
-              const formatted = parsedMain.formatted || lastScanned.barcode;
-              const isContainerOnly = parsedMain.kind === 'container' && !parts.shipment;
-              const isOrderOnly = parsedMain.kind === 'order' && !parts.shipment && !parts.containerCode;
-              return (
-                <div className="flex items-start justify-between gap-3 rounded-2xl border border-brand/30 bg-surface px-3.5 py-2.5 shadow-2xs">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      {isContainerOnly
-                        ? 'Último contenedor leído'
-                        : isOrderOnly
-                          ? 'Última orden leída'
-                          : 'Último bulto leído'}
-                    </p>
-                    <p className="mt-0.5 break-words font-mono text-sm font-bold text-ink sm:text-base">
-                      {isOrderOnly ? `Orden ${formatted}` : formatted}
-                    </p>
-                    {parts.routing && parts.shipment && parts.packageNumber ? (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                        <span>
-                          Encam. <span className="font-mono text-ink/90">{parts.routing}</span> · Envío{' '}
-                          <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
-                          <span className="font-mono font-semibold text-brand-strong dark:text-brand">
-                            {parts.packageNumber}
-                          </span>
-                        </span>
-                        <CorreosTrackingLink
-                          code={resolveFullCarrierBarcode(lastScanned)}
-                          label="Rastrear en Correos"
-                          compact
-                          title="Copiar código de 26 dígitos y abrir Correos de Chile"
-                        />
-                      </div>
-                    ) : null}
-                    {(() => {
-                      const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
-                      if (!mf) return null;
-                      return (
-                        <div className="mt-0.5 space-y-1">
-                          <p className="flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
-                            <MapPin className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">
-                              {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </span>
-                          </p>
-                          {mf.reference ? <ReferenceGmailLinks reference={mf.reference} /> : null}
-                        </div>
-                      );
-                    })()}
-                    {parts.containerCode && !isContainerOnly ? (
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
-                        <span className="inline-flex items-center gap-1 font-medium text-ink">
-                          <Link2 className="h-3.5 w-3.5 shrink-0 text-brand" />
-                          Contenedor{' '}
-                          <span className="font-mono font-semibold">
-                            {formatContainerDisplay(parts.containerCode)}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void unlinkContainer(lastScanned)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                          title="Quitar vínculo con este contenedor"
-                        >
-                          <Unlink className="h-3 w-3" />
-                          Desvincular
-                        </button>
-                      </div>
-                    ) : isContainerOnly ? (
-                      <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
-                        <Link2 className="h-3.5 w-3.5 shrink-0" />
-                        Contenedor Knop · escanea etiqueta de transporte u orden para vincular
-                      </p>
-                    ) : null}
-                    {parts.orderNumber && !isOrderOnly ? (() => {
-                      const dispatch = findDispatchForPackage(
-                        parts,
-                        dispatchByOrder,
-                        dispatchByContainer,
-                      );
-                      return (
-                        <div className="mt-0.5 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                            <span className="inline-flex items-center gap-1 font-medium text-ink">
-                              <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
-                              Orden <span className="font-mono font-semibold">{parts.orderNumber}</span>
-                            </span>
-                            {dispatch?.reference ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-success">
-                                · Factura{' '}
-                                <span className="font-mono font-bold">{dispatch.reference}</span>
-                              </span>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void unlinkOrder(lastScanned)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                              title="Quitar vínculo con esta orden"
-                            >
-                              <Unlink className="h-3 w-3" />
-                              Desvincular
-                            </button>
-                          </div>
-                          {dispatch?.reference ? (
-                            <ReferenceGmailLinks reference={dispatch.reference} />
-                          ) : null}
-                        </div>
-                      );
-                    })() : isOrderOnly ? (
-                      <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
-                        <Hash className="h-3.5 w-3.5 shrink-0" />
-                        Orden de Despacho Knop · escanea contenedor o envío para vincular
-                      </p>
-                    ) : null}
-                    <p className="mt-0.5 truncate text-xs text-muted">
-                      {lastScanned.dayLabel} · {lastScanned.dateLabel} · {lastScanned.timeLabel}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void removeScan(lastScanned, true)}
-                    aria-label="Deshacer último bulto"
-                    title="Anular última lectura"
-                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Deshacer
-                  </button>
-                </div>
-              );
-            })()
+            <LastScannedCard
+              item={lastScanned}
+              manifestByShipment={manifestByShipment}
+              dispatchByOrder={dispatchByOrder}
+              dispatchByContainer={dispatchByContainer}
+              onUndo={(item) => void removeScan(item, true)}
+              onUnlinkContainer={(item) => void unlinkContainer(item)}
+              onUnlinkOrder={(item) => void unlinkOrder(item)}
+            />
           ) : null}
 
           {/* Controles compactos fijos en la columna izquierda de escritorio */}
@@ -1235,77 +1115,17 @@ export function PackagesScreen() {
 
             {dailySummary.length > 0 ? (
               <Card className="overflow-hidden">
-                <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-                  <span className="text-xs font-semibold text-muted">
-                    Totales por día
-                  </span>
-                  <div className="flex items-center gap-3">
-                    {dateFilter !== 'all' ? (
-                      <button
-                        type="button"
-                        onClick={() => setDateFilter('all')}
-                        className="text-xs font-semibold text-brand hover:underline"
-                      >
-                        Ver todos
-                      </button>
-                    ) : null}
-                    {dailySummary.length > 4 ? (
-                      <button
-                        type="button"
-                        onClick={() => setSummaryExpanded((prev) => !prev)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
-                      >
-                        <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
-                        {summaryExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="divide-y divide-line">
-                  {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
-                    const selected = dateFilter === entry.dateLabel;
-                    return (
-                      <div
-                        key={entry.dateLabel}
-                        className={cn(
-                          'flex min-h-[40px] items-center justify-between gap-2 pl-4 pr-2 py-1 text-xs transition',
-                          selected
-                            ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
-                            : 'text-ink hover:bg-surface-2/60',
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setDateFilter(entry.dateLabel)}
-                          className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left"
-                        >
-                          <span className="truncate">
-                            {entry.dateLabel === today ? 'Hoy · ' : ''}
-                            {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
-                          </span>
-                          <span className="tabular shrink-0 font-bold">
-                            {formatNumber(entry.count)}
-                          </span>
-                        </button>
-                        {canDeleteBatch ? (
-                          <button
-                            type="button"
-                            onClick={() => void removeDayBatch(entry)}
-                            aria-label={`Eliminar bultos del ${entry.dateLabel}`}
-                            title="Eliminar todas las lecturas de este día"
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+                <DailySummaryList
+                  dailySummary={dailySummary}
+                  dateFilter={dateFilter}
+                  today={today}
+                  summaryExpanded={summaryExpanded}
+                  canDeleteBatch={canDeleteBatch}
+                  variant="desktop"
+                  onToggleExpanded={() => setSummaryExpanded((prev) => !prev)}
+                  onSelectDate={setDateFilter}
+                  onRemoveDayBatch={(entry) => void removeDayBatch(entry)}
+                />
               </Card>
             ) : null}
           </div>
@@ -1459,84 +1279,20 @@ export function PackagesScreen() {
                     }
                   />
                 </div>
-                {dailySummary.length > 0 ? (
-                  <div>
-                    <div className="flex items-center justify-between bg-surface-2/40 px-4 py-2">
-                      <span className="text-[11px] font-semibold text-muted">
-                        Totales por día
-                      </span>
-                      <div className="flex items-center gap-3">
-                        {dateFilter !== 'all' ? (
-                          <button
-                            type="button"
-                            onClick={() => setDateFilter('all')}
-                            className="text-xs font-semibold text-brand hover:underline"
-                          >
-                            Ver todos
-                          </button>
-                        ) : null}
-                        {dailySummary.length > 4 ? (
-                          <button
-                            type="button"
-                            onClick={() => setSummaryExpanded((prev) => !prev)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
-                          >
-                            <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
-                            {summaryExpanded ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="divide-y divide-line">
-                      {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
-                        const selected = dateFilter === entry.dateLabel;
-                        return (
-                          <div
-                            key={entry.dateLabel}
-                            className={cn(
-                              'flex min-h-[44px] items-center justify-between gap-2 pl-4 pr-2.5 py-1.5 text-sm transition',
-                              selected
-                                ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
-                                : 'text-ink hover:bg-surface-2/60',
-                            )}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDateFilter(entry.dateLabel);
-                                setMobileOptionsOpen(false);
-                              }}
-                              className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1 text-left"
-                            >
-                              <span className="truncate">
-                                {entry.dateLabel === today ? 'Hoy · ' : ''}
-                                {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
-                              </span>
-                              <span className="tabular shrink-0 font-bold">
-                                {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
-                              </span>
-                            </button>
-                            {canDeleteBatch ? (
-                              <button
-                                type="button"
-                                onClick={() => void removeDayBatch(entry)}
-                                aria-label={`Eliminar bultos del ${entry.dateLabel}`}
-                                title="Eliminar todas las lecturas de este día"
-                                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
+                <DailySummaryList
+                  dailySummary={dailySummary}
+                  dateFilter={dateFilter}
+                  today={today}
+                  summaryExpanded={summaryExpanded}
+                  canDeleteBatch={canDeleteBatch}
+                  variant="mobile"
+                  onToggleExpanded={() => setSummaryExpanded((prev) => !prev)}
+                  onSelectDate={(date) => {
+                    setDateFilter(date);
+                    if (date !== 'all') setMobileOptionsOpen(false);
+                  }}
+                  onRemoveDayBatch={(entry) => void removeDayBatch(entry)}
+                />
               </div>
             ) : null}
           </Card>
@@ -1674,217 +1430,52 @@ export function PackagesScreen() {
               onUnlinkOrder={(item) => void unlinkOrder(item)}
             />
           ) : (
-            <Card className="overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-xs text-muted">
-                <span className="font-semibold uppercase tracking-wide">
-                  Lecturas ({formatNumber(filteredPackages.length)})
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={cycleListSort}
-                    aria-label="Cambiar orden de lecturas"
-                    title="Alternar orden: menor a mayor (#), por N° de bulto (001→) o más reciente"
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-xs font-semibold text-ink transition hover:border-brand/40 hover:text-brand-strong dark:hover:text-brand"
-                  >
-                    {listSort === 'desc' ? (
-                      <ArrowDown className="h-3.5 w-3.5 text-brand" />
-                    ) : (
-                      <ArrowUp className="h-3.5 w-3.5 text-brand" />
-                    )}
-                    <span>
-                      {listSort === 'asc'
-                        ? 'Menor a mayor'
-                        : listSort === 'package'
-                          ? 'Bulto 001→'
-                          : 'Más reciente'}
-                    </span>
-                  </button>
-                  {canDeleteBatch && filteredPackages.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => void removeFilteredBatch()}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger transition hover:bg-danger-soft"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Eliminar lote ({formatNumber(filteredPackages.length)})
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div className="divide-y divide-line">
-                {filteredPackages.map((item) => {
-                  const meta = orderedByDay.get(item.id);
-                  const parts = resolvePackageParts(item);
-                  const parsedMain = parsePackageBarcode(item.barcode);
-                  const formatted = parsedMain.formatted || item.barcode;
-                  const isContainerOnly = parsedMain.kind === 'container' && !parts.shipment;
-                  const isOrderOnly = parsedMain.kind === 'order' && !parts.shipment && !parts.containerCode;
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-surface-2/60"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="tabular text-xs font-bold text-brand-strong dark:text-brand">
-                            #{meta?.indexInDay ?? 1}
-                          </span>
-                          <span className="break-words font-mono text-sm font-bold text-ink sm:text-base">
-                            {isOrderOnly ? `Orden ${formatted}` : formatted}
-                          </span>
-                          {meta?.duplicateInDay ? (
-                            <span className="text-xs font-semibold text-warning">
-                              · Repetido
-                            </span>
-                          ) : null}
-                        </div>
-                        {parts.routing && parts.shipment && parts.packageNumber ? (
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                            <span>
-                              Encam. <span className="font-mono">{parts.routing}</span> · Envío{' '}
-                              <span className="font-mono font-semibold text-ink">{parts.shipment}</span> · Bulto{' '}
-                              <span className="font-mono font-semibold text-brand-strong dark:text-brand">
-                                {parts.packageNumber}
-                              </span>
-                            </span>
-                            <CorreosTrackingLink
-                              code={resolveFullCarrierBarcode(item)}
-                              label="Rastrear"
-                              compact
-                              title="Copiar código de 26 dígitos y abrir Correos de Chile"
-                            />
-                          </div>
-                        ) : null}
-                        {(() => {
-                          const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
-                          if (!mf) return null;
-                          return (
-                            <div className="mt-0.5 space-y-1">
-                              <p className="flex items-center gap-1 text-xs font-semibold text-brand-strong dark:text-brand">
-                                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                                <span className="truncate">
-                                  {[mf.recipient, mf.commune, mf.reference ? `Ref. ${mf.reference}` : '']
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </span>
-                              </p>
-                              {mf.reference ? <ReferenceGmailLinks reference={mf.reference} /> : null}
-                            </div>
-                          );
-                        })()}
-                        {parts.containerCode && !isContainerOnly ? (
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                            <span className="inline-flex items-center gap-1">
-                              <Link2 className="h-3.5 w-3.5 shrink-0 text-brand" />
-                              Contenedor{' '}
-                              <span className="font-mono font-semibold text-ink">
-                                {formatContainerDisplay(parts.containerCode)}
-                              </span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void unlinkContainer(item)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                              title="Desvincular este contenedor"
-                            >
-                              <Unlink className="h-3 w-3" />
-                              Desvincular
-                            </button>
-                          </div>
-                        ) : isContainerOnly ? (
-                          <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-info">
-                            <Link2 className="h-3.5 w-3.5 shrink-0" />
-                            Contenedor Knop · SSCC válido
-                          </p>
-                        ) : null}
-                        {parts.orderNumber && !isOrderOnly ? (() => {
-                          const dispatch = findDispatchForPackage(
-                            parts,
-                            dispatchByOrder,
-                            dispatchByContainer,
-                          );
-                          return (
-                            <div className="mt-0.5 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                                <span className="inline-flex items-center gap-1">
-                                  <Hash className="h-3.5 w-3.5 shrink-0 text-brand" />
-                                  Orden{' '}
-                                  <span className="font-mono font-semibold text-ink">
-                                    {parts.orderNumber}
-                                  </span>
-                                </span>
-                                {dispatch?.reference ? (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-success">
-                                    · Factura{' '}
-                                    <span className="font-mono font-bold">
-                                      {dispatch.reference}
-                                    </span>
-                                  </span>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => void unlinkOrder(item)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted underline-offset-2 hover:text-danger hover:underline"
-                                  title="Desvincular esta orden"
-                                >
-                                  <Unlink className="h-3 w-3" />
-                                  Desvincular
-                                </button>
-                              </div>
-                              {dispatch?.reference ? (
-                                <ReferenceGmailLinks reference={dispatch.reference} />
-                              ) : null}
-                            </div>
-                          );
-                        })() : isOrderOnly ? (
-                          <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-info">
-                            <Hash className="h-3.5 w-3.5 shrink-0" />
-                            Orden de Despacho Knop · escanea contenedor o envío
-                          </p>
-                        ) : null}
-                        <p className="mt-0.5 truncate text-xs text-muted">
-                          {item.dayLabel} · {item.dateLabel} · {item.timeLabel}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void removeScan(item)}
-                        aria-label={`Anular bulto ${formatted}`}
-                        title="Anular lectura"
-                        className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
+            <PackageListView
+              items={filteredPackages}
+              orderedByDay={orderedByDay}
+              manifestByShipment={manifestByShipment}
+              dispatchByOrder={dispatchByOrder}
+              dispatchByContainer={dispatchByContainer}
+              listSort={listSort}
+              canDeleteBatch={canDeleteBatch}
+              onCycleSort={cycleListSort}
+              onRemoveFilteredBatch={() => void removeFilteredBatch()}
+              onRemoveScan={(item) => void removeScan(item)}
+              onUnlinkContainer={(item) => void unlinkContainer(item)}
+              onUnlinkOrder={(item) => void unlinkOrder(item)}
+            />
           )}
         </div>
       </div>
 
-      <ThermalShipmentReceiptModal
-        open={printModalOpen}
-        onClose={() => setPrintModalOpen(false)}
-        packages={livePackages}
-        summaries={allShipmentSummaries}
-        selectedShipments={validSelectedShipments}
-        onChangeSelected={setSelectedShipments}
-        operatorName={config.userName}
-        deviceName={config.deviceName}
-      />
+      {printModalOpen ? (
+        <Suspense fallback={null}>
+          <ThermalShipmentReceiptModal
+            open={printModalOpen}
+            onClose={() => setPrintModalOpen(false)}
+            packages={livePackages}
+            summaries={allShipmentSummaries}
+            selectedShipments={validSelectedShipments}
+            onChangeSelected={setSelectedShipments}
+            operatorName={config.userName}
+            deviceName={config.deviceName}
+          />
+        </Suspense>
+      ) : null}
 
-      <ManifestImportModal
-        open={manifestModalOpen}
-        onClose={() => setManifestModalOpen(false)}
-        scannedShipments={scannedShipmentsSet}
-        onSelectShipment={(shipment) => {
-          setQuery(shipment);
-          setDateFilter('all');
-        }}
-      />
+      {manifestModalOpen ? (
+        <Suspense fallback={null}>
+          <ManifestImportModal
+            open={manifestModalOpen}
+            onClose={() => setManifestModalOpen(false)}
+            scannedShipments={scannedShipmentsSet}
+            onSelectShipment={(shipment) => {
+              setQuery(shipment);
+              setDateFilter('all');
+            }}
+          />
+        </Suspense>
+      ) : null}
     </AppShell>
   );
 }

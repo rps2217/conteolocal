@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
-import { useApp, store } from './store/appStore';
+import { shallowEqual, store, useAppSelector } from './store/appStore';
 import { useRoute, go } from './lib/router';
 import { AppShell } from './components/AppShell';
 import { SessionShell } from './components/SessionShell';
@@ -81,11 +81,10 @@ function Splash() {
 }
 
 function SessionScreen({ sessionId }: { sessionId: string }) {
-  const state = useApp();
-  const route = useRoute();
-  const session = state.sessions.find(
-    (item) => item.id === sessionId && !item.deletedAt,
+  const session = useAppSelector((s) =>
+    s.sessions.find((item) => item.id === sessionId && !item.deletedAt),
   );
+  const route = useRoute();
   const tab = route.name === 'session' ? route.tab : 'count';
 
   if (!session) {
@@ -123,7 +122,10 @@ function SessionScreen({ sessionId }: { sessionId: string }) {
 }
 
 export default function App() {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({ ready: s.ready, config: s.config }),
+    shallowEqual,
+  );
   const route = useRoute();
   const [deviceUnlocked, setDeviceUnlocked] = useState<boolean>(isDeviceUnlocked);
 

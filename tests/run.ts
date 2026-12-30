@@ -57,6 +57,13 @@ import {
   isOrderDispatchManifest,
   parseKnopDispatchPdf,
 } from '../src/lib/knopDispatchPdf';
+import { extractOrderNumberFromDispatch } from '../src/lib/knopDispatchShared';
+import {
+  decodeBase64ToBytes,
+  matchesFilterField,
+  normalizeManifestMatchText,
+} from '../src/lib/manifestText';
+import { shallowEqual } from '../src/lib/shallowEqual';
 import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
@@ -1432,6 +1439,98 @@ async function runAsyncSuites(): Promise<void> {
       buildGmailDispatchQuery([]),
       'from:aclientes@knop.cl "Aviso de despacho de la orden Nro." has:attachment filename:pdf',
     );
+  });
+
+  test('manifestText: decodifica base64, normaliza texto y filtra por destinatario/comuna', () => {
+    const encoded = `data:application/pdf;base64, ${Buffer.from('PDF-123').toString('base64')}\n`;
+    const bytes = decodeBase64ToBytes(encoded);
+    assert.equal(Buffer.from(bytes).toString('utf8'), 'PDF-123');
+
+    assert.equal(normalizeManifestMatchText('  Farmácias_Knop, Local-121. '), 'farmacias knop local 121');
+    assert.equal(matchesFilterField('FARMACIA KNOP 121', 'Farmacias Knop Local 121'), true);
+    assert.equal(matchesFilterField('FARMACIA KNOP 121', 'Knop 122'), false);
+    assert.equal(matchesFilterField('Antofagasta, II Región', 'antofagasta'), true);
+    assert.equal(matchesFilterField('', 'antofagasta'), false);
+    assert.equal(matchesFilterField('Cualquier valor', ''), true);
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIA KNOP 121', commune: 'Antofagasta' },
+        'Farmacias Knop Local 121',
+        'antofagasta',
+      ),
+      true,
+    );
+    assert.equal(
+      matchesManifestTarget(
+        { recipient: 'FARMACIA KNOP 121', commune: 'Calama' },
+        'Farmacias Knop Local 121',
+        'antofagasta',
+      ),
+      false,
+    );
+  });
+
+  test('knopDispatchShared: extrae número de orden y omite entradas sin orderNumber', () => {
+    assert.equal(
+      extractOrderNumberFromDispatch({ id: 'ord_999', manifestNumber: 'ORD-257118', shipment: '' }),
+      '257118',
+    );
+    assert.equal(
+      extractOrderNumberFromDispatch({ id: 'ord_257120', manifestNumber: '', shipment: '' }),
+      '257120',
+    );
+    assert.equal(
+      extractOrderNumberFromDispatch({ id: 'invalid', manifestNumber: 'ORD-abc', shipment: '' }),
+      '',
+    );
+
+    const emptyEntry = buildDispatchManifestEntry(
+      {
+        isDispatchPdf: true,
+        orderNumber: '',
+        erpCode: '',
+        dispatchDate: '',
+        invoices: [],
+        recipient: '',
+        commune: '',
+        containerCodes: [],
+        textSample: '',
+      },
+      { source: 'manual' },
+    );
+    assert.equal(emptyEntry, null);
+
+    const built = buildDispatchManifestEntry(
+      {
+        isDispatchPdf: true,
+        orderNumber: '257125',
+        erpCode: '499482',
+        dispatchDate: '20-12-2026',
+        invoices: ['554411', '554412'],
+        recipient: '',
+        commune: 'ANTOFAGASTA',
+        containerCodes: ['678025500004190665'],
+        textSample: '',
+      },
+      { source: 'manual', importedAt: 12345 },
+    );
+    assert.ok(built);
+    assert.equal(built!.id, 'ord_257125');
+    assert.equal(built!.manifestNumber, 'ORD-257125');
+    assert.equal(built!.recipient, 'FK LOCAL 121');
+    assert.equal(built!.importedAt, 12345);
+    assert.equal(built!.reference, '554411, 554412');
+    assert.equal(isOrderDispatchManifest(built!), true);
+  });
+
+  test('shallowEqual: compara objetos planos correctamente incluyendo NaN', () => {
+    const shared = { a: 1, b: 'x' };
+    assert.equal(shallowEqual(shared, shared), true);
+    assert.equal(shallowEqual({ a: 1, b: 'x' }, { a: 1, b: 'x' }), true);
+    assert.equal(shallowEqual({ a: Number.NaN }, { a: Number.NaN }), true);
+    assert.equal(shallowEqual({ a: 1, b: 'x' }, { a: 1, b: 'y' }), false);
+    assert.equal(shallowEqual({ a: 1 }, { a: 1, b: undefined }), false);
+    assert.equal(shallowEqual({ a: 1, b: 2 }, { a: 1, c: 2 }), false);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

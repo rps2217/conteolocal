@@ -3,7 +3,7 @@ import { KeyRound, Users } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { normalizeJoinCode } from '../lib/ids';
-import { useApp } from '../store/appStore';
+import { useAppSelector } from '../store/appStore';
 
 export function JoinSessionModal({
   open,
@@ -14,7 +14,7 @@ export function JoinSessionModal({
   onClose: () => void;
   onJoin: (code: string) => Promise<boolean>;
 }) {
-  const { config } = useApp();
+  const config = useAppSelector((s) => s.config);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -1,4 +1,4 @@
-import { matchesManifestTarget, normalizeManifestMatchText } from './manifestPdf';
+import { matchesManifestTarget, normalizeManifestMatchText } from './manifestText';
 import type { ManifestShipment } from '../types';
 
 export interface OcrLineInput {

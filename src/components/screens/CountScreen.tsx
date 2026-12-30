@@ -38,6 +38,7 @@ import { go } from '../../lib/router';
 import { formatNumber } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/cn';
+import { useIsTouchDevice } from '../../lib/useMediaQuery';
 
 type InputSource = 'camera' | 'pda';
 
@@ -46,8 +47,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const confirm = useConfirm();
   const { config, products } = state;
   const inputRef = useRef<HTMLInputElement>(null);
-  const isTouchDevice =
-    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const isTouchDevice = useIsTouchDevice();
 
   const [inputSource, setInputSource] = useState<InputSource>(() =>
     isTouchDevice ? 'camera' : 'pda',

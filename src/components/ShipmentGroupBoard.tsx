@@ -18,6 +18,7 @@ import { CorreosTrackingLink } from './CorreosTrackingLink';
 import { ReferenceGmailLinks } from './ReferenceGmailLinks';
 import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
+import { useIsDesktopViewport } from '../lib/useMediaQuery';
 import {
   findDispatchForPackage,
   formatContainerDisplay,
@@ -101,8 +102,7 @@ export function ShipmentGroupBoard({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [highlightedSlot, setHighlightedSlot] = useState<string | null>(null);
   const [unassignedExpanded, setUnassignedExpanded] = useState(true);
-  const isWideViewport =
-    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
+  const isWideViewport = useIsDesktopViewport();
 
   const normalizedQuery = query.trim().toLowerCase();
   const compactQuery = normalizedQuery.replace(/[\s+()-]+/g, '');

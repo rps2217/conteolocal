@@ -1,24 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownToLine,
-  ArrowUpFromLine,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cloud,
-  Copy,
   Database,
   Download,
   Eye,
-  FileCode,
-  FileJson,
-  FileSpreadsheet,
   FlaskConical,
-  KeyRound,
-  Link2,
   LockKeyhole,
-  Mail,
   Moon,
   MonitorSmartphone,
   RefreshCw,
@@ -28,7 +19,6 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sun,
-  Trash2,
   Unlock,
   UserRound,
   Volume2,
@@ -44,7 +34,12 @@ import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { AdminPinModal } from '../AdminPinModal';
 import { CodeViewerModal } from '../CodeViewerModal';
-import { useApp, store } from '../../store/appStore';
+import { GoogleSheetsConnectionSection } from '../settings/GoogleSheetsConnectionSection';
+import { GmailBridgeSection } from '../settings/GmailBridgeSection';
+import { CatalogExcelSection } from '../settings/CatalogExcelSection';
+import { BackupMaintenanceSection } from '../settings/BackupMaintenanceSection';
+import type { SettingsDraft, ViewerModalState } from '../settings/SettingsTypes';
+import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import {
   type CatalogMeta,
   type CatalogHistoryEntry,
@@ -85,13 +80,33 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function SettingsScreen() {
-  const state = useApp();
+  const {
+    config,
+    productsCount,
+    outboxCount,
+    sessionsCount,
+    catalogInfo,
+    online,
+    lastSyncAt,
+    syncError,
+  } = useAppSelector(
+    (state) => ({
+      config: state.config,
+      productsCount: state.products.length,
+      outboxCount: state.outboxCount,
+      sessionsCount: state.sessions.filter((s) => !s.deletedAt).length,
+      catalogInfo: state.catalogInfo,
+      online: state.online,
+      lastSyncAt: state.lastSyncAt,
+      syncError: state.syncError,
+    }),
+    shallowEqual,
+  );
   const confirm = useConfirm();
-  const { config } = state;
   const { adminPin: effectiveAdminPin, operatorPin: effectiveOperatorPin } = resolveAccessPins(config);
   const isOperator = config.role === 'operator';
 
-  const [draft, setDraft] = useState({
+  const [draft, setDraft] = useState<SettingsDraft>({
     apiUrl: config.apiUrl,
     token: config.token,
     userName: config.userName,
@@ -126,13 +141,7 @@ export function SettingsScreen() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
-  const [viewerModal, setViewerModal] = useState<{
-    open: boolean;
-    title: string;
-    filename: string;
-    url: string;
-    subtitle?: string;
-  } | null>(null);
+  const [viewerModal, setViewerModal] = useState<ViewerModalState | null>(null);
 
   const [advancedOpen, setAdvancedOpen] = useState(
     () => !isOperator && (!config.apiUrl || !config.onboarded),
@@ -142,10 +151,6 @@ export function SettingsScreen() {
   const [pendingAdminAction, setPendingAdminAction] = useState<'expand' | 'role' | null>(null);
   const [adminPinDraft, setAdminPinDraft] = useState(effectiveAdminPin);
   const [operatorPinDraft, setOperatorPinDraft] = useState(effectiveOperatorPin);
-  const [dangerOpen, setDangerOpen] = useState(false);
-
-  const fileRef = useRef<HTMLInputElement>(null);
-  const excelRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAdminUnlocked(config.role !== 'operator');
@@ -247,7 +252,7 @@ export function SettingsScreen() {
     draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
     draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
 
-  const persist = (patch: Partial<typeof draft> = {}) => {
+  const persist = (patch: Partial<SettingsDraft> = {}) => {
     const next = { ...draft, ...patch };
     const cleanBridgeUrl = next.gmailBridgeUrl.trim().replace(/^['"]+|['"]+$/g, '');
     const cleanBridgeToken = next.gmailBridgeToken
@@ -549,7 +554,9 @@ export function SettingsScreen() {
       toast.info('Sin códigos aprendidos', 'Las asociaciones realizadas en terreno aparecerán aquí.');
       return;
     }
-    const productsBySku = new Map(state.products.map((product) => [product.sku, product]));
+    const productsBySku = new Map(
+      store.getSnapshot().products.map((product) => [product.sku, product]),
+    );
     const rows = learned.map((item) => ({
       sku: item.sku,
       producto: productsBySku.get(item.sku)?.name ?? item.sku,
@@ -781,7 +788,7 @@ export function SettingsScreen() {
       subtitle="Uso diario del equipo y configuración avanzada"
     >
       <div className="space-y-4 lg:space-y-5">
-        {state.config.demo ? (
+        {config.demo ? (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-4 py-3 text-xs text-info lg:text-[15px]">
             <FlaskConical className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
             <span className="flex-1">
@@ -800,7 +807,7 @@ export function SettingsScreen() {
               Uso diario
             </h2>
             <span className="text-xs text-muted lg:text-sm">
-              {formatNumber(state.products.length)} productos en catálogo
+              {formatNumber(productsCount)} productos en catálogo
             </span>
           </div>
 
@@ -883,10 +890,10 @@ export function SettingsScreen() {
               subtitle="Comportamiento del lector y respaldo en la nube."
               action={
                 <Badge
-                  tone={state.syncError ? 'danger' : state.online ? 'success' : 'warning'}
+                  tone={syncError ? 'danger' : online ? 'success' : 'warning'}
                   dot
                 >
-                  {state.syncError ? 'Con error' : state.online ? 'En línea' : 'Sin conexión'}
+                  {syncError ? 'Con error' : online ? 'En línea' : 'Sin conexión'}
                 </Badge>
               }
             />
@@ -940,32 +947,32 @@ export function SettingsScreen() {
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Catálogo</p>
-                      <p className="tabular mt-0.5 text-lg font-bold text-ink">{formatNumber(state.products.length)}</p>
+                      <p className="tabular mt-0.5 text-lg font-bold text-ink">{formatNumber(productsCount)}</p>
                     </div>
                     <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">En cola</p>
-                      <p className={cn('tabular mt-0.5 text-lg font-bold', state.outboxCount > 0 ? 'text-warning' : 'text-ink')}>
-                        {formatNumber(state.outboxCount)}
+                      <p className={cn('tabular mt-0.5 text-lg font-bold', outboxCount > 0 ? 'text-warning' : 'text-ink')}>
+                        {formatNumber(outboxCount)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Sesiones</p>
                       <p className="tabular mt-0.5 text-lg font-bold text-ink">
-                        {formatNumber(state.sessions.filter((s) => !s.deletedAt).length)}
+                        {formatNumber(sessionsCount)}
                       </p>
                     </div>
                   </div>
                   <p className="text-xs text-muted lg:text-sm">
                     Última sincronización:{' '}
                     <strong className="text-ink">
-                      {state.lastSyncAt ? formatDateTime(state.lastSyncAt) : 'Nunca'}
+                      {lastSyncAt ? formatDateTime(lastSyncAt) : 'Nunca'}
                     </strong>
-                    {state.catalogInfo?.sheet ? ` · ${state.catalogInfo.sheet}` : ''}
+                    {catalogInfo?.sheet ? ` · ${catalogInfo.sheet}` : ''}
                   </p>
-                  {state.syncError ? (
+                  {syncError ? (
                     <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span className="flex-1">{state.syncError}</span>
+                      <span className="flex-1">{syncError}</span>
                       <button type="button" onClick={() => store.dismissSyncError()} className="font-bold underline">
                         Ocultar
                       </button>
@@ -1177,571 +1184,59 @@ export function SettingsScreen() {
                 </div>
               </div>
 
-              {/* Conexión Google Sheets */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
-                    <Cloud className="h-4 w-4 text-brand" />
-                    Conexión con Google Sheets
-                  </h3>
-                  <Badge tone={config.demo ? 'info' : config.apiUrl ? 'success' : 'warning'} dot>
-                    {config.demo ? 'Demo' : config.apiUrl ? 'Configurada' : 'Sin configurar'}
-                  </Badge>
-                </div>
+              <GoogleSheetsConnectionSection
+                config={config}
+                draft={draft}
+                setDraft={setDraft}
+                sheets={sheets}
+                connectionDirty={connectionDirty}
+                testing={testing}
+                copyingScript={copyingScript}
+                error={error}
+                connectionInfo={connectionInfo}
+                scriptUrl={scriptUrl}
+                onTestConnection={() => void testConnection()}
+                onPersist={() => persist()}
+                onCopyScript={() => void copyScript()}
+                onOpenViewer={setViewerModal}
+              />
 
-                <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
-                  <div className="space-y-3">
-                    <Input
-                      label="URL del Web App"
-                      value={draft.apiUrl}
-                      onChange={(event) => setDraft((current) => ({ ...current, apiUrl: event.target.value }))}
-                      disabled={!canManageConnection(config.role)}
-                      placeholder="https://script.google.com/macros/s/…/exec"
-                      icon={<Link2 className="h-4 w-4" />}
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      inputMode="url"
-                    />
-                    <Input
-                      label="Token"
-                      value={draft.token}
-                      onChange={(event) => setDraft((current) => ({ ...current, token: event.target.value }))}
-                      disabled={!canManageConnection(config.role)}
-                      placeholder="Token generado por configurar()"
-                      icon={<KeyRound className="h-4 w-4" />}
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="secondary" loading={testing} onClick={() => void testConnection()} disabled={!canManageConnection(config.role)} icon={<Cloud className="h-4 w-4" />}>
-                        Probar conexión
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => persist()} disabled={!connectionDirty || !canManageConnection(config.role)} icon={<Save className="h-4 w-4" />}>
-                        Guardar conexión
-                      </Button>
-                    </div>
-                    {error ? (
-                      <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger lg:text-sm">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                        <span>{error}</span>
-                      </div>
-                    ) : null}
-                    {connectionInfo ? (
-                      <div
-                        className={cn(
-                          'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs lg:text-sm',
-                          connectionInfo.supportsCatalogUpload
-                            ? 'border-success/25 bg-success-soft text-success'
-                            : 'border-warning/25 bg-warning-soft text-warning',
-                        )}
-                      >
-                        <CheckCircle2 className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
-                        <span className="truncate">
-                          {connectionInfo.spreadsheet} · Apps Script v{connectionInfo.version}
-                          {!connectionInfo.supportsCatalogUpload ? ' · actualizar Code.gs' : ''}
-                          {connectionInfo.catalog ? ` · catálogo: ${connectionInfo.catalog.total} productos` : ''}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
+              <GmailBridgeSection
+                config={config}
+                draft={draft}
+                setDraft={setDraft}
+                bridgeScriptUrl={bridgeScriptUrl}
+                generatedGmailQuery={generatedGmailQuery}
+                bridgeDirty={bridgeDirty}
+                testingBridge={testingBridge}
+                copyingBridgeScript={copyingBridgeScript}
+                bridgeStatus={bridgeStatus}
+                onUpdateConfig={(patch) => store.updateConfig(patch)}
+                onCopyBridgeScript={() => void copyBridgeScript()}
+                onTestGmailBridge={() => void testGmailBridge()}
+                onSaveManifestBridgeSettings={() => void saveManifestBridgeSettings()}
+                onPersist={() => persist()}
+                onOpenViewer={setViewerModal}
+              />
 
-                  <div className="space-y-3">
-                    {sheets.length > 0 ? (
-                      <Select
-                        label="Pestaña del catálogo"
-                        value={draft.catalogSheet}
-                        onChange={(catalogSheet) => setDraft((current) => ({ ...current, catalogSheet }))}
-                        options={[
-                          { value: '', label: 'Detección automática' },
-                          ...sheets.map((sheet) => ({
-                            value: sheet.name,
-                            label: `${sheet.name} · ${sheet.rows} filas`,
-                          })),
-                        ]}
-                        hint="Se detectan SKU, código de barras, nombre y stock por encabezados."
-                      />
-                    ) : (
-                      <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-4 py-4 text-center">
-                        <Database className="mx-auto h-5 w-5 text-muted" />
-                        <p className="mt-1.5 text-xs text-muted lg:text-sm">
-                          Prueba la conexión para listar las pestañas de tu planilla.
-                        </p>
-                      </div>
-                    )}
-                    <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs text-muted lg:text-sm">
-                      <p className="font-semibold text-ink">Backend en Apps Script (Code.gs)</p>
-                      <p className="mt-1 leading-relaxed">
-                        Pega el código en tu planilla, ejecuta{' '}
-                        <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink dark:bg-[#101013]">configurar()</code> y publícalo como aplicación web (solo usa permisos de Google Sheets).
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => void copyScript()}
-                          loading={copyingScript}
-                          disabled={!canManageConnection(config.role)}
-                          icon={<Copy className="h-4 w-4" />}
-                        >
-                          Copiar Code.gs
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() =>
-                            setViewerModal({
-                              open: true,
-                              title: 'Backend en Apps Script (Code.gs)',
-                              filename: 'Code.gs',
-                              url: scriptUrl,
-                              subtitle:
-                                'Código principal para Google Sheets. Solo requiere permisos de planilla (no accede a correos).',
-                            })
-                          }
-                          icon={<FileCode className="h-4 w-4" />}
-                        >
-                          Ver código
-                        </Button>
-                        <a
-                          href={scriptUrl}
-                          download="Code.gs"
-                          aria-label="Descargar Code.gs para instalar el backend"
-                          className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface-2 active:scale-[0.98] dark:border-[#525260] dark:bg-[#1f1f24] dark:hover:bg-[#363640] lg:min-h-11 lg:px-4 lg:text-[15px]"
-                        >
-                          <Download className="h-4 w-4" />
-                          Descargar
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <CatalogExcelSection
+                config={config}
+                catalogInfo={catalogInfo}
+                catalogHistory={catalogHistory}
+                syncing={syncing}
+                onImportExcelCatalog={(file) => void importExcelCatalog(file)}
+                onExportLearnedBarcodes={() => void exportLearnedBarcodes()}
+                onPublishLearnedBarcodes={() => void publishLearnedBarcodes()}
+                onRestoreCatalogVersion={(entry) => void restoreCatalogVersion(entry)}
+              />
 
-              {/* Manifiestos en Gmail (opcional) */}
-              <div className="space-y-4 border-t border-line pt-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
-                      <Mail className="h-4 w-4 text-brand" />
-                      Manifiestos en Gmail (opcional)
-                    </h3>
-                    <p className="mt-0.5 text-xs text-muted lg:text-sm">
-                      Conector independiente de Code.gs. Si está apagado, toda la app funciona igual sin permisos de correo.
-                    </p>
-                  </div>
-                  <Badge tone={config.gmailManifestsEnabled ? 'info' : 'neutral'} dot>
-                    {config.gmailManifestsEnabled ? 'Activado' : 'Desactivado'}
-                  </Badge>
-                </div>
-
-                <div className="rounded-2xl border border-line bg-surface-2/70 p-3.5 text-xs text-muted">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-ink">Script independiente: GmailBridge.gs</p>
-                      <p className="mt-0.5 text-[11px] text-muted">
-                        Se crea como proyecto aparte en{' '}
-                        <span className="font-mono text-ink">script.google.com</span> en la cuenta donde llegan los correos. Activa{' '}
-                        <span className="font-semibold text-ink">Servicios (+) → Drive API</span> para leer fotos y escaneos con OCR de Google Drive.
-                      </p>
-                    </div>
-                    <Badge tone="neutral">Lector opcional</Badge>
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() =>
-                        setViewerModal({
-                          open: true,
-                          title: 'Código de GmailBridge.gs',
-                          filename: 'GmailBridge.gs',
-                          url: bridgeScriptUrl,
-                          subtitle:
-                            'Script independiente para leer PDFs de manifiestos en Gmail sin requerir permisos de correo en tu planilla principal.',
-                        })
-                      }
-                      icon={<FileCode className="h-4 w-4" />}
-                    >
-                      Ver código en pantalla
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={copyingBridgeScript}
-                      disabled={!canManageConnection(config.role)}
-                      onClick={() => void copyBridgeScript()}
-                      icon={<Copy className="h-4 w-4" />}
-                    >
-                      Copiar GmailBridge.gs
-                    </Button>
-                    <a
-                      href={bridgeScriptUrl}
-                      download="GmailBridge.gs"
-                      aria-label="Descargar GmailBridge.gs"
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-2"
-                    >
-                      <Download className="h-4 w-4" />
-                      Descargar
-                    </a>
-                  </div>
-                </div>
-
-                <Toggle
-                  label="Activar búsqueda de manifiestos en Gmail"
-                  description="Actívalo solo cuando quieras usar GmailBridge.gs; si lo apagas o no autorizas Gmail, todo lo demás sigue funcionando normal."
-                  checked={Boolean(config.gmailManifestsEnabled)}
-                  onChange={(gmailManifestsEnabled) =>
-                    store.updateConfig({ gmailManifestsEnabled })
-                  }
-                  icon={<Mail className="h-4 w-4" />}
-                />
-
-                {config.gmailManifestsEnabled ? (
-                  <div className="space-y-3 rounded-2xl border border-line bg-surface-2/60 p-4">
-                    <Toggle
-                      label="Auto-importar Gmail al sincronizar (solo PC oficina)"
-                      description="En segundo plano busca PDFs nuevos de CorreosChile y los guarda en CONTEO_MANIFIESTOS."
-                      checked={Boolean(config.autoImportGmailManifests)}
-                      onChange={(autoImportGmailManifests) =>
-                        store.updateConfig({ autoImportGmailManifests })
-                      }
-                      icon={<RefreshCw className="h-4 w-4" />}
-                    />
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Input
-                        label="URL /exec de GmailBridge.gs"
-                        value={draft.gmailBridgeUrl}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, gmailBridgeUrl: event.target.value }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="https://script.google.com/macros/s/…/exec"
-                        icon={<Link2 className="h-4 w-4" />}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        inputMode="url"
-                      />
-                      <Input
-                        label="Token de GmailBridge.gs"
-                        value={draft.gmailBridgeToken}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, gmailBridgeToken: event.target.value }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="Token generado por configurarGmail()"
-                        icon={<KeyRound className="h-4 w-4" />}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block space-y-1">
-                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
-                          Correos de origen de manifiestos (separados por coma o línea)
-                        </span>
-                        <textarea
-                          rows={2}
-                          value={draft.manifestSendersText}
-                          onChange={(event) =>
-                            setDraft((current) => ({
-                              ...current,
-                              manifestSendersText: event.target.value,
-                            }))
-                          }
-                          disabled={!canManageConnection(config.role)}
-                          placeholder="bodegamaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl"
-                          autoCapitalize="off"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013] lg:text-sm"
-                        />
-                      </label>
-                      <p className="text-[11px] text-muted">
-                        Se guarda automáticamente en este equipo (y se comparte con otros dispositivos vía Google Sheets al usar Code.gs v1.6.2). Filtro generado:{' '}
-                        <span className="font-mono text-ink/80">{generatedGmailQuery}</span>
-                      </p>
-                    </div>
-
-                    <Toggle
-                      label="Exigir palabra «manifiesto» en asunto o cuerpo del correo"
-                      description="Déjalo desactivado (recomendado) para encontrar también correos donde «Manifiesto_fecha.pdf» viene unido con guion bajo o con otro asunto."
-                      checked={draft.manifestRequireWord}
-                      onChange={(manifestRequireWord) =>
-                        setDraft((current) => ({ ...current, manifestRequireWord }))
-                      }
-                      disabled={!canManageConnection(config.role)}
-                      icon={<Mail className="h-4 w-4" />}
-                    />
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Input
-                        label="Destinatario a extraer en manifiestos"
-                        value={draft.manifestFilterRecipient}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            manifestFilterRecipient: event.target.value,
-                          }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="Ej. FARMACIAS KNOP LOCAL 121 (vacío = todos)"
-                        autoCapitalize="characters"
-                        spellCheck={false}
-                      />
-                      <Input
-                        label="Comuna a extraer en manifiestos"
-                        value={draft.manifestFilterCommune}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            manifestFilterCommune: event.target.value,
-                          }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="Ej. ANTOFAGASTA (vacío = todas)"
-                        autoCapitalize="characters"
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={testingBridge}
-                        disabled={!canManageConnection(config.role)}
-                        onClick={() => void testGmailBridge()}
-                        icon={<Mail className="h-4 w-4" />}
-                      >
-                        Probar GmailBridge
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={!bridgeDirty || !canManageConnection(config.role)}
-                        onClick={() => void saveManifestBridgeSettings()}
-                        icon={<Save className="h-4 w-4" />}
-                      >
-                        Guardar
-                      </Button>
-                    </div>
-
-                    {bridgeStatus ? (
-                      <div
-                        className={cn(
-                          'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs',
-                          bridgeStatus.tone === 'ok'
-                            ? 'border-success/25 bg-success-soft text-success'
-                            : 'border-danger/25 bg-danger-soft text-danger',
-                        )}
-                      >
-                        {bridgeStatus.tone === 'ok' ? (
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="h-4 w-4 shrink-0" />
-                        )}
-                        <span>{bridgeStatus.text}</span>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="space-y-3 rounded-2xl border border-line bg-surface-2/60 p-4">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Input
-                        label="Destinatario a extraer en PDFs"
-                        value={draft.manifestFilterRecipient}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            manifestFilterRecipient: event.target.value,
-                          }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="Ej. FARMACIAS KNOP LOCAL 121 (vacío = todos)"
-                        autoCapitalize="characters"
-                        spellCheck={false}
-                      />
-                      <Input
-                        label="Comuna a extraer en PDFs"
-                        value={draft.manifestFilterCommune}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            manifestFilterCommune: event.target.value,
-                          }))
-                        }
-                        disabled={!canManageConnection(config.role)}
-                        placeholder="Ej. ANTOFAGASTA (vacío = todas)"
-                        autoCapitalize="characters"
-                        spellCheck={false}
-                      />
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!bridgeDirty || !canManageConnection(config.role)}
-                      onClick={() => {
-                        persist();
-                        toast.success('Filtro de manifiestos guardado');
-                      }}
-                      icon={<Save className="h-4 w-4" />}
-                    >
-                      Guardar
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {/* Catálogo Excel */}
-              <div className="space-y-3 border-t border-line pt-5">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
-                  <FileSpreadsheet className="h-4 w-4 text-brand" />
-                  Cargar catálogo desde Excel
-                </h3>
-                <div className="rounded-xl border border-dashed border-brand/30 bg-brand-soft/50 p-3.5 text-xs text-muted lg:text-sm">
-                  Se leen <strong className="text-ink">Código SKU</strong>, <strong className="text-ink">Descripción</strong>, <strong className="text-ink">Proveedor</strong> y <strong className="text-ink">Stock</strong>. Al cargarlo con Google Sheets conectado, se publica automáticamente para los móviles.
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    loading={syncing}
-                    onClick={() => excelRef.current?.click()}
-                    icon={<FileSpreadsheet className="h-4 w-4" />}
-                  >
-                    Seleccionar archivo Excel
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => void exportLearnedBarcodes()} icon={<Download className="h-4 w-4" />}>
-                    Exportar códigos aprendidos
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={!canManageConnection(config.role) || !config.apiUrl || config.demo || syncing}
-                    onClick={() => void publishLearnedBarcodes()}
-                    icon={<Cloud className="h-4 w-4" />}
-                  >
-                    Publicar códigos aprendidos
-                  </Button>
-                  <input
-                    ref={excelRef}
-                    type="file"
-                    accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-                    className="hidden"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (file) void importExcelCatalog(file);
-                    }}
-                  />
-                </div>
-                {state.catalogInfo ? (
-                  <p className="text-xs text-muted lg:text-sm">
-                    Catálogo actual: <strong className="text-ink">{state.catalogInfo.total} productos</strong> · {state.catalogInfo.sheet}
-                    {state.catalogInfo.version ? ` · v${state.catalogInfo.version}` : ''}
-                    {state.catalogInfo.publishedAt ? ` · ${formatDateTime(state.catalogInfo.publishedAt)}` : ''}
-                  </p>
-                ) : null}
-                {catalogHistory.length > 0 ? (
-                  <div className="rounded-xl border border-line bg-surface-2 p-3.5">
-                    <p className="text-xs font-bold uppercase tracking-wide text-muted">
-                      Historial en Sheets ({catalogHistory.length})
-                    </p>
-                    <div className="mt-2 space-y-1.5">
-                      {catalogHistory.slice(0, 5).map((entry) => (
-                        <div key={entry.historySheet} className="flex items-center gap-2 text-xs lg:text-sm">
-                          <span className="min-w-0 flex-1 truncate text-muted">
-                            {formatDateTime(entry.publishedAt)} · {entry.total} productos
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={!canManageConnection(config.role) || syncing}
-                            onClick={() => void restoreCatalogVersion(entry)}
-                          >
-                            Restaurar
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Respaldo JSON + zona protegida */}
-              <div className="space-y-3 border-t border-line pt-5">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-ink lg:text-base">
-                  <FileJson className="h-4 w-4 text-brand" />
-                  Respaldo y mantenimiento
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => void exportBackup()} icon={<ArrowDownToLine className="h-4 w-4" />}>
-                    Exportar respaldo JSON
-                  </Button>
-                  <Button variant="secondary" onClick={() => fileRef.current?.click()} icon={<ArrowUpFromLine className="h-4 w-4" />}>
-                    Restaurar respaldo
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={async () => {
-                      try {
-                        if ('serviceWorker' in navigator) {
-                          const regs = await navigator.serviceWorker.getRegistrations();
-                          for (const reg of regs) await reg.unregister();
-                        }
-                        if ('caches' in window) {
-                          const keys = await caches.keys();
-                          for (const key of keys) await caches.delete(key);
-                        }
-                      } finally {
-                        window.location.reload();
-                      }
-                    }}
-                    icon={<RefreshCw className="h-4 w-4" />}
-                  >
-                    Limpiar caché y recargar
-                  </Button>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="application/json,.json"
-                    className="hidden"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (file) void importBackup(file);
-                    }}
-                  />
-                </div>
-
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setDangerOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-ink"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                    <span>Opciones de reinicio y demo</span>
-                    {dangerOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                  </button>
-                  {dangerOpen ? (
-                    <div className="mt-2.5 flex flex-wrap gap-2 rounded-xl border border-danger/25 bg-danger-soft/30 p-3">
-                      {!config.demo ? (
-                        <Button size="sm" variant="secondary" onClick={() => void startDemo()} icon={<FlaskConical className="h-4 w-4" />}>
-                          Cargar modo demo
-                        </Button>
-                      ) : null}
-                      <Button size="sm" variant="danger" onClick={() => void clearData()} icon={<Trash2 className="h-4 w-4" />}>
-                        Borrar datos locales
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+              <BackupMaintenanceSection
+                demo={Boolean(config.demo)}
+                onExportBackup={() => void exportBackup()}
+                onImportBackup={(file) => void importBackup(file)}
+                onStartDemo={() => void startDemo()}
+                onClearData={() => void clearData()}
+              />
             </div>
           ) : null}
         </Card>
@@ -1750,9 +1245,9 @@ export function SettingsScreen() {
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4" /> Los datos viajan por HTTPS y el token se guarda solo en este dispositivo.
           </span>
-          <span className={cn('inline-flex items-center gap-1.5', state.online ? 'text-success' : 'text-warning')}>
-            {state.online ? <Cloud className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
-            {state.online ? 'Conectado' : 'Sin conexión'}
+          <span className={cn('inline-flex items-center gap-1.5', online ? 'text-success' : 'text-warning')}>
+            {online ? <Cloud className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
+            {online ? 'Conectado' : 'Sin conexión'}
           </span>
         </div>
       </div>

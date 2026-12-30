@@ -1,6 +1,6 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as zxingNs from '@zxing/library';
-import { matchesManifestTarget, normalizeManifestMatchText } from './manifestPdf';
+import { loadPdfJs } from './pdfjsClient';
+import { matchesManifestTarget, normalizeManifestMatchText } from './manifestText';
 import type { ManifestShipment } from '../types';
 
 const zxing = (
@@ -111,6 +111,7 @@ export async function scanPdfPageBarcodes(
     return { decodedBarcodes: [], fallbackImages: [] };
   }
 
+  const pdfjsLib = await loadPdfJs();
   const found = new Set<string>();
   const fallbackImages: Array<{ data: string; mimeType: string }> = [];
   const loadingTask = pdfjsLib.getDocument({

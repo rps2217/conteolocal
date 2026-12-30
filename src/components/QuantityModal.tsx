@@ -6,7 +6,7 @@ import { Keypad } from './ui/Keypad';
 import { Segmented } from './ui/Segmented';
 import { formatNumber } from '../lib/format';
 import { cn } from '../lib/cn';
-import { store, useApp } from '../store/appStore';
+import { store, useAppSelector } from '../store/appStore';
 
 export interface QuantityTarget {
   sku: string;
@@ -38,7 +38,7 @@ export function QuantityModal({
   onSet: (target: number) => void;
   onDelta: (delta: number) => void;
 }) {
-  const { config } = useApp();
+  const config = useAppSelector((s) => s.config);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [value, setValue] = useState('0');
   const [sign, setSign] = useState<1 | -1>(1);
