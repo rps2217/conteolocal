@@ -53,6 +53,8 @@ interface ShipmentGroupBoardProps {
   query: string;
   dateFilter: string;
   canDeleteBatch: boolean;
+  statusFilter?: ShipmentStatusFilter;
+  onStatusFilterChange?: (filter: ShipmentStatusFilter) => void;
   onToggleSelect: (shipment: string) => void;
   onOpenExpected: (shipment: string, currentValue: number) => void;
   onExpectedInputChange: (value: string) => void;
@@ -77,6 +79,8 @@ export function ShipmentGroupBoard({
   query,
   dateFilter,
   canDeleteBatch,
+  statusFilter: controlledStatusFilter,
+  onStatusFilterChange,
   onToggleSelect,
   onOpenExpected,
   onExpectedInputChange,
@@ -88,10 +92,17 @@ export function ShipmentGroupBoard({
   onUnlinkContainer,
   onUnlinkOrder,
 }: ShipmentGroupBoardProps) {
-  const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
+  const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
+  const statusFilter = controlledStatusFilter ?? internalStatusFilter;
+  const setStatusFilter = (next: ShipmentStatusFilter) => {
+    if (onStatusFilterChange) onStatusFilterChange(next);
+    else setInternalStatusFilter(next);
+  };
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [highlightedSlot, setHighlightedSlot] = useState<string | null>(null);
   const [unassignedExpanded, setUnassignedExpanded] = useState(true);
+  const isWideViewport =
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
 
   const normalizedQuery = query.trim().toLowerCase();
   const compactQuery = normalizedQuery.replace(/[\s+()-]+/g, '');
@@ -212,7 +223,7 @@ export function ShipmentGroupBoard({
   const isCardExpanded = (entry: ShipmentSequenceSummary, state: ShipmentVisualState) => {
     if (normalizedQuery.length > 0) return true;
     if (entry.shipment in expandedMap) return expandedMap[entry.shipment];
-    return state === 'incomplete';
+    return isWideViewport && state === 'incomplete';
   };
 
   const toggleExpanded = (shipment: string, currentlyExpanded: boolean) => {
@@ -249,15 +260,19 @@ export function ShipmentGroupBoard({
       count: counts.complete,
       tone: counts.complete > 0 ? 'success' : undefined,
     },
-    { key: 'single', label: 'Sin total fijo', count: counts.single },
+    {
+      key: 'single',
+      label: 'Sin total',
+      count: counts.single,
+    },
   ];
 
   return (
     <div className="space-y-3">
-      {/* Barra de estado por grupo (filtros interactivos) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Barra de estado por grupo (filtros interactivos en una sola línea en móvil) */}
+      <div className="space-y-2">
         <div
-          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-line bg-surface p-1"
+          className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 sm:inline-flex sm:w-auto sm:max-w-full"
           role="tablist"
           aria-label="Filtrar envíos por estado"
         >
@@ -271,7 +286,7 @@ export function ShipmentGroupBoard({
                 aria-selected={active}
                 onClick={() => setStatusFilter(opt.key)}
                 className={cn(
-                  'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
+                  'inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] sm:min-h-[34px]',
                   active
                     ? opt.tone === 'warning'
                       ? 'bg-warning-soft text-warning ring-1 ring-warning/35'
@@ -281,7 +296,14 @@ export function ShipmentGroupBoard({
                     : 'text-muted hover:bg-surface-2/70 hover:text-ink',
                 )}
               >
-                <span>{opt.label}</span>
+                <span>{opt.key === 'single' ? (
+                  <>
+                    <span className="sm:hidden">Sin total</span>
+                    <span className="hidden sm:inline">Sin total fijo</span>
+                  </>
+                ) : (
+                  opt.label
+                )}</span>
                 <span
                   className={cn(
                     'tabular font-mono text-[11px]',
@@ -295,22 +317,34 @@ export function ShipmentGroupBoard({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-          {counts.incomplete > 0 ? (
-            <span className="font-semibold text-warning tabular">
-              {formatNumber(counts.missingPackages)}{' '}
-              {counts.missingPackages === 1 ? 'bulto faltante' : 'bultos faltantes'}
-            </span>
-          ) : counts.complete > 0 ? (
-            <span className="font-semibold text-success">Todo completo en pantalla</span>
-          ) : null}
-          {unassignedPackages.length > 0 ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular font-semibold text-info">
-                {formatNumber(unassignedPackages.length)} sin envío aún
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5 text-xs text-muted">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {counts.incomplete > 0 ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-warning tabular">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {formatNumber(counts.missingPackages)}{' '}
+                {counts.missingPackages === 1 ? 'bulto faltante' : 'bultos faltantes'}
               </span>
-            </>
+            ) : counts.complete > 0 ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-success">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                Todo completo en pantalla
+              </span>
+            ) : null}
+            {unassignedPackages.length > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular font-semibold text-info">
+                  {formatNumber(unassignedPackages.length)} sin envío aún
+                </span>
+              </>
+            ) : null}
+          </div>
+          {counts.incomplete > 0 || counts.complete > 0 ? (
+            <span className="text-[11px] text-muted">
+              <span className="font-semibold text-success">Verde</span> leído ·{' '}
+              <span className="font-semibold text-warning">Ámbar</span> faltante (toca para rastrear)
+            </span>
           ) : null}
         </div>
       </div>
@@ -379,8 +413,8 @@ export function ShipmentGroupBoard({
               )}
             >
               {/* Cabecera del envío */}
-              <div className="p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="p-3.5 sm:p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     <button
                       type="button"
@@ -407,45 +441,46 @@ export function ShipmentGroupBoard({
                     </button>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <h3 className="font-mono text-base font-bold tracking-tight text-ink tabular">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {isComplete ? (
+                          <span className="inline-flex items-center gap-1 text-sm font-bold text-success sm:order-2">
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            Completo ({formatNumber(entry.scannedNumbers.length)}/
+                            {formatNumber(entry.expectedTotal)})
+                          </span>
+                        ) : isIncomplete ? (
+                          <span className="inline-flex items-center gap-1 text-sm font-bold text-warning sm:order-2">
+                            <AlertTriangle className="h-4 w-4 shrink-0" />
+                            Incompleto · {formatNumber(entry.scannedNumbers.length)}/
+                            {formatNumber(entry.expectedTotal)}
+                          </span>
+                        ) : (
+                          <span className="text-sm font-semibold text-muted tabular sm:order-2">
+                            {formatNumber(entry.scannedNumbers.length)} bulto
+                            {entry.scannedNumbers.length === 1 ? '' : 's'}
+                          </span>
+                        )}
+                        <h3 className="font-mono text-base font-bold tracking-tight text-ink tabular sm:order-1">
                           Envío {entry.shipment}
                         </h3>
                         <CorreosTrackingLink
                           code={entry.shipment}
                           label="Rastrear guía"
                           compact
-                          className="text-[11px]"
+                          className="min-h-[30px] text-[11px] sm:order-1 sm:min-h-0"
                           title={`Copiar envío ${entry.shipment} y abrir seguimiento en línea de Correos de Chile`}
                         />
-                        <span aria-hidden="true" className="text-muted/60">
-                          ·
-                        </span>
-                        {isComplete ? (
-                          <span className="inline-flex items-center gap-1 text-sm font-bold text-success">
-                            <CheckCircle2 className="h-4 w-4 shrink-0" />
-                            Completo ({formatNumber(entry.scannedNumbers.length)}/
-                            {formatNumber(entry.expectedTotal)})
-                          </span>
-                        ) : isIncomplete ? (
-                          <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
-                            <AlertTriangle className="h-4 w-4 shrink-0" />
-                            Incompleto · {formatNumber(entry.scannedNumbers.length)}/
-                            {formatNumber(entry.expectedTotal)}
-                          </span>
-                        ) : (
-                          <span className="text-sm font-semibold text-muted tabular">
-                            {formatNumber(entry.scannedNumbers.length)} bulto
-                            {entry.scannedNumbers.length === 1 ? '' : 's'}
-                          </span>
-                        )}
                         {entry.declaredTotal ? (
-                          <span className="text-xs text-muted">· total fijado</span>
+                          <span className="hidden text-xs text-muted sm:order-3 sm:inline">
+                            · total fijado
+                          </span>
                         ) : entry.manifestExpectedPackages ? (
-                          <span className="text-xs text-muted">· según manifiesto</span>
+                          <span className="hidden text-xs text-muted sm:order-3 sm:inline">
+                            · según manifiesto
+                          </span>
                         ) : null}
                         {spansMultipleDays ? (
-                          <span className="text-xs text-muted tabular">
+                          <span className="text-xs text-muted tabular sm:order-3">
                             · {entry.dates.length} días
                           </span>
                         ) : null}
@@ -479,8 +514,10 @@ export function ShipmentGroupBoard({
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1">
                               <Link2 className="h-3 w-3 text-brand" />
-                              {linkedContainerCount} contenedor
-                              {linkedContainerCount === 1 ? '' : 'es'}
+                              {linkedContainerCount} cont.
+                              <span className="hidden sm:inline">
+                                enedor{linkedContainerCount === 1 ? '' : 'es'}
+                              </span>
                             </span>
                           </>
                         ) : null}
@@ -540,8 +577,8 @@ export function ShipmentGroupBoard({
                     </div>
                   </div>
 
-                  {/* Acciones compactas del envío */}
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  {/* Acciones compactas (en móvil ocupan todo el ancho con blanco táctil >= 40px) */}
+                  <div className="flex w-full shrink-0 items-center gap-1.5 sm:w-auto">
                     <button
                       type="button"
                       onClick={() =>
@@ -551,7 +588,7 @@ export function ShipmentGroupBoard({
                         )
                       }
                       className={cn(
-                        'inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition',
+                        'inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] sm:min-h-[34px] sm:rounded-lg sm:px-2.5',
                         entry.declaredTotal
                           ? 'border-brand/40 bg-brand-soft text-brand-strong dark:text-brand'
                           : 'border-line bg-surface text-muted hover:text-ink',
@@ -566,11 +603,11 @@ export function ShipmentGroupBoard({
                     <button
                       type="button"
                       onClick={() => toggleExpanded(entry.shipment, expanded)}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink whitespace-nowrap transition hover:bg-surface-2"
+                      className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink whitespace-nowrap transition hover:bg-surface-2 active:scale-[0.98] sm:min-h-[34px] sm:flex-none sm:rounded-lg sm:px-2.5"
                     >
                       <span>
                         {expanded
-                          ? 'Ocultar'
+                          ? 'Ocultar detalle'
                           : `Ver ${pkgs.length} ${pkgs.length === 1 ? 'bulto' : 'bultos'}`}
                       </span>
                       {expanded ? (
@@ -585,17 +622,37 @@ export function ShipmentGroupBoard({
                         onClick={() => onRemoveShipment(entry.shipment)}
                         aria-label={`Eliminar envío ${entry.shipment}`}
                         title="Eliminar todas las lecturas de este envío"
-                        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
+                        className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger active:scale-[0.98] sm:min-h-[34px] sm:min-w-[34px] sm:rounded-lg"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                     ) : null}
                   </div>
                 </div>
 
+                {/* Franja destacada de bultos faltantes */}
+                {isIncomplete ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/15 px-3 py-2 text-warning">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold sm:text-sm">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>
+                        {entry.missingNumbers.length === 1
+                          ? 'Falta 1 bulto:'
+                          : `Faltan ${formatNumber(entry.missingNumbers.length)} bultos:`}{' '}
+                        <span className="font-mono text-sm font-extrabold tracking-tight sm:text-base tabular">
+                          {entry.missingSummary}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-semibold opacity-90 sm:hidden">
+                      Toca un recuadro ámbar
+                    </span>
+                  </div>
+                ) : null}
+
                 {/* Mapa visual de bultos (001, 002, ..., 00N) */}
                 {showSlotMatrix ? (
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <div className="mt-3 grid grid-cols-4 gap-1.5 min-[390px]:grid-cols-5 sm:flex sm:flex-wrap sm:items-center">
                     {Array.from({ length: entry.expectedTotal }, (_, idx) => {
                       const num = idx + 1;
                       const label = formatPackageNumber(num);
@@ -620,7 +677,7 @@ export function ShipmentGroupBoard({
                             ]
                               .filter(Boolean)
                               .join(' · ')}
-                            className="inline-flex h-8 min-w-[44px] items-center justify-center gap-1 rounded-lg border border-success/45 bg-success/15 px-2 font-mono text-xs font-bold text-success tabular transition hover:bg-success/25"
+                            className="inline-flex h-10 w-full items-center justify-center gap-1 rounded-xl border border-success/45 bg-success/15 px-1.5 font-mono text-xs font-bold text-success tabular transition hover:bg-success/25 active:scale-95 sm:h-8 sm:w-auto sm:min-w-[44px] sm:rounded-lg sm:px-2"
                           >
                             <span>{label}</span>
                             {hasLink ? (
@@ -641,47 +698,33 @@ export function ShipmentGroupBoard({
                             compact
                             tone="warning"
                             title={`Bulto faltante ${label}: copiar código de 26 dígitos (${missingCode}) y abrir seguimiento en Correos de Chile`}
-                            className="h-8 min-w-[52px] justify-center font-mono text-xs font-bold tabular"
+                            className="h-10 w-full justify-center rounded-xl font-mono text-xs font-bold tabular sm:h-8 sm:w-auto sm:min-w-[52px] sm:rounded-lg"
                           />
                         );
                       }
                       return null;
                     })}
-                    {isIncomplete ? (
-                      <span className="ml-1 text-xs font-semibold text-warning">
-                        Falta{entry.missingNumbers.length === 1 ? '' : 'n'}:{' '}
-                        <span className="font-mono font-bold">{entry.missingSummary}</span>
-                      </span>
-                    ) : null}
                   </div>
                 ) : entry.expectedTotal > 36 ? (
-                  <div className="mt-3 space-y-1.5">
-                    <div className="flex items-center gap-3">
-                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface/90 ring-1 ring-line/60">
-                        <div
-                          className={cn(
-                            'h-full transition-all',
-                            isComplete ? 'bg-success' : 'bg-warning',
-                          )}
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                      <span className="font-mono text-xs font-bold text-ink tabular">
-                        {progressPct}%
-                      </span>
+                  <div className="mt-3 flex items-center gap-3">
+                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface/90 ring-1 ring-line/60">
+                      <div
+                        className={cn(
+                          'h-full transition-all',
+                          isComplete ? 'bg-success' : 'bg-warning',
+                        )}
+                        style={{ width: `${progressPct}%` }}
+                      />
                     </div>
-                    {isIncomplete ? (
-                      <p className="text-xs font-semibold text-warning">
-                        Faltan {formatNumber(entry.missingNumbers.length)} bultos:{' '}
-                        <span className="font-mono font-bold">{entry.missingSummary}</span>
-                      </p>
-                    ) : null}
+                    <span className="font-mono text-xs font-bold text-ink tabular">
+                      {progressPct}%
+                    </span>
                   </div>
                 ) : !isComplete ? (
-                  <p className="mt-2 text-xs text-muted">
-                    Bulto 001 registrado. Si la guía trae más cajas, pulsa{' '}
-                    <span className="font-semibold text-ink">Total guía</span> para que el tablero
-                    controle los faltantes.
+                  <p className="mt-2.5 text-xs text-muted">
+                    Bulto 001 registrado. Si esperas más cajas, pulsa{' '}
+                    <span className="font-semibold text-ink">Total guía</span> para controlar los
+                    faltantes.
                   </p>
                 ) : null}
 
@@ -881,9 +924,9 @@ export function ShipmentGroupBoard({
                               onClick={() => onRemoveScan(pkg)}
                               aria-label={`Anular bulto ${bultoLabel} del envío ${entry.shipment}`}
                               title="Anular lectura"
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger xl:h-8 xl:w-8 xl:rounded-lg"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4 xl:h-3.5 xl:w-3.5" />
                             </button>
                           </div>
                         </div>

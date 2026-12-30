@@ -6,7 +6,6 @@ import {
   Barcode,
   Calendar,
   Camera,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -38,7 +37,11 @@ import { CorreosTrackingLink } from '../CorreosTrackingLink';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { ManifestImportModal } from '../ManifestImportModal';
 import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
-import { ShipmentGroupBoard, classifyShipmentState } from '../ShipmentGroupBoard';
+import {
+  ShipmentGroupBoard,
+  classifyShipmentState,
+  type ShipmentStatusFilter,
+} from '../ShipmentGroupBoard';
 import { ThermalShipmentReceiptModal } from '../ThermalShipmentReceiptModal';
 import { useApp, store } from '../../store/appStore';
 import { cn } from '../../lib/cn';
@@ -52,7 +55,6 @@ import {
   formatContainerDisplay,
   formatContainerShort,
   formatPackageDayHeading,
-  formatPackageNumber,
   packageBarcodeKey,
   packageMatchesScanKey,
   packageReportCsv,
@@ -92,15 +94,15 @@ export function PackagesScreen() {
   const [query, setQuery] = useState('');
   const [listSort, setListSort] = useState<PackageListSort>('asc');
   const [summaryExpanded, setSummaryExpanded] = useState(false);
-  const [shipmentsExpanded, setShipmentsExpanded] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [editingShipment, setEditingShipment] = useState<string | null>(null);
   const [expectedInput, setExpectedInput] = useState('');
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'grouped' | 'list'>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'grouped' : 'list',
-  );
+  const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
+  const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
+  const boardRef = useRef<HTMLDivElement>(null);
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
@@ -850,6 +852,16 @@ export function PackagesScreen() {
     );
   };
 
+  const handleJumpToStatus = (target: ShipmentStatusFilter) => {
+    const next: ShipmentStatusFilter =
+      viewMode === 'grouped' && statusFilter === target ? 'all' : target;
+    setViewMode('grouped');
+    setStatusFilter(next);
+    window.setTimeout(() => {
+      boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
   const openThermalPrint = () => {
     if (allShipmentSummaries.length === 0) {
       toast.warning('Sin envíos para imprimir', 'Escanea al menos un envío de transporte primero.');
@@ -1061,335 +1073,6 @@ export function PackagesScreen() {
                 Registrar
               </Button>
             </form>
-          ) : null}
-
-          {/* Control por envío en móvil/tablet (en escritorio vive agrupado a la derecha) */}
-          {shipmentSummaries.length > 0 ? (
-            <Card
-              className={cn(
-                'overflow-hidden lg:hidden',
-                incompleteShipments.length > 0 && 'border-warning/40',
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                    Control por envío
-                  </span>
-                  {incompleteShipments.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      {incompleteShipments.length}{' '}
-                      {incompleteShipments.length === 1 ? 'incompleto' : 'incompletos'} (
-                      {formatNumber(totalMissingPackages)}{' '}
-                      {totalMissingPackages === 1 ? 'faltante' : 'faltantes'})
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-sm font-bold text-success">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      Series al día
-                    </span>
-                  )}
-                </div>
-                {shipmentSummaries.length > 2 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShipmentsExpanded((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
-                  >
-                    <span>
-                      {shipmentsExpanded ? 'Menos' : `Ver ${shipmentSummaries.length}`}
-                    </span>
-                    {shipmentsExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="divide-y divide-line">
-                {validSelectedShipments.length > 0 ? (
-                  <div className="hidden md:flex flex-wrap items-center justify-between gap-2 bg-brand-soft/45 px-3.5 py-2 text-xs">
-                    <span className="font-semibold text-brand-strong dark:text-brand">
-                      {formatNumber(validSelectedShipments.length)}{' '}
-                      {validSelectedShipments.length === 1
-                        ? 'envío seleccionado'
-                        : 'envíos seleccionados'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedShipments([])}
-                        className="rounded-lg px-2 py-1 font-semibold text-muted transition hover:text-ink"
-                      >
-                        Limpiar
-                      </button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={openThermalPrint}
-                        icon={<Printer className="h-3.5 w-3.5" />}
-                      >
-                        Imprimir 80 mm
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-                {(shipmentsExpanded ? shipmentSummaries : shipmentSummaries.slice(0, 2)).map(
-                  (entry) => {
-                    const hasMissing = entry.missingNumbers.length > 0;
-                    const isFiltered = query.trim() === entry.shipment;
-                    const isSelected = validSelectedShipments.includes(entry.shipment);
-                    const isEditing = editingShipment === entry.shipment;
-                    const spansMultipleDays = entry.dates.length > 1;
-                    const onlyOlderDay =
-                      dateFilter !== 'all' &&
-                      !spansMultipleDays &&
-                      entry.firstDate &&
-                      entry.firstDate !== dateFilter;
-
-                    return (
-                      <div
-                        key={entry.shipment}
-                        className={cn(
-                          'px-3.5 py-2.5 transition',
-                          isSelected && 'bg-brand-soft/25',
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => toggleSelectShipment(entry.shipment)}
-                            aria-label={`Seleccionar envío ${entry.shipment} para imprimir`}
-                            aria-pressed={isSelected}
-                            title={
-                              isSelected
-                                ? 'Quitar de la impresión 80 mm'
-                                : 'Seleccionar para imprimir en ticket 80 mm'
-                            }
-                            className="hidden md:flex mt-0.5 h-7 w-7 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface-2"
-                          >
-                            <span
-                              className={cn(
-                                'flex h-5 w-5 items-center justify-center rounded border transition',
-                                isSelected
-                                  ? 'border-brand bg-brand text-on-brand'
-                                  : 'border-line bg-surface-2 text-transparent',
-                              )}
-                            >
-                              <Check className="h-3.5 w-3.5 stroke-[3]" />
-                            </span>
-                          </button>
-                          <div className="min-w-0 flex-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isFiltered) {
-                                setQuery('');
-                                return;
-                              }
-                              setQuery(entry.shipment);
-                              if (
-                                dateFilter !== 'all' &&
-                                entry.dates.some((d) => d !== dateFilter)
-                              ) {
-                                setDateFilter('all');
-                              }
-                            }}
-                            className="w-full text-left"
-                            title={
-                              isFiltered
-                                ? 'Quitar filtro de este envío'
-                                : spansMultipleDays
-                                  ? 'Ver todas las lecturas de este envío en todos los días'
-                                  : 'Filtrar lecturas de este envío'
-                            }
-                          >
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                              <span
-                                className={cn(
-                                  'font-mono text-sm font-bold',
-                                  isFiltered
-                                    ? 'text-brand-strong dark:text-brand'
-                                    : 'text-ink',
-                                )}
-                              >
-                                Envío {entry.shipment}
-                              </span>
-                              <span className="tabular text-xs font-semibold text-muted">
-                                {formatNumber(entry.scannedNumbers.length)}/
-                                {formatNumber(entry.expectedTotal)} bultos
-                                {entry.declaredTotal
-                                  ? ' (total fijado)'
-                                  : entry.manifestExpectedPackages
-                                    ? ' (manifiesto)'
-                                    : ''}
-                                {spansMultipleDays ? ` · ${entry.dates.length} días` : ''}
-                                {onlyOlderDay ? ` · desde ${entry.firstDate}` : ''}
-                              </span>
-                            </div>
-                            {entry.manifestRecipient ||
-                            entry.manifestCommune ||
-                            entry.manifestReference ? (
-                              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs font-semibold text-brand-strong dark:text-brand">
-                                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  {[
-                                    entry.manifestRecipient,
-                                    entry.manifestCommune,
-                                    entry.manifestReference
-                                      ? `Ref. ${entry.manifestReference}`
-                                      : '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </span>
-                              </p>
-                            ) : null}
-                            {hasMissing ? (
-                              <p className="mt-1 text-[15px] font-bold leading-snug text-warning sm:text-base">
-                                {entry.missingNumbers.length === 1
-                                  ? 'Falta 1 bulto: '
-                                  : `Faltan ${entry.missingNumbers.length} bultos: `}
-                                <span className="font-mono text-base font-extrabold tracking-tight sm:text-lg">
-                                  {entry.missingSummary}
-                                </span>
-                              </p>
-                            ) : entry.expectedTotal > 1 ? (
-                              <p className="mt-1 text-sm font-semibold text-success">
-                                Serie completa (001–{formatPackageNumber(entry.expectedTotal)})
-                                {spansMultipleDays ? ` · en ${entry.dates.length} días` : ''}
-                              </p>
-                            ) : (
-                              <p className="mt-0.5 text-xs text-muted">
-                                Bulto 001 leído · fija el total de etiqueta si esperas más
-                              </p>
-                            )}
-                          </button>
-                          {entry.manifestReference ? (
-                            <ReferenceGmailLinks
-                              reference={entry.manifestReference}
-                              className="mt-1.5"
-                            />
-                          ) : null}
-                          {entry.dispatchInvoices && entry.dispatchInvoices.length > 0 ? (
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                              <span className="inline-flex items-center gap-1 font-semibold text-success">
-                                <FileText className="h-3.5 w-3.5 shrink-0" />
-                                Factura/s:{' '}
-                                <span className="font-mono font-bold">
-                                  {entry.dispatchInvoices.join(', ')}
-                                </span>
-                              </span>
-                              <ReferenceGmailLinks
-                                reference={entry.dispatchInvoices.join(', ')}
-                              />
-                            </div>
-                          ) : entry.dispatchOrders && entry.dispatchOrders.length > 0 ? (
-                            <p className="mt-1 text-[11px] text-muted">
-                              Orden{' '}
-                              <span className="font-mono font-semibold text-ink">
-                                {entry.dispatchOrders.join(', ')}
-                              </span>{' '}
-                              · Sin factura vinculada aún
-                            </p>
-                          ) : null}
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openExpectedEditor(
-                                  entry.shipment,
-                                  entry.declaredTotal ?? entry.expectedTotal,
-                                )
-                              }
-                              className={cn(
-                                'inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition',
-                                entry.declaredTotal
-                                  ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
-                                  : 'border-line bg-surface-2 text-muted hover:text-ink',
-                              )}
-                              title="Fijar cantidad total impresa en la guía (ej. 16 de 1/16)"
-                            >
-                              <Hash className="h-3.5 w-3.5" />
-                              <span>
-                                {entry.declaredTotal
-                                  ? `Total: ${entry.declaredTotal}`
-                                  : 'Total guía'}
-                              </span>
-                            </button>
-                            {canDeleteBatch ? (
-                              <button
-                                type="button"
-                                onClick={() => void removeShipmentBatch(entry.shipment)}
-                                aria-label={`Eliminar envío ${entry.shipment}`}
-                                title="Eliminar todas las lecturas de este envío"
-                                className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        {isEditing ? (
-                          <form
-                            onSubmit={(event) => {
-                              event.preventDefault();
-                              saveExpectedForShipment(entry.shipment);
-                            }}
-                            className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-2/70 p-2"
-                          >
-                            <label className="text-xs font-semibold text-muted">
-                              Total etiqueta (ej. 16):
-                            </label>
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={1}
-                              max={999}
-                              value={expectedInput}
-                              onChange={(event) => setExpectedInput(event.target.value)}
-                              autoFocus
-                              className="h-9 w-20 rounded-lg border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none focus:border-brand"
-                            />
-                            <Button type="submit" size="sm" variant="primary">
-                              Guardar
-                            </Button>
-                            {entry.declaredTotal ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  store.savePackageShipmentExpected(entry.shipment, null);
-                                  setEditingShipment(null);
-                                  focusInput();
-                                }}
-                              >
-                                Quitar
-                              </Button>
-                            ) : null}
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setEditingShipment(null)}
-                            >
-                              Cancelar
-                            </Button>
-                          </form>
-                        ) : null}
-                      </div>
-                    );
-                  },
-                )}
-              </div>
-            </Card>
           ) : null}
 
           {/* Resumen rápido de último pistoleo */}
@@ -1681,185 +1364,242 @@ export function PackagesScreen() {
               icon={<Calendar className="h-4 w-4" />}
               tone="neutral"
             />
-            <StatCard
-              compact
-              className="hidden xl:block"
-              label="Envíos completos"
-              value={formatNumber(completeShipmentsCount)}
-              hint={
-                shipmentSummaries.length > 0
-                  ? `de ${formatNumber(shipmentSummaries.length)} en vista`
-                  : 'Sin envíos aún'
-              }
-              icon={<CheckCircle2 className="h-4 w-4" />}
-              tone={completeShipmentsCount > 0 ? 'success' : 'neutral'}
-            />
-            <StatCard
-              compact
-              className="hidden xl:block"
-              label="Envíos incompletos"
-              value={formatNumber(incompleteShipments.length)}
-              hint={
-                incompleteShipments.length > 0
-                  ? `${formatNumber(totalMissingPackages)} bulto${totalMissingPackages === 1 ? '' : 's'} faltante${totalMissingPackages === 1 ? '' : 's'}`
-                  : 'Sin faltantes'
-              }
-              icon={<AlertTriangle className="h-4 w-4" />}
-              tone={incompleteShipments.length > 0 ? 'warning' : 'neutral'}
-            />
+            <button
+              type="button"
+              onClick={() => handleJumpToStatus('incomplete')}
+              aria-pressed={viewMode === 'grouped' && statusFilter === 'incomplete'}
+              className="w-full text-left transition active:scale-[0.98]"
+            >
+              <StatCard
+                compact
+                label="Incompletos"
+                value={formatNumber(incompleteShipments.length)}
+                hint={
+                  incompleteShipments.length > 0
+                    ? `${formatNumber(totalMissingPackages)} bulto${totalMissingPackages === 1 ? '' : 's'} faltante${totalMissingPackages === 1 ? '' : 's'}`
+                    : 'Sin faltantes'
+                }
+                icon={<AlertTriangle className="h-4 w-4" />}
+                tone={incompleteShipments.length > 0 ? 'warning' : 'neutral'}
+                className={cn(
+                  'h-full transition',
+                  incompleteShipments.length > 0 &&
+                    'border-warning/45 bg-warning-soft/55 dark:bg-warning-soft/35',
+                  viewMode === 'grouped' &&
+                    statusFilter === 'incomplete' &&
+                    'ring-2 ring-warning/60',
+                )}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleJumpToStatus('complete')}
+              aria-pressed={viewMode === 'grouped' && statusFilter === 'complete'}
+              className="w-full text-left transition active:scale-[0.98]"
+            >
+              <StatCard
+                compact
+                label="Completos"
+                value={formatNumber(completeShipmentsCount)}
+                hint={
+                  shipmentSummaries.length > 0
+                    ? `de ${formatNumber(shipmentSummaries.length)} envíos`
+                    : 'Sin envíos aún'
+                }
+                icon={<CheckCircle2 className="h-4 w-4" />}
+                tone={completeShipmentsCount > 0 ? 'success' : 'neutral'}
+                className={cn(
+                  'h-full transition',
+                  completeShipmentsCount > 0 &&
+                    'border-success/40 bg-success-soft/45 dark:bg-success-soft/30',
+                  viewMode === 'grouped' &&
+                    statusFilter === 'complete' &&
+                    'ring-2 ring-success/55',
+                )}
+              />
+            </button>
           </div>
 
-          {/* Control de duplicados del día (móvil/tablet; en escritorio vive en la columna izquierda) */}
-          <Card className="px-3.5 py-0.5 lg:hidden">
-            <Toggle
-              checked={blockDuplicates}
-              onChange={(checked) => {
-                store.updateConfig({ blockDuplicatePackages: checked });
-                focusInput();
-              }}
-              icon={<ShieldCheck className="h-4 w-4 text-brand" />}
-              label="Bloquear repetidos hoy"
-              description={
-                blockDuplicates
-                  ? 'Evita contar dos veces la misma etiqueta en el día.'
-                  : 'Permite contar códigos repetidos (solo muestra aviso).'
-              }
-            />
+          {/* Opciones y totales por día plegables en móvil/tablet (en escritorio viven fijos a la izquierda) */}
+          <Card className="overflow-hidden lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileOptionsOpen((prev) => !prev)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-muted transition hover:bg-surface-2/60"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-brand" />
+                <span className="truncate text-ink">Opciones y totales por día</span>
+                <span className="tabular text-muted">
+                  · {blockDuplicates ? 'Sin repetidos' : 'Permite repetidos'}
+                  {dailySummary.length > 0 ? ` · ${dailySummary.length} d` : ''}
+                </span>
+              </span>
+              {mobileOptionsOpen ? (
+                <ChevronUp className="h-4 w-4 shrink-0" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0" />
+              )}
+            </button>
+            {mobileOptionsOpen ? (
+              <div className="divide-y divide-line border-t border-line">
+                <div className="px-3.5 py-0.5">
+                  <Toggle
+                    checked={blockDuplicates}
+                    onChange={(checked) => {
+                      store.updateConfig({ blockDuplicatePackages: checked });
+                      focusInput();
+                    }}
+                    icon={<ShieldCheck className="h-4 w-4 text-brand" />}
+                    label="Bloquear repetidos hoy"
+                    description={
+                      blockDuplicates
+                        ? 'Evita contar dos veces la misma etiqueta en el día.'
+                        : 'Permite contar códigos repetidos (solo muestra aviso).'
+                    }
+                  />
+                </div>
+                {dailySummary.length > 0 ? (
+                  <div>
+                    <div className="flex items-center justify-between bg-surface-2/40 px-4 py-2">
+                      <span className="text-[11px] font-semibold text-muted">
+                        Totales por día
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {dateFilter !== 'all' ? (
+                          <button
+                            type="button"
+                            onClick={() => setDateFilter('all')}
+                            className="text-xs font-semibold text-brand hover:underline"
+                          >
+                            Ver todos
+                          </button>
+                        ) : null}
+                        {dailySummary.length > 4 ? (
+                          <button
+                            type="button"
+                            onClick={() => setSummaryExpanded((prev) => !prev)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
+                          >
+                            <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
+                            {summaryExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="divide-y divide-line">
+                      {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
+                        const selected = dateFilter === entry.dateLabel;
+                        return (
+                          <div
+                            key={entry.dateLabel}
+                            className={cn(
+                              'flex min-h-[44px] items-center justify-between gap-2 pl-4 pr-2.5 py-1.5 text-sm transition',
+                              selected
+                                ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
+                                : 'text-ink hover:bg-surface-2/60',
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDateFilter(entry.dateLabel);
+                                setMobileOptionsOpen(false);
+                              }}
+                              className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1 text-left"
+                            >
+                              <span className="truncate">
+                                {entry.dateLabel === today ? 'Hoy · ' : ''}
+                                {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
+                              </span>
+                              <span className="tabular shrink-0 font-bold">
+                                {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
+                              </span>
+                            </button>
+                            {canDeleteBatch ? (
+                              <button
+                                type="button"
+                                onClick={() => void removeDayBatch(entry)}
+                                aria-label={`Eliminar bultos del ${entry.dateLabel}`}
+                                title="Eliminar todas las lecturas de este día"
+                                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </Card>
 
-          {dailySummary.length > 0 ? (
-            <Card className="overflow-hidden lg:hidden">
-              <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-                <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  Totales por día
-                </span>
-                <div className="flex items-center gap-3">
-                  {dateFilter !== 'all' ? (
-                    <button
-                      type="button"
-                      onClick={() => setDateFilter('all')}
-                      className="text-xs font-semibold text-brand hover:underline"
-                    >
-                      Ver todos
-                    </button>
-                  ) : null}
-                  {dailySummary.length > 4 ? (
-                    <button
-                      type="button"
-                      onClick={() => setSummaryExpanded((prev) => !prev)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
-                    >
-                      <span>{summaryExpanded ? 'Menos' : `Ver ${dailySummary.length}`}</span>
-                      {summaryExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div className="divide-y divide-line">
-                {(summaryExpanded ? dailySummary : dailySummary.slice(0, 4)).map((entry) => {
-                  const selected = dateFilter === entry.dateLabel;
-                  return (
-                    <div
-                      key={entry.dateLabel}
-                      className={cn(
-                        'flex min-h-[44px] items-center justify-between gap-2 pl-4 pr-2.5 py-1.5 text-sm transition',
-                        selected
-                          ? 'bg-brand-soft/65 font-semibold text-brand-strong dark:text-brand'
-                          : 'text-ink hover:bg-surface-2/60',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setDateFilter(entry.dateLabel)}
-                        className="flex min-w-0 flex-1 items-center justify-between gap-3 py-1 text-left"
-                      >
-                        <span className="truncate">
-                          {entry.dateLabel === today ? 'Hoy · ' : ''}
-                          {entry.dayLabel} · <span className="tabular text-muted">{entry.dateLabel}</span>
-                        </span>
-                        <span className="tabular shrink-0 font-bold">
-                          {formatNumber(entry.count)} {entry.count === 1 ? 'bulto' : 'bultos'}
-                        </span>
-                      </button>
-                      {canDeleteBatch ? (
-                        <button
-                          type="button"
-                          onClick={() => void removeDayBatch(entry)}
-                          aria-label={`Eliminar bultos del ${entry.dateLabel}`}
-                          title="Eliminar todas las lecturas de este día"
-                          className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-          ) : null}
-
           {/* Barra unificada: fecha, búsqueda y selector de vista (Por envío | Lista) */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-2 sm:w-56">
-              <select
-                value={dateFilter}
-                onChange={(event) => setDateFilter(event.target.value)}
-                aria-label="Filtrar por día"
-                className="h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink outline-none transition focus:border-brand dark:border-[#50505d]"
+          <div ref={boardRef} className="scroll-mt-20 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2 sm:contents">
+              <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+                <select
+                  value={dateFilter}
+                  onChange={(event) => setDateFilter(event.target.value)}
+                  aria-label="Filtrar por día"
+                  className="h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink outline-none transition focus:border-brand dark:border-[#50505d]"
+                >
+                  {availableDates.map((date) => (
+                    <option key={date} value={date}>
+                      {formatPackageDayHeading(date)}
+                    </option>
+                  ))}
+                  <option value="all">Todos los días ({formatNumber(livePackages.length)})</option>
+                </select>
+              </div>
+              <div
+                className="inline-flex h-11 shrink-0 items-center rounded-xl border border-line bg-surface p-1 sm:order-3"
+                role="group"
+                aria-label="Modo de visualización"
               >
-                {availableDates.map((date) => (
-                  <option key={date} value={date}>
-                    {formatPackageDayHeading(date)}
-                  </option>
-                ))}
-                <option value="all">Todos los días ({formatNumber(livePackages.length)})</option>
-              </select>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grouped')}
+                  aria-pressed={viewMode === 'grouped'}
+                  className={cn(
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
+                    viewMode === 'grouped'
+                      ? 'bg-brand text-on-brand shadow-2xs'
+                      : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Por envío</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-pressed={viewMode === 'list'}
+                  className={cn(
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
+                    viewMode === 'list'
+                      ? 'bg-brand text-on-brand shadow-2xs'
+                      : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  <span>Lista</span>
+                </button>
+              </div>
             </div>
             <SearchInput
               value={query}
               onChange={setQuery}
               placeholder="Buscar envío, local, comuna, ref., factura u orden…"
-              className="flex-1"
+              className="flex-1 sm:order-2"
             />
-            <div
-              className="inline-flex h-11 shrink-0 items-center rounded-xl border border-line bg-surface p-1"
-              role="group"
-              aria-label="Modo de visualización"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode('grouped')}
-                aria-pressed={viewMode === 'grouped'}
-                className={cn(
-                  'inline-flex h-full items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
-                  viewMode === 'grouped'
-                    ? 'bg-brand text-on-brand shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Por envío</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('list')}
-                aria-pressed={viewMode === 'list'}
-                className={cn(
-                  'inline-flex h-full items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition',
-                  viewMode === 'list'
-                    ? 'bg-brand text-on-brand shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                <List className="h-3.5 w-3.5" />
-                <span>Lista</span>
-              </button>
-            </div>
           </div>
 
           {/* Barra de selección para imprimir 80 mm en escritorio */}
@@ -1916,6 +1656,8 @@ export function PackagesScreen() {
               query={query}
               dateFilter={dateFilter}
               canDeleteBatch={canDeleteBatch}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
               onToggleSelect={toggleSelectShipment}
               onOpenExpected={openExpectedEditor}
               onExpectedInputChange={setExpectedInput}
