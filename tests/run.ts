@@ -37,6 +37,7 @@ import {
 import {
   buildCorreosTrackingUrl,
   buildGmailSearchUrl,
+  buildShipmentGmailLookupTokens,
   buildShipmentPrintDetails,
   extractReferenceSearchTokens,
   formatMissingPackageRanges,
@@ -1531,6 +1532,35 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(shallowEqual({ a: 1, b: 'x' }, { a: 1, b: 'y' }), false);
     assert.equal(shallowEqual({ a: 1 }, { a: 1, b: undefined }), false);
     assert.equal(shallowEqual({ a: 1, b: 2 }, { a: 1, c: 2 }), false);
+  });
+
+  test('buildShipmentGmailLookupTokens: genera chips desde envío, orden y SSCC sin duplicados', () => {
+    const tokens = buildShipmentGmailLookupTokens({
+      shipment: '777003947317',
+      orders: ['ORD-257118', '257118', '12'],
+      containers: [
+        '00678025500004190665',
+        '678025500004190665',
+        '00678025500004190777',
+        '00678025500004190888',
+      ],
+    });
+    assert.deepEqual(
+      tokens.map((t) => t.query),
+      ['777003947317', '257118', '678025500004190665', '678025500004190777'],
+    );
+    assert.equal(tokens[2].label, 'Cont. …190665');
+
+    const onlyOrder = buildShipmentGmailLookupTokens({
+      shipment: '777003947317',
+      orders: ['257118'],
+      includeShipment: false,
+      includeContainers: false,
+    });
+    assert.deepEqual(
+      onlyOrder.map((t) => ({ label: t.label, query: t.query })),
+      [{ label: 'Ord. 257118', query: '257118' }],
+    );
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

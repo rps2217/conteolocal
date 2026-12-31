@@ -300,6 +300,86 @@ export function buildGmailSearchUrl(term: string): string {
   return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(term.trim())}`;
 }
 
+export interface ShipmentGmailToken {
+  key: string;
+  label: string;
+  query: string;
+  title: string;
+}
+
+/**
+ * Arma términos de búsqueda directa en Gmail a partir de lo ya pisteado
+ * (envío, orden Knop y/o contenedor SSCC) cuando aún no hay referencia o factura.
+ */
+export function buildShipmentGmailLookupTokens(input: {
+  shipment?: string;
+  orders?: string[];
+  containers?: string[];
+  includeShipment?: boolean;
+  includeOrders?: boolean;
+  includeContainers?: boolean;
+}): ShipmentGmailToken[] {
+  const tokens: ShipmentGmailToken[] = [];
+  const seenQueries = new Set<string>();
+
+  const add = (token: ShipmentGmailToken): boolean => {
+    const normalized = token.query.trim();
+    if (!normalized || seenQueries.has(normalized)) return false;
+    seenQueries.add(normalized);
+    tokens.push({ ...token, query: normalized });
+    return true;
+  };
+
+  if (input.includeShipment !== false && input.shipment) {
+    const cleanShipment = input.shipment.replace(/\s+/g, '').trim();
+    if (cleanShipment.length >= 4) {
+      add({
+        key: `ship:${cleanShipment}`,
+        label: `Envío ${cleanShipment}`,
+        query: cleanShipment,
+        title: `Buscar envío ${cleanShipment} en Gmail`,
+      });
+    }
+  }
+
+  if (input.includeOrders !== false && input.orders?.length) {
+    for (const rawOrder of input.orders) {
+      const cleanOrder = rawOrder.replace(/\D+/g, '').trim();
+      if (cleanOrder.length < 4) continue;
+      add({
+        key: `ord:${cleanOrder}`,
+        label: `Ord. ${cleanOrder}`,
+        query: cleanOrder,
+        title: `Buscar orden ${cleanOrder} en Gmail`,
+      });
+    }
+  }
+
+  if (input.includeContainers !== false && input.containers?.length) {
+    let addedContainers = 0;
+    for (const rawContainer of input.containers) {
+      if (addedContainers >= 2) break;
+      let clean = rawContainer.replace(/\D+/g, '').trim();
+      if (clean.length === 20 && clean.startsWith('00')) {
+        clean = clean.slice(2);
+      }
+      if (clean.length < 18) continue;
+      if (
+        add({
+          key: `cont:${clean}`,
+          label: `Cont. …${clean.slice(-6)}`,
+          query: clean,
+          title: `Buscar contenedor SSCC ${clean} en Gmail`,
+        })
+      ) {
+        addedContainers += 1;
+      }
+    }
+  }
+
+  return tokens;
+}
+
 /** URL de seguimiento en línea oficial de CorreosChile */
 export const CORREOS_CHILE_TRACKING_URL = 'https://www.correos.cl/seguimiento-en-linea';
 

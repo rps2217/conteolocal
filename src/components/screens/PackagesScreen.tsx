@@ -106,9 +106,54 @@ export function PackagesScreen() {
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
+  const [lookingUpShipment, setLookingUpShipment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
   const boardRef = useRef<HTMLDivElement>(null);
+
+  const gmailBridgeEnabled = Boolean(
+    config.gmailManifestsEnabled && (config.gmailBridgeUrl ?? '').trim(),
+  );
+
+  const handleLookupShipmentInvoice = useCallback(
+    async (target: { shipment: string; orders: string[]; containers: string[] }) => {
+      if (lookingUpShipment) return;
+      setLookingUpShipment(target.shipment);
+      try {
+        const res = await store.syncOrderDispatchesFromGmail({
+          targetOrders: target.orders,
+          targetContainers: target.containers,
+          includeMatched: true,
+        });
+        if (!res.ok) {
+          toast.warning(
+            'No se pudo consultar Gmail',
+            res.message ?? 'Verifica la conexión con GmailBridge.',
+          );
+          return;
+        }
+        if (res.invoices.length > 0) {
+          const detail = res.invoices
+            .map((item) =>
+              item.invoices.length > 0
+                ? `Ord. ${item.orderNumber} → Fact. ${item.invoices.join(', ')}`
+                : `Ord. ${item.orderNumber} encontrada`,
+            )
+            .join(' · ');
+          toast.success('Factura vinculada desde Gmail', detail);
+        } else {
+          toast.info(
+            'Sin aviso en Gmail',
+            res.message ??
+              'No se encontró factura para este envío. Prueba los accesos directos para buscarlo manualmente.',
+          );
+        }
+      } finally {
+        setLookingUpShipment(null);
+      }
+    },
+    [lookingUpShipment],
+  );
   const demoSeqRef = useRef(0);
 
   const today = todayDateLabel();
@@ -1428,6 +1473,9 @@ export function PackagesScreen() {
               onRemoveScan={(item) => void removeScan(item)}
               onUnlinkContainer={(item) => void unlinkContainer(item)}
               onUnlinkOrder={(item) => void unlinkOrder(item)}
+              gmailBridgeEnabled={gmailBridgeEnabled}
+              lookingUpShipment={lookingUpShipment}
+              onLookupShipmentInvoice={(target) => void handleLookupShipmentInvoice(target)}
             />
           ) : (
             <PackageListView

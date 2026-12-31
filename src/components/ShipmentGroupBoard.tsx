@@ -16,6 +16,7 @@ import {
 import { Button } from './ui/Button';
 import { CorreosTrackingLink } from './CorreosTrackingLink';
 import { ReferenceGmailLinks } from './ReferenceGmailLinks';
+import { ShipmentGmailLookup } from './packages/ShipmentGmailLookup';
 import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
 import { useIsDesktopViewport } from '../lib/useMediaQuery';
@@ -66,6 +67,13 @@ interface ShipmentGroupBoardProps {
   onRemoveScan: (item: PackageScan) => void;
   onUnlinkContainer: (item: PackageScan) => void;
   onUnlinkOrder: (item: PackageScan) => void;
+  gmailBridgeEnabled?: boolean;
+  lookingUpShipment?: string | null;
+  onLookupShipmentInvoice?: (target: {
+    shipment: string;
+    orders: string[];
+    containers: string[];
+  }) => void;
 }
 
 export function ShipmentGroupBoard({
@@ -92,6 +100,9 @@ export function ShipmentGroupBoard({
   onRemoveScan,
   onUnlinkContainer,
   onUnlinkOrder,
+  gmailBridgeEnabled = false,
+  lookingUpShipment = null,
+  onLookupShipmentInvoice,
 }: ShipmentGroupBoardProps) {
   const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
   const statusFilter = controlledStatusFilter ?? internalStatusFilter;
@@ -377,6 +388,8 @@ export function ShipmentGroupBoard({
           const pkgByNumber = new Map<number, PackageScan>();
           let linkedContainerCount = 0;
           let linkedOrderCount = 0;
+          const uniqueContainers = new Set<string>();
+          const uniqueOrders = new Set<string>(entry.dispatchOrders ?? []);
           for (const pkg of pkgs) {
             const parts = resolvePackageParts(pkg);
             if (parts.packageNumber) {
@@ -385,9 +398,19 @@ export function ShipmentGroupBoard({
                 pkgByNumber.set(num, pkg);
               }
             }
-            if (parts.containerCode) linkedContainerCount += 1;
-            if (parts.orderNumber) linkedOrderCount += 1;
+            if (parts.containerCode) {
+              linkedContainerCount += 1;
+              uniqueContainers.add(parts.containerCode);
+            }
+            if (parts.orderNumber) {
+              linkedOrderCount += 1;
+              uniqueOrders.add(parts.orderNumber);
+            }
           }
+          const shipmentContainers = [...uniqueContainers];
+          const shipmentOrders = [...uniqueOrders];
+          const canLookupInvoice =
+            gmailBridgeEnabled && (shipmentOrders.length > 0 || shipmentContainers.length > 0);
 
           const showSlotMatrix =
             entry.expectedTotal > 0 &&
@@ -556,24 +579,26 @@ export function ShipmentGroupBoard({
                         ) : null}
                       </div>
 
-                      {/* Accesos directos a Gmail para Ref. y Factura/s */}
-                      {entry.manifestReference ||
-                      (entry.dispatchInvoices && entry.dispatchInvoices.length > 0) ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                          {entry.manifestReference ? (
-                            <ReferenceGmailLinks
-                              reference={entry.manifestReference}
-                              label="Gmail ref.:"
-                            />
-                          ) : null}
-                          {entry.dispatchInvoices && entry.dispatchInvoices.length > 0 ? (
-                            <ReferenceGmailLinks
-                              reference={entry.dispatchInvoices.join(', ')}
-                              label="Gmail fact.:"
-                            />
-                          ) : null}
-                        </div>
-                      ) : null}
+                      {/* Accesos directos a Gmail (referencia, factura o datos pisteados) */}
+                      <ShipmentGmailLookup
+                        shipment={entry.shipment}
+                        manifestReference={entry.manifestReference}
+                        dispatchOrders={shipmentOrders}
+                        dispatchInvoices={entry.dispatchInvoices}
+                        containerCodes={shipmentContainers}
+                        canLookupInvoice={canLookupInvoice}
+                        lookingUpInvoice={lookingUpShipment === entry.shipment}
+                        onLookupInvoice={
+                          onLookupShipmentInvoice
+                            ? () =>
+                                onLookupShipmentInvoice({
+                                  shipment: entry.shipment,
+                                  orders: shipmentOrders,
+                                  containers: shipmentContainers,
+                                })
+                            : undefined
+                        }
+                      />
                     </div>
                   </div>
 

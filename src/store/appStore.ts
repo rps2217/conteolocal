@@ -2021,6 +2021,8 @@ class AppStore {
   async syncOrderDispatchesFromGmail(options: {
     days?: number;
     includeMatched?: boolean;
+    targetOrders?: string[];
+    targetContainers?: string[];
     onProgress?: (status: string) => void;
   } = {}): Promise<{
     ok: boolean;
@@ -2068,23 +2070,35 @@ class AppStore {
 
     const activeOrders = new Set<string>();
     const activeContainers = new Set<string>();
-    for (const pkg of this.state.packages) {
-      if (pkg.deletedAt) continue;
-      const parts = resolvePackageParts(pkg);
-      if (parts.orderNumber) {
-        const clean = parts.orderNumber.replace(/\D+/g, '').trim();
-        if (clean.length >= 4) activeOrders.add(clean);
-      }
-      if (parts.containerCode) {
-        const clean = parts.containerCode.replace(/\D+/g, '').trim();
-        if (clean.length >= 18) {
-          activeContainers.add(clean);
-          if (clean.startsWith('00') && clean.length === 20) {
-            activeContainers.add(clean.slice(2));
-          } else if (clean.length === 18) {
-            activeContainers.add(`00${clean}`);
-          }
+    const addNormalizedOrder = (raw?: string) => {
+      if (!raw) return;
+      const clean = raw.replace(/\D+/g, '').trim();
+      if (clean.length >= 4) activeOrders.add(clean);
+    };
+    const addNormalizedContainer = (raw?: string) => {
+      if (!raw) return;
+      const clean = raw.replace(/\D+/g, '').trim();
+      if (clean.length >= 18) {
+        activeContainers.add(clean);
+        if (clean.startsWith('00') && clean.length === 20) {
+          activeContainers.add(clean.slice(2));
+        } else if (clean.length === 18) {
+          activeContainers.add(`00${clean}`);
         }
+      }
+    };
+
+    const isTargeted =
+      (options.targetOrders?.length ?? 0) > 0 || (options.targetContainers?.length ?? 0) > 0;
+    if (isTargeted) {
+      for (const order of options.targetOrders ?? []) addNormalizedOrder(order);
+      for (const container of options.targetContainers ?? []) addNormalizedContainer(container);
+    } else {
+      for (const pkg of this.state.packages) {
+        if (pkg.deletedAt) continue;
+        const parts = resolvePackageParts(pkg);
+        addNormalizedOrder(parts.orderNumber);
+        addNormalizedContainer(parts.containerCode);
       }
     }
 
@@ -2101,7 +2115,9 @@ class AppStore {
       return {
         ...empty,
         ok: true,
-        message: 'Aún no hay bultos pistoleados con número de Orden o Contenedor SSCC.',
+        message: isTargeted
+          ? 'Este envío aún no tiene Orden ni Contenedor SSCC vinculado.'
+          : 'Aún no hay bultos pistoleados con número de Orden o Contenedor SSCC.',
       };
     }
 
