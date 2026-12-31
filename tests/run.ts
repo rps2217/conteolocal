@@ -66,6 +66,13 @@ import {
 } from '../src/lib/manifestText';
 import { shallowEqual } from '../src/lib/shallowEqual';
 import {
+  buildGmailAttachmentKey,
+  buildImportedManifestIndex,
+  resolveAttachmentAnalysis,
+  trimAnalyzedAttachments,
+  type PersistedAttachmentAnalysis,
+} from '../src/lib/analyzedAttachments';
+import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
   DEFAULT_MANIFEST_SENDERS,
@@ -1561,6 +1568,79 @@ async function runAsyncSuites(): Promise<void> {
       onlyOrder.map((t) => ({ label: t.label, query: t.query })),
       [{ label: 'Ord. 257118', query: '257118' }],
     );
+  });
+
+  test('analyzedAttachments: distingue por messageId+índice+nombre, cruza importados y recorta historial', () => {
+    const itemA = { messageId: 'msg-1', attachmentIndex: 0, filename: 'manifiesto.pdf' };
+    const itemB = { messageId: 'msg-2', attachmentIndex: 0, filename: 'manifiesto.pdf' };
+    const keyA = buildGmailAttachmentKey(itemA);
+    assert.notEqual(keyA, buildGmailAttachmentKey(itemB));
+
+    const persisted: Record<string, PersistedAttachmentAnalysis> = {
+      [keyA]: {
+        key: keyA,
+        ...itemA,
+        status: 'no_commune',
+        label: 'Sin ANTOFAGASTA',
+        tone: 'neutral',
+        summary: 'Revisado',
+        rowsDetected: 5,
+        entriesAdded: 0,
+        alreadyLoaded: 0,
+        hasTargetCommuneInText: false,
+        isLikelyScanned: false,
+        analyzedAt: 1000,
+      },
+    };
+    const importedIndex = buildImportedManifestIndex([
+      {
+        id: 'mf_1',
+        manifestNumber: '26102631',
+        manifestDate: '16-12-2026',
+        recipient: 'FARMACIAS KNOP LOCAL 121',
+        shipment: '777003947317',
+        reference: '597871',
+        expectedPackages: 2,
+        source: 'gmail',
+        gmailMessageId: 'msg-2',
+        importedAt: 2000,
+      },
+      {
+        id: 'mf_del',
+        manifestNumber: '26100000',
+        manifestDate: '01-12-2026',
+        recipient: 'FARMACIAS KNOP LOCAL 121',
+        shipment: '777000000001',
+        expectedPackages: 1,
+        source: 'gmail',
+        gmailMessageId: 'msg-3',
+        importedAt: 500,
+        deletedAt: 600,
+      },
+    ]);
+
+    assert.equal(resolveAttachmentAnalysis(itemA, persisted, importedIndex)?.status, 'no_commune');
+    const resolvedImported = resolveAttachmentAnalysis(itemB, persisted, importedIndex);
+    assert.equal(resolvedImported?.label, 'Ya importado');
+    assert.equal(resolvedImported?.importedShipments?.[0].shipment, '777003947317');
+    assert.equal(
+      resolveAttachmentAnalysis(
+        { messageId: 'msg-3', attachmentIndex: 0, filename: 'otro.pdf' },
+        persisted,
+        importedIndex,
+      ),
+      null,
+    );
+
+    const trimmed = trimAnalyzedAttachments(
+      {
+        old: { ...persisted[keyA], key: 'old', analyzedAt: 100 },
+        mid: { ...persisted[keyA], key: 'mid', analyzedAt: 200 },
+        newest: { ...persisted[keyA], key: 'newest', analyzedAt: 300 },
+      },
+      2,
+    );
+    assert.deepEqual(Object.keys(trimmed).sort(), ['mid', 'newest']);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

@@ -28,6 +28,14 @@ import {
   matchesManifestTarget,
 } from '../lib/manifestText';
 import {
+  buildGmailAttachmentKey,
+  buildImportedManifestIndex,
+  loadAnalyzedAttachments,
+  resolveAttachmentAnalysis,
+  saveAnalyzedAttachment,
+  type PersistedAttachmentAnalysis,
+} from '../lib/analyzedAttachments';
+import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
   parseManifestSenders,
@@ -92,7 +100,7 @@ interface EmailAnalysisState {
 }
 
 function emailItemKey(item: GmailManifestEmailItem): string {
-  return `${item.messageId}:${item.attachmentIndex}:${item.filename}`;
+  return buildGmailAttachmentKey(item);
 }
 
 function formatFileSize(bytes: number): string {
@@ -142,6 +150,10 @@ export function ManifestImportModal({
   const [analyzingKeys, setAnalyzingKeys] = useState<Record<string, boolean>>({});
   const [ocrProgress, setOcrProgress] = useState('');
   const [analysisByKey, setAnalysisByKey] = useState<Record<string, EmailAnalysisState>>({});
+  const [persistedAnalyses, setPersistedAnalyses] = useState<
+    Record<string, PersistedAttachmentAnalysis>
+  >(() => loadAnalyzedAttachments());
+  const [hideAnalyzedEmails, setHideAnalyzedEmails] = useState(false);
   const [manualTrackingByKey, setManualTrackingByKey] = useState<Record<string, string>>({});
   const [manualReferenceByKey, setManualReferenceByKey] = useState<Record<string, string>>({});
   const [savingManualKey, setSavingManualKey] = useState<string | null>(null);
@@ -151,6 +163,72 @@ export function ManifestImportModal({
     tone: 'ok' | 'warn' | 'error';
     text: string;
   } | null>(null);
+
+  const importedByMessageId = useMemo(
+    () => buildImportedManifestIndex(state.manifests),
+    [state.manifests],
+  );
+
+  const persistAnalysisResult = (
+    item: GmailManifestEmailItem,
+    nextState: EmailAnalysisState,
+  ) => {
+    if (nextState.status === 'error') return;
+    const status = nextState.status;
+    const key = emailItemKey(item);
+    setPersistedAnalyses((prev) =>
+      saveAnalyzedAttachment(prev, {
+        key,
+        messageId: item.messageId,
+        attachmentIndex: item.attachmentIndex,
+        filename: item.filename,
+        status,
+        label: nextState.label,
+        tone: nextState.tone,
+        summary: nextState.summary,
+        rowsDetected: nextState.rowsDetected,
+        entriesAdded: nextState.entriesAdded,
+        alreadyLoaded: nextState.alreadyLoaded,
+        hasTargetCommuneInText: nextState.hasTargetCommuneInText,
+        isLikelyScanned: nextState.isLikelyScanned,
+        manifestNumber: nextState.manifestNumber,
+        manifestDate: nextState.manifestDate,
+        importedShipments: nextState.importedShipments,
+        usedDriveOcr: nextState.usedDriveOcr,
+        decodedBarcodesCount: nextState.decodedBarcodesCount,
+        unreadableTrackingCount: nextState.unreadableTrackingCount,
+        analyzedAt: Date.now(),
+      }),
+    );
+  };
+
+  const getEffectiveAnalysis = (item: GmailManifestEmailItem): EmailAnalysisState | undefined => {
+    const key = emailItemKey(item);
+    const live = analysisByKey[key];
+    if (live) return live;
+    const stored = resolveAttachmentAnalysis(item, persistedAnalyses, importedByMessageId);
+    if (!stored) return undefined;
+    return {
+      status: stored.status,
+      label: stored.label,
+      tone: stored.tone,
+      summary: stored.summary,
+      rowsDetected: stored.rowsDetected,
+      entriesAdded: stored.entriesAdded,
+      alreadyLoaded: stored.alreadyLoaded,
+      hasTargetCommuneInText: stored.hasTargetCommuneInText,
+      isLikelyScanned: stored.isLikelyScanned,
+      pageTextSample: '',
+      communeOnlyMatches: [],
+      warnings: [],
+      usedDriveOcr: stored.usedDriveOcr,
+      manifestNumber: stored.manifestNumber,
+      manifestDate: stored.manifestDate,
+      importedShipments: stored.importedShipments,
+      decodedBarcodesCount: stored.decodedBarcodesCount,
+      unreadableTrackingCount: stored.unreadableTrackingCount,
+    };
+  };
 
   useEffect(() => {
     setSendersDraft((config.manifestEmailSenders ?? DEFAULT_MANIFEST_SENDERS).join(', '));
@@ -756,6 +834,7 @@ export function ManifestImportModal({
       }
 
       setAnalysisByKey((prev) => ({ ...prev, [key]: nextState }));
+      persistAnalysisResult(item, nextState);
       setExpandedEmailKey(key);
     } finally {
       setAnalyzingKeys((prev) => ({ ...prev, [key]: false }));
@@ -824,23 +903,25 @@ export function ManifestImportModal({
       }
       setManualTrackingByKey((prev) => ({ ...prev, [key]: '' }));
       setManualReferenceByKey((prev) => ({ ...prev, [key]: '' }));
+      const manualNextState: EmailAnalysisState = {
+        ...analysis,
+        status: added > 0 ? 'loaded' : 'already_loaded',
+        label: added > 0 ? 'Cargado manual' : 'Ya cargado',
+        tone: added > 0 ? 'success' : 'info',
+        entriesAdded: added,
+        alreadyLoaded: added > 0 ? 0 : 1,
+        importedShipments: [{ shipment, ...(reference ? { reference } : {}) }],
+        warnings: [],
+        summary:
+          added > 0
+            ? `Seguimiento ${shipment}${reference ? ` (Ref ${reference})` : ''} guardado en manifiesto ${manifestNumber}${syncedToSheets ? ' y respaldado en Sheets.' : '.'}`
+            : `El seguimiento ${shipment} ya estaba cargado en este manifiesto.`,
+      };
       setAnalysisByKey((prev) => ({
         ...prev,
-        [key]: {
-          ...analysis,
-          status: added > 0 ? 'loaded' : 'already_loaded',
-          label: added > 0 ? 'Cargado manual' : 'Ya cargado',
-          tone: added > 0 ? 'success' : 'info',
-          entriesAdded: added,
-          alreadyLoaded: added > 0 ? 0 : 1,
-          importedShipments: [{ shipment, ...(reference ? { reference } : {}) }],
-          warnings: [],
-          summary:
-            added > 0
-              ? `Seguimiento ${shipment}${reference ? ` (Ref ${reference})` : ''} guardado en manifiesto ${manifestNumber}${syncedToSheets ? ' y respaldado en Sheets.' : '.'}`
-              : `El seguimiento ${shipment} ya estaba cargado en este manifiesto.`,
-        },
+        [key]: manualNextState,
       }));
+      persistAnalysisResult(item, manualNextState);
       toast.success(
         added > 0 ? 'Seguimiento guardado' : 'Ya estaba cargado',
         `${shipment}${reference ? ` · Ref ${reference}` : ''} · Manifiesto ${manifestNumber}`,
@@ -1319,7 +1400,15 @@ export function ManifestImportModal({
         ) : null}
 
         {/* Listado interactivo de correos detectados en Gmail (más reciente a más antiguo) */}
-        {candidateListOpen ? (
+        {candidateListOpen ? (() => {
+          const analyzedCount = candidateEmails.filter((item) =>
+            Boolean(getEffectiveAnalysis(item)),
+          ).length;
+          const visibleCandidateEmails = hideAnalyzedEmails
+            ? candidateEmails.filter((item) => !getEffectiveAnalysis(item))
+            : candidateEmails;
+
+          return (
           <div className="space-y-2 rounded-2xl border border-brand/25 bg-surface-2/40 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -1328,21 +1417,30 @@ export function ManifestImportModal({
                   Correos detectados ({formatNumber(candidateEmails.length)})
                 </h3>
                 <span className="text-[11px] text-muted">
-                  Más reciente primero ·{' '}
-                  {formatNumber(
-                    candidateEmails.filter((item) => Boolean(analysisByKey[emailItemKey(item)])).length,
-                  )}{' '}
-                  analizados
+                  Más reciente primero · {formatNumber(analyzedCount)} analizados
                   {candidateHasMore ? ' · Hay más correos antiguos' : ''}
                 </span>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setCandidateListOpen(false)}
-              >
-                Ocultar lista
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {analyzedCount > 0 ? (
+                  <Button
+                    size="sm"
+                    variant={hideAnalyzedEmails ? 'secondary' : 'ghost'}
+                    onClick={() => setHideAnalyzedEmails((prev) => !prev)}
+                  >
+                    {hideAnalyzedEmails
+                      ? `Mostrar todos (${formatNumber(candidateEmails.length)})`
+                      : `Ocultar analizados (${formatNumber(analyzedCount)})`}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setCandidateListOpen(false)}
+                >
+                  Ocultar lista
+                </Button>
+              </div>
             </div>
 
             {candidateNotice ? (
@@ -1355,12 +1453,16 @@ export function ManifestImportModal({
               <p className="py-4 text-center text-xs text-muted">
                 No hay correos con archivos PDF adjuntos en el rango seleccionado.
               </p>
+            ) : visibleCandidateEmails.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted">
+                Todos los correos detectados ({formatNumber(candidateEmails.length)}) ya fueron analizados.
+              </p>
             ) : (
               <div className="max-h-[340px] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
-                {candidateEmails.map((item) => {
+                {visibleCandidateEmails.map((item) => {
                   const key = emailItemKey(item);
                   const isAnalyzing = Boolean(analyzingKeys[key]);
-                  const analysis = analysisByKey[key];
+                  const analysis = getEffectiveAnalysis(item);
                   const isExpanded = expandedEmailKey === key;
                   const sizeLabel = formatFileSize(item.size);
                   return (
@@ -1710,7 +1812,8 @@ export function ManifestImportModal({
               </div>
             )}
           </div>
-        ) : null}
+          );
+        })() : null}
 
         <ManifestBatchList
           groups={groupedManifests}
