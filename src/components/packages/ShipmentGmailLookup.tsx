@@ -1,4 +1,4 @@
-import { Loader2, Mail, MailSearch } from 'lucide-react';
+import { FileSearch, Loader2, Mail, MailSearch } from 'lucide-react';
 import { ReferenceGmailLinks } from '../ReferenceGmailLinks';
 import { buildGmailSearchUrl, buildShipmentGmailLookupTokens } from '../../lib/packages';
 import { cn } from '../../lib/cn';
@@ -12,13 +12,16 @@ interface ShipmentGmailLookupProps {
   canLookupInvoice: boolean;
   lookingUpInvoice: boolean;
   onLookupInvoice?: () => void;
+  onOpenManifests?: () => void;
 }
 
 /**
- * Muestra accesos directos a Gmail para un envío pisteado:
- * - Si ya hay referencia de manifiesto o factura, enlaza esos códigos exactos.
- * - Si aún faltan, permite buscar directamente desde los datos pisteados
- *   (N° de envío, orden Knop o contenedor SSCC) y consultar GmailBridge por ese envío.
+ * Muestra acciones de correo/referencia para un envío pisteado:
+ * - Si ya hay referencia de manifiesto o factura, enlaza esos códigos exactos en Gmail.
+ * - Si faltan facturas de Knop (texto buscable), permite buscar por orden/contenedor
+ *   en Gmail o traer la factura vía GmailBridge.
+ * - Si falta la referencia de manifiesto de CorreosChile (código de barras en imagen),
+ *   ofrece abrir Manifiestos para descargar y decodificar el PDF.
  */
 export function ShipmentGmailLookup({
   shipment,
@@ -29,20 +32,26 @@ export function ShipmentGmailLookup({
   canLookupInvoice,
   lookingUpInvoice,
   onLookupInvoice,
+  onOpenManifests,
 }: ShipmentGmailLookupProps) {
   const hasInvoices = Boolean(dispatchInvoices && dispatchInvoices.length > 0);
   const lookupTokens = buildShipmentGmailLookupTokens({
     shipment,
     orders: dispatchOrders,
     containers: containerCodes,
-    includeShipment: !manifestReference,
+    includeShipment: false,
     includeOrders: !hasInvoices,
-    includeContainers: !hasInvoices && (!manifestReference || (containerCodes?.length ?? 0) > 0),
+    includeContainers: !hasInvoices,
   });
 
   const showLookupButton = canLookupInvoice && !hasInvoices && Boolean(onLookupInvoice);
+  const showManifestsButton = !manifestReference && Boolean(onOpenManifests);
   const hasAnyContent =
-    Boolean(manifestReference) || hasInvoices || lookupTokens.length > 0 || showLookupButton;
+    Boolean(manifestReference) ||
+    hasInvoices ||
+    lookupTokens.length > 0 ||
+    showLookupButton ||
+    showManifestsButton;
 
   if (!hasAnyContent) return null;
 
@@ -68,7 +77,7 @@ export function ShipmentGmailLookup({
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="inline-flex items-center gap-1 font-medium text-muted">
             <Mail className="h-3 w-3 shrink-0" />
-            <span>{manifestReference ? 'Buscar orden:' : 'Buscar en Gmail:'}</span>
+            <span>Buscar en Gmail:</span>
           </span>
           {lookupTokens.map((token) => (
             <a
@@ -112,6 +121,18 @@ export function ShipmentGmailLookup({
             <MailSearch className="h-3 w-3" />
           )}
           <span>{lookingUpInvoice ? 'Buscando…' : 'Traer factura'}</span>
+        </button>
+      ) : null}
+
+      {showManifestsButton ? (
+        <button
+          type="button"
+          onClick={onOpenManifests}
+          title="Abrir Manifiestos para descargar el PDF, leer su código de barras y cruzar la referencia"
+          className="inline-flex min-h-[28px] items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink/85 transition hover:border-brand/50 hover:bg-brand-soft/60 hover:text-brand-strong active:scale-[0.98] dark:hover:text-brand"
+        >
+          <FileSearch className="h-3 w-3 text-brand" />
+          <span>Procesar manifiestos</span>
         </button>
       ) : null}
     </div>

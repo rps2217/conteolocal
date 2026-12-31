@@ -74,6 +74,7 @@ interface ShipmentGroupBoardProps {
     orders: string[];
     containers: string[];
   }) => void;
+  onOpenManifests?: () => void;
 }
 
 export function ShipmentGroupBoard({
@@ -103,6 +104,7 @@ export function ShipmentGroupBoard({
   gmailBridgeEnabled = false,
   lookingUpShipment = null,
   onLookupShipmentInvoice,
+  onOpenManifests,
 }: ShipmentGroupBoardProps) {
   const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
   const statusFilter = controlledStatusFilter ?? internalStatusFilter;
@@ -598,6 +600,7 @@ export function ShipmentGroupBoard({
                                 })
                             : undefined
                         }
+                        onOpenManifests={onOpenManifests}
                       />
                     </div>
                   </div>

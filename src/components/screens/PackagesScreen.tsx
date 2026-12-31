@@ -1476,6 +1476,7 @@ export function PackagesScreen() {
               gmailBridgeEnabled={gmailBridgeEnabled}
               lookingUpShipment={lookingUpShipment}
               onLookupShipmentInvoice={(target) => void handleLookupShipmentInvoice(target)}
+              onOpenManifests={() => setManifestModalOpen(true)}
             />
           ) : (
             <PackageListView
