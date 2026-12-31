@@ -212,6 +212,83 @@ function sanitizeOcrPayload(parsed: unknown): ManifestOcrResponse {
   };
 }
 
+interface LabelOcrResponse {
+  reference: string;
+  orderNumber: string;
+  pedidoNumber: string;
+  expectedPackages: number;
+  shipment: string;
+  recipient: string;
+  commune: string;
+  notes: string;
+}
+
+const LABEL_OCR_SCHEMA = {
+  type: 'object',
+  properties: {
+    reference: {
+      type: 'string',
+      description:
+        'Número de referencia, folio, guía o factura impreso en la etiqueta (ej. 597871, 597871-599980/2, RT2496/1299991). Vacío si no es legible o no aparece.',
+    },
+    orderNumber: {
+      type: 'string',
+      description: 'Solo dígitos del campo Orden si aparece (ej. 257786). Vacío si no aparece.',
+    },
+    pedidoNumber: {
+      type: 'string',
+      description: 'Solo dígitos del campo Pedido si aparece (ej. 500406). Vacío si no aparece.',
+    },
+    expectedPackages: {
+      type: 'integer',
+      description:
+        'Total de bultos del envío si aparece en la etiqueta (ej. 16 si dice "1/16", "2/16" o "Bultos: 16"). Usar 0 si no aparece.',
+    },
+    shipment: {
+      type: 'string',
+      description: 'Solo dígitos del número de seguimiento/envío CorreosChile si es legible. Vacío si no aparece.',
+    },
+    recipient: {
+      type: 'string',
+      description: 'Destinatario o cliente si es legible (ej. FK LOCAL 121). Vacío si no aparece.',
+    },
+    commune: {
+      type: 'string',
+      description: 'Comuna, localidad o planta destino si es legible (ej. ANTOFAGASTA). Vacío si no aparece.',
+    },
+    notes: {
+      type: 'string',
+      description: 'Resumen breve en una oración en español de lo que se leyó en la etiqueta (o si está borrosa/cortada).',
+    },
+  },
+  required: [
+    'reference',
+    'orderNumber',
+    'pedidoNumber',
+    'expectedPackages',
+    'shipment',
+    'recipient',
+    'commune',
+    'notes',
+  ],
+};
+
+function sanitizeLabelOcrPayload(parsed: unknown): LabelOcrResponse {
+  const rec = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+  const rawPkg = Number(rec.expectedPackages);
+  return {
+    reference: safeString(rec.reference, 100),
+    orderNumber: safeDigits(rec.orderNumber, 20),
+    pedidoNumber: safeDigits(rec.pedidoNumber, 20),
+    expectedPackages:
+      Number.isFinite(rawPkg) && rawPkg >= 1 ? Math.min(999, Math.floor(rawPkg)) : 0,
+    shipment: safeDigits(rec.shipment, 32),
+    recipient: safeString(rec.recipient, 160),
+    commune: safeString(rec.commune, 80),
+    notes: safeString(rec.notes, 240),
+  };
+}
+
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -355,6 +432,94 @@ async function createApp() {
 
       const result = sanitizeOcrPayload(parsedJson);
       res.json({ ok: true, result });
+    } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ ok: false, error: mapped.message });
+    }
+  });
+
+  app.post('/api/label-ocr', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error: 'El servicio de visión IA no está configurado en el servidor.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const mimeType = safeString(body.mimeType, 40).toLowerCase() || 'image/jpeg';
+    const data = typeof body.imageBase64 === 'string' ? stripDataPrefix(body.imageBase64) : '';
+    const shipmentHint = safeDigits(body.shipment, 32);
+
+    if (!ALLOWED_IMAGE_MIME.has(mimeType) || !data || !BASE64_PATTERN.test(data)) {
+      res.status(400).json({ ok: false, error: 'La imagen enviada no es válida (usa JPG, PNG o WebP).' });
+      return;
+    }
+    if (estimateBase64Bytes(data) > MAX_IMAGE_BYTES) {
+      res.status(413).json({ ok: false, error: 'La fotografía supera el límite permitido de 5 MB.' });
+      return;
+    }
+
+    const promptLines = [
+      'Analiza esta fotografía de una etiqueta de bulto (CorreosChile y/o Knop Laboratorios).',
+      'Extrae con máxima precisión los textos legibles, SIN inventar dígitos si está borrosa, arrugada o cortada:',
+      '- reference: número de referencia, folio o factura pequeño (ej. Ref., Referencia, Doc., Factura, RT2496/1299991, 597871-599980/2).',
+      '- orderNumber: número junto a "Orden:" si aparece.',
+      '- pedidoNumber: número junto a "Pedido:" si aparece.',
+      '- expectedPackages: total de bultos del envío si ves fracción como "1/16" o "3/16" (devuelve 16) o texto "Total bultos". Si no se ve, devuelve 0.',
+      '- shipment: número de envío/seguimiento de CorreosChile si es legible.',
+      '- recipient y commune: destinatario/local y comuna/ciudad destino si aparecen.',
+      '- notes: breve frase en español resumiendo lo leído o si la etiqueta no se lee bien.',
+    ];
+    if (shipmentHint) {
+      promptLines.push(`Contexto: el operador está revisando el envío pisteado ${shipmentHint}.`);
+    }
+
+    try {
+      const interaction = await runWithRetry(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          store: false,
+          system_instruction:
+            'Eres un lector experto de etiquetas logísticas chilenas (CorreosChile y Farmacias Knop / Knop Laboratorios). Priorizas exactitud sobre suposiciones: si un carácter es dudoso o ilegible, deja el campo vacío.',
+          generation_config: {
+            thinking_level: 'low',
+          },
+          input: [
+            { type: 'image', mime_type: mimeType, data },
+            { type: 'text', text: promptLines.join('\n') },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: LABEL_OCR_SCHEMA,
+          },
+        }),
+      );
+
+      const rawText = (interaction.output_text ?? '').trim();
+      if (!rawText) {
+        res.status(502).json({
+          ok: false,
+          error: 'No se pudo leer texto de la fotografía. Intenta con una toma más nítida.',
+        });
+        return;
+      }
+
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(rawText);
+      } catch {
+        res.status(502).json({
+          ok: false,
+          error: 'La lectura de la etiqueta no devolvió un formato válido.',
+        });
+        return;
+      }
+
+      res.json({ ok: true, result: sanitizeLabelOcrPayload(parsedJson) });
     } catch (error) {
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ ok: false, error: mapped.message });

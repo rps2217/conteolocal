@@ -44,6 +44,10 @@ const ThermalShipmentReceiptModal = lazy(() =>
     default: m.ThermalShipmentReceiptModal,
   })),
 );
+const LabelPhotoModal = lazy(() =>
+  import('../packages/LabelPhotoModal').then((m) => ({ default: m.LabelPhotoModal })),
+);
+import type { LabelPhotoTarget } from '../packages/LabelPhotoModal';
 import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import { cn } from '../../lib/cn';
 import { useIsTouchDevice } from '../../lib/useMediaQuery';
@@ -106,6 +110,7 @@ export function PackagesScreen() {
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
+  const [labelPhotoTarget, setLabelPhotoTarget] = useState<LabelPhotoTarget | null>(null);
   const [lookingUpShipment, setLookingUpShipment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
@@ -1477,6 +1482,7 @@ export function PackagesScreen() {
               lookingUpShipment={lookingUpShipment}
               onLookupShipmentInvoice={(target) => void handleLookupShipmentInvoice(target)}
               onOpenManifests={() => setManifestModalOpen(true)}
+              onOpenLabelPhoto={setLabelPhotoTarget}
             />
           ) : (
             <PackageListView
@@ -1522,6 +1528,16 @@ export function PackagesScreen() {
               setQuery(shipment);
               setDateFilter('all');
             }}
+          />
+        </Suspense>
+      ) : null}
+
+      {labelPhotoTarget ? (
+        <Suspense fallback={null}>
+          <LabelPhotoModal
+            open={Boolean(labelPhotoTarget)}
+            target={labelPhotoTarget}
+            onClose={() => setLabelPhotoTarget(null)}
           />
         </Suspense>
       ) : null}

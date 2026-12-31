@@ -72,6 +72,7 @@ import {
   trimAnalyzedAttachments,
   type PersistedAttachmentAnalysis,
 } from '../src/lib/analyzedAttachments';
+import { buildLabelManifestEntry } from '../src/lib/labelOcr';
 import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
@@ -1641,6 +1642,43 @@ async function runAsyncSuites(): Promise<void> {
       2,
     );
     assert.deepEqual(Object.keys(trimmed).sort(), ['mid', 'newest']);
+  });
+
+  await test('buildLabelManifestEntry: normaliza envío/referencia y valida obligatorios', () => {
+    assert.equal(buildLabelManifestEntry({ shipment: '', reference: '597871' }), null);
+    assert.equal(buildLabelManifestEntry({ shipment: '777003947317', reference: '   ' }), null);
+
+    const entry = buildLabelManifestEntry({
+      shipment: '7770-0394-7317',
+      reference: ' ref-597871 ',
+      expectedPackages: 16.8,
+      recipient: 'FARMACIAS KNOP LOCAL 121',
+      commune: 'ANTOFAGASTA',
+      importedAt: 123456,
+    });
+    assert.ok(entry);
+    assert.equal(entry.id, 'mf_lbl_777003947317');
+    assert.equal(entry.shipment, '777003947317');
+    assert.equal(entry.manifestNumber, 'ETIQUETA-947317');
+    assert.equal(entry.reference, 'REF-597871');
+    assert.equal(entry.expectedPackages, 16);
+    assert.equal(entry.commune, 'ANTOFAGASTA');
+    assert.equal(entry.source, 'manual');
+    assert.equal(entry.importedAt, 123456);
+
+    const clamped = buildLabelManifestEntry({
+      shipment: '777003947317',
+      reference: '597871',
+      expectedPackages: 5000,
+    });
+    assert.equal(clamped?.expectedPackages, 999);
+
+    const defaulted = buildLabelManifestEntry({
+      shipment: '777003947317',
+      reference: '597871',
+      expectedPackages: 0,
+    });
+    assert.equal(defaulted?.expectedPackages, 1);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

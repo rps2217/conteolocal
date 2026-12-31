@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -75,6 +76,11 @@ interface ShipmentGroupBoardProps {
     containers: string[];
   }) => void;
   onOpenManifests?: () => void;
+  onOpenLabelPhoto?: (target: {
+    shipment: string;
+    currentExpected: number;
+    currentReference?: string;
+  }) => void;
 }
 
 export function ShipmentGroupBoard({
@@ -105,6 +111,7 @@ export function ShipmentGroupBoard({
   lookingUpShipment = null,
   onLookupShipmentInvoice,
   onOpenManifests,
+  onOpenLabelPhoto,
 }: ShipmentGroupBoardProps) {
   const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
   const statusFilter = controlledStatusFilter ?? internalStatusFilter;
@@ -606,7 +613,29 @@ export function ShipmentGroupBoard({
                   </div>
 
                   {/* Acciones compactas (en móvil ocupan todo el ancho con blanco táctil >= 40px) */}
-                  <div className="flex w-full shrink-0 items-center gap-1.5 sm:w-auto">
+                  <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+                    {onOpenLabelPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLabelPhoto({
+                            shipment: entry.shipment,
+                            currentExpected: entry.declaredTotal ?? entry.expectedTotal,
+                            currentReference: entry.manifestReference,
+                          })
+                        }
+                        className={cn(
+                          'inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] sm:min-h-[34px] sm:rounded-lg sm:px-2.5',
+                          entry.manifestReference
+                            ? 'border-line bg-surface text-muted hover:text-ink'
+                            : 'border-brand/40 bg-brand-soft text-brand-strong hover:bg-brand-soft/80 dark:text-brand',
+                        )}
+                        title="Tomar foto de una etiqueta para leer referencia y total de bultos"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>Foto</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() =>
