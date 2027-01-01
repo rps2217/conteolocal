@@ -76,6 +76,17 @@ import {
 } from '../src/lib/analyzedAttachments';
 import { buildLabelManifestEntry } from '../src/lib/labelOcr';
 import {
+  buildTransferGmailQuery,
+  collectPendingTransferTokens,
+  findPreloadedTransfersForTokens,
+  mergePreloadedTransfers,
+  parsePastedStockTransfer,
+  parseStockTransferMessage,
+  resolveShipmentTransferLookup,
+  transferCacheKey,
+  type ParsedStockTransfer,
+} from '../src/lib/stockTransferEmail';
+import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
   DEFAULT_MANIFEST_SENDERS,
@@ -1708,6 +1719,255 @@ async function runAsyncSuites(): Promise<void> {
       sorted.map((x) => x.id),
       ['no-date-recent', 'newest', 'same-day-late', 'same-day-early', 'old-late-import'],
     );
+  });
+
+  section('Transferencia de Stock (conteo desde bulto)');
+
+  test('parseStockTransferMessage extrae cabecera, tabla HTML y suma lotes repetidos', () => {
+    const html = `
+      <div>
+        <h2>Transferencia de Stock</h2>
+        <p><strong>Numero de Guía:</strong> 607672 &nbsp;&nbsp; <strong>Documento Base:</strong> 606467</p>
+        <p><strong>Fecha:</strong> 29-12-2026 &nbsp; <strong>Local Destino:</strong> 121</p>
+        <p><strong>Bodega Origen:</strong> 080 &nbsp; <strong>Estado:</strong> En tránsito</p>
+        <p><strong>Operador Bodega:</strong> JCANSINO</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Línea</th><th>Código</th><th>Descripción</th><th>Cantidad</th><th>Origen</th><th>Lote</th><th>Vencimiento</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>0</td><td>2690000005525</td><td>GUATERO DE SEMILLA ALGODON PREMIUM 450 G</td><td>5</td><td>080</td><td>22122026</td><td>30-12-2031</td></tr>
+            <tr><td>1</td><td>2690000005525</td><td>GUATERO DE SEMILLA ALGODON PREMIUM 450 G</td><td>2</td><td>080</td><td>23122026</td><td>30-12-2032</td></tr>
+            <tr><td>2</td><td>2690000006188</td><td>TOALLAS DESMAQUILLANTES 25 UND, ROSA MOSQUETA P.</td><td>16</td><td>080</td><td>A61</td><td>30-09-2028</td></tr>
+            <tr><td>3</td><td>INVALIDO</td><td>FILA SIN CANTIDAD</td><td>0</td><td>080</td><td>-</td><td>-</td></tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+    const parsed = parseStockTransferMessage({
+      messageId: 'msg-ts-1',
+      subject: 'Transferencia de Stock 606467',
+      from: 'bodega@farmaciasknop.cl',
+      dateMs: 1_700_000_000_000,
+      bodyHtml: html,
+      bodyText: '',
+    });
+    assert.ok(parsed);
+    assert.equal(parsed.guideNumber, '607672');
+    assert.equal(parsed.baseDocument, '606467');
+    assert.equal(parsed.transferDate, '29-12-2026');
+    assert.equal(parsed.originWarehouse, '080');
+    assert.equal(parsed.destinationStore, '121');
+    assert.equal(parsed.status, 'En tránsito');
+    assert.equal(parsed.operator, 'JCANSINO');
+    assert.equal(parsed.lines.length, 3);
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.items[0].code, '2690000005525');
+    assert.equal(parsed.items[0].quantity, 7);
+    assert.equal(parsed.items[0].lots.length, 2);
+    assert.equal(parsed.items[1].quantity, 16);
+    assert.equal(parsed.totalUnits, 23);
+  });
+
+  test('parsePastedStockTransfer lee texto tabulado pegado desde el correo', () => {
+    const pasted = [
+      'Numero de Guía: 607672  Documento Base: 606467',
+      'Línea\tCódigo\tDescripción\tCantidad\tOrigen\tLote\tVencimiento',
+      '0\t2690000006690\tJABON BARRA AVENA AFRECHO 100 G, PROCALEN\t2\t080\t17201225\t30-12-2027',
+      '1\t4001638098083\tPASTA DENTAL RATANIA (MIRRA) 75 G, WELEDA\t1\t080\tN0212\t30-07-2028',
+    ].join('\n');
+    const parsed = parsePastedStockTransfer(pasted);
+    assert.ok(parsed);
+    assert.equal(parsed.guideNumber, '607672');
+    assert.equal(parsed.baseDocument, '606467');
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.totalUnits, 3);
+  });
+
+  test('resolveShipmentTransferLookup cruza etiqueta Correos, manifiesto y sesiones abiertas', () => {
+    const manifests: ManifestShipment[] = [
+      {
+        id: 'mf_606467',
+        manifestNumber: '26120001',
+        manifestDate: '29-12-2026',
+        recipient: 'FARMACIAS KNOP LOCAL 121',
+        commune: 'ANTOFAGASTA',
+        reference: '606467-607672/1',
+        shipment: '777003975508',
+        expectedPackages: 2,
+        source: 'gmail',
+        importedAt: 1000,
+      },
+    ];
+    const openSession: CountSession = {
+      ...session(),
+      id: 'ses-guia',
+      name: 'Guía 607672 · Doc. 606467',
+      status: 'open',
+      scopeLabel: 'Guía 607672 · Doc. 606467',
+    };
+
+    const byCarrier = resolveShipmentTransferLookup(
+      '14112715267777003975508001',
+      manifests,
+      [],
+      [session(), openSession],
+    );
+    assert.equal(byCarrier.inputKind, 'carrier');
+    assert.equal(byCarrier.shipment, '777003975508');
+    assert.equal(byCarrier.packageNumber, '001');
+    assert.equal(byCarrier.referenceRaw, '606467-607672/1');
+    assert.deepEqual(byCarrier.searchTokens, ['606467', '607672']);
+    assert.equal(buildTransferGmailQuery(byCarrier.searchTokens), '(606467 OR 607672)');
+    assert.equal(byCarrier.matchingSessions.length, 1);
+    assert.equal(byCarrier.matchingSessions[0].id, 'ses-guia');
+
+    const byDirectRef = resolveShipmentTransferLookup('606467', manifests, [], [openSession]);
+    assert.equal(byDirectRef.inputKind, 'reference');
+    assert.deepEqual(byDirectRef.searchTokens, ['606467']);
+    assert.equal(buildTransferGmailQuery(byDirectRef.searchTokens), '606467');
+    assert.equal(byDirectRef.matchingSessions[0].id, 'ses-guia');
+  });
+
+  test('transferCacheKey, mergePreloadedTransfers y findPreloadedTransfersForTokens gestionan caché local', () => {
+    const base: ParsedStockTransfer = {
+      guideNumber: '607672',
+      baseDocument: '606467',
+      transferDate: '29-12-2026',
+      originWarehouse: '080',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'En tránsito',
+      subject: 'Transferencia de Stock 606467',
+      messageId: 'msg-1',
+      dateMs: 1000,
+      lines: [{ code: '2690000005525', description: 'GUATERO', quantity: 7 }],
+      items: [{ code: '2690000005525', description: 'GUATERO', quantity: 7, lots: [] }],
+      totalUnits: 7,
+    };
+    const second: ParsedStockTransfer = {
+      ...base,
+      guideNumber: '607699',
+      baseDocument: '606500',
+      subject: 'Transferencia de Stock 606500',
+      messageId: 'msg-2',
+      dateMs: 2000,
+    };
+
+    assert.equal(transferCacheKey(base), 'm:msg-1');
+    assert.equal(transferCacheKey({ ...base, messageId: undefined }), 'g:607672|d:606467');
+
+    let cache = mergePreloadedTransfers({}, [base], { matchedTokens: ['597871'], now: 1000 });
+    cache = mergePreloadedTransfers(cache, [second], { matchedTokens: ['606500'], now: 2000 });
+    assert.equal(Object.keys(cache).length, 2);
+
+    assert.equal(findPreloadedTransfersForTokens(cache, ['607672']).length, 1);
+    assert.equal(findPreloadedTransfersForTokens(cache, ['606467']).length, 1);
+    assert.equal(findPreloadedTransfersForTokens(cache, ['597871']).length, 1);
+    assert.equal(findPreloadedTransfersForTokens(cache, ['999999']).length, 0);
+
+    // Recorta al máximo dejando los más recientes
+    const trimmed = mergePreloadedTransfers(
+      cache,
+      [{ ...second, messageId: 'msg-3', guideNumber: '607700', baseDocument: '606501' }],
+      { maxItems: 2, now: 3000 },
+    );
+    assert.equal(Object.keys(trimmed).length, 2);
+    assert.equal(findPreloadedTransfersForTokens(trimmed, ['607672']).length, 0);
+    assert.equal(findPreloadedTransfersForTokens(trimmed, ['607700']).length, 1);
+  });
+
+  test('collectPendingTransferTokens prioriza recientes, omite precargados y respeta cooldown', () => {
+    const pkgs: PackageScan[] = [
+      {
+        id: 'p1',
+        barcode: '14112715267777003975508001',
+        shipment: '777003975508',
+        packageNumber: '001',
+        createdAt: 1000,
+        dateLabel: '2026-12-29',
+        dayLabel: 'Martes',
+        timeLabel: '10:00:00',
+      },
+      {
+        id: 'p2',
+        barcode: '14112715267777003999999001',
+        shipment: '777003999999',
+        packageNumber: '001',
+        orderNumber: '257118',
+        createdAt: 2000,
+        dateLabel: '2026-12-29',
+        dayLabel: 'Martes',
+        timeLabel: '10:05:00',
+      },
+    ];
+    const manifests: ManifestShipment[] = [
+      {
+        id: 'mf1',
+        manifestNumber: '26120001',
+        manifestDate: '29-12-2026',
+        recipient: 'FARMACIAS KNOP LOCAL 121',
+        reference: '606467-607672/1',
+        shipment: '777003975508',
+        expectedPackages: 1,
+        source: 'gmail',
+        importedAt: 1000,
+      },
+      {
+        id: 'ord_257118',
+        manifestNumber: 'ORD-257118',
+        manifestDate: '29-12-2026',
+        recipient: 'FK LOCAL 121',
+        reference: '554409',
+        shipment: '',
+        expectedPackages: 1,
+        source: 'gmail',
+        importedAt: 1000,
+      },
+    ];
+    const preloaded = mergePreloadedTransfers(
+      {},
+      [
+        {
+          guideNumber: '607672',
+          baseDocument: '606467',
+          transferDate: '29-12-2026',
+          originWarehouse: '080',
+          destinationStore: '121',
+          operator: 'OP',
+          status: 'En tránsito',
+          subject: 'Transferencia',
+          messageId: 'm-1',
+          lines: [{ code: '12345', description: 'TEST', quantity: 1 }],
+          items: [{ code: '12345', description: 'TEST', quantity: 1, lots: [] }],
+          totalUnits: 1,
+        },
+      ],
+      { now: 5000 },
+    );
+
+    const pending = collectPendingTransferTokens(pkgs, manifests, preloaded, {}, { now: 10_000 });
+    assert.deepEqual(pending, ['554409']);
+
+    const withCooldown = collectPendingTransferTokens(
+      pkgs,
+      manifests,
+      {},
+      { '554409': 9_000 },
+      { now: 10_000, missingCooldownMs: 60_000 },
+    );
+    assert.deepEqual(withCooldown, ['606467', '607672']);
+
+    const forced = collectPendingTransferTokens(
+      pkgs,
+      manifests,
+      {},
+      { '554409': 9_000 },
+      { now: 10_000, missingCooldownMs: 60_000, force: true },
+    );
+    assert.deepEqual(forced, ['554409', '606467', '607672']);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

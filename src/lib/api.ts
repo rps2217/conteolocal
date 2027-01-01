@@ -855,6 +855,78 @@ export async function runGmailDriveOcr(
   };
 }
 
+export interface GmailMessageItem {
+  messageId: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  dateMs: number;
+  bodyHtml: string;
+  bodyText: string;
+  tableRows: string[][];
+}
+
+export interface GmailMessageSearchResult {
+  query: string;
+  version?: string;
+  items: GmailMessageItem[];
+}
+
+export async function searchGmailMessages(
+  connection: ApiConnection,
+  options: {
+    q: string;
+    days?: number;
+    limit?: number;
+  },
+): Promise<GmailMessageSearchResult> {
+  const q = options.q.trim();
+  if (!q) {
+    return { query: '', items: [] };
+  }
+  const json = await request(
+    connection,
+    'POST',
+    'gmail_messages',
+    {},
+    {
+      q,
+      days: options.days ?? 90,
+      limit: options.limit ?? 8,
+    },
+    45_000,
+  );
+  const rawList = Array.isArray(json.items) ? json.items : [];
+  const items: GmailMessageItem[] = rawList
+    .map((item) => {
+      const rec = (item && typeof item === 'object' ? item : {}) as RawRecord;
+      const messageId = asString(rec.messageId).trim();
+      if (!messageId) return null;
+      const rawTableRows = Array.isArray(rec.tableRows) ? rec.tableRows : [];
+      const tableRows: string[][] = rawTableRows
+        .map((row) => (Array.isArray(row) ? row.map((cell) => asString(cell).trim()) : []))
+        .filter((row) => row.some((cell) => cell.length > 0));
+      return {
+        messageId,
+        threadId: asString(rec.threadId).trim(),
+        subject: asString(rec.subject).trim(),
+        from: asString(rec.from).trim(),
+        dateMs: asNumber(rec.dateMs, Date.now()),
+        bodyHtml: asString(rec.bodyHtml),
+        bodyText: asString(rec.bodyText),
+        tableRows,
+      };
+    })
+    .filter((item): item is GmailMessageItem => item !== null)
+    .sort((a, b) => b.dateMs - a.dateMs);
+
+  return {
+    query: asString(json.query, q),
+    version: asString(json.version) || undefined,
+    items,
+  };
+}
+
 export async function fetchSessionByCode(
   connection: ApiConnection,
   code: string,

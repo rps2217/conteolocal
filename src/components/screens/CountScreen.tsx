@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Barcode,
   Camera,
+  ChevronDown,
   ClipboardCheck,
   Equal,
   Hash,
@@ -68,6 +69,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [openSwipeSku, setOpenSwipeSku] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
+  const [pendingOpen, setPendingOpen] = useState(() => Object.keys(session.expected ?? {}).length <= 40);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const sessionOpen = session.status === 'open' && !session.deletedAt;
@@ -115,7 +117,7 @@ export function CountScreen({ session }: { session: CountSession }) {
         .map(([sku, total]) => {
           const item =
             index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
-          const baseExpected = session.expected?.[sku] ?? item?.expectedQty ?? 0;
+          const baseExpected = session.expected?.[sku] ?? 0;
           const expected = session.hasTheoretical
             ? baseExpected + (movementsBySku.get(sku) ?? 0)
             : undefined;
@@ -133,6 +135,35 @@ export function CountScreen({ session }: { session: CountSession }) {
     [index, products, totals, session.expected, session.hasTheoretical, movementsBySku],
   );
   const skuCount = countedRows.length;
+
+  const pendingExpectedRows = useMemo(() => {
+    if (blind || !session.hasTheoretical) return [];
+    const entries = Object.entries(session.expected ?? {});
+    if (entries.length === 0) return [];
+    const result: Array<{
+      sku: string;
+      name: string;
+      barcode: string;
+      unit?: string;
+      expected: number;
+    }> = [];
+    for (const [sku, baseQty] of entries) {
+      const effectiveExpected = (Number(baseQty) || 0) + (movementsBySku.get(sku) ?? 0);
+      if (effectiveExpected <= 0) continue;
+      const counted = totals.get(sku)?.qty ?? 0;
+      if (counted > 0) continue;
+      const item =
+        index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
+      result.push({
+        sku,
+        name: item?.name ?? sku,
+        barcode: item?.barcodes[0] ?? sku,
+        unit: item?.unit,
+        expected: effectiveExpected,
+      });
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }, [blind, session.hasTheoretical, session.expected, movementsBySku, totals, index, products]);
 
   const activeRow = useMemo(() => {
     const targetSku = activeSku ?? lastEvent?.sku ?? null;
@@ -207,12 +238,10 @@ export function CountScreen({ session }: { session: CountSession }) {
   const expectedForSku = useCallback(
     (sku: string): number | undefined => {
       if (blind || !session.hasTheoretical || sku.startsWith('NC-')) return undefined;
-      const item =
-        index.bySku.get(sku.toUpperCase()) ?? products.find((product) => product.sku === sku);
-      const baseExpected = session.expected?.[sku] ?? item?.expectedQty ?? 0;
+      const baseExpected = session.expected?.[sku] ?? 0;
       return baseExpected + (movementsBySku.get(sku) ?? 0);
     },
-    [blind, session.hasTheoretical, session.expected, index, products, movementsBySku],
+    [blind, session.hasTheoretical, session.expected, movementsBySku],
   );
 
   const openQuantity = (meta: QuantityTarget | null, mode: 'set' | 'delta') => {
@@ -308,7 +337,7 @@ export function CountScreen({ session }: { session: CountSession }) {
 
   const registerProductHit = useCallback(
     (product: CatalogProduct, scannedBarcode: string, source: 'input' | 'camera' | 'picker') => {
-      const baseExpected = session.expected?.[product.sku] ?? product.expectedQty ?? 0;
+      const baseExpected = session.expected?.[product.sku] ?? 0;
       const expected = session.hasTheoretical
         ? baseExpected + (movementsBySku.get(product.sku) ?? 0)
         : undefined;
@@ -1039,6 +1068,68 @@ export function CountScreen({ session }: { session: CountSession }) {
               </li>
             ))}
           </ul>
+        </div>
+      ) : null}
+
+      {/* Productos esperados aún en 0 (ej. guía de transferencia) */}
+      {pendingExpectedRows.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <button
+            type="button"
+            onClick={() => setPendingOpen((open) => !open)}
+            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-surface-2/60 lg:px-5 lg:py-3"
+          >
+            <span className="text-[11px] font-bold uppercase tracking-wide text-muted lg:text-xs">
+              Por contar ({formatNumber(pendingExpectedRows.length)})
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand lg:text-sm">
+              {pendingOpen ? 'Ocultar' : 'Ver lista'}
+              <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', pendingOpen && 'rotate-180')} />
+            </span>
+          </button>
+          {pendingOpen ? (
+            <ul className="thin-scrollbar max-h-[240px] divide-y divide-line overflow-y-auto border-t border-line lg:max-h-[320px]">
+              {pendingExpectedRows.slice(0, 60).map((row) => (
+                <li key={row.sku}>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 lg:gap-3 lg:px-5 lg:py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-[11px] font-bold text-ink lg:text-sm">
+                        {row.barcode || row.sku}
+                        <span className="tabular ml-2 font-sans text-xs font-semibold text-brand-strong dark:text-brand lg:text-sm">
+                          · Esperado {formatNumber(row.expected)}
+                        </span>
+                      </p>
+                      <p className="truncate text-[11px] uppercase text-muted lg:text-sm">{row.name}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openQuantity(
+                          {
+                            sku: row.sku,
+                            name: row.name,
+                            barcode: row.barcode,
+                            unit: row.unit,
+                            current: 0,
+                            expected: row.expected,
+                          },
+                          'set',
+                        )
+                      }
+                      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:border-brand/45 hover:text-brand-strong dark:hover:text-brand lg:h-9 lg:px-3"
+                    >
+                      Contar
+                    </button>
+                  </div>
+                </li>
+              ))}
+              {pendingExpectedRows.length > 60 ? (
+                <li className="px-3.5 py-2 text-center text-[11px] text-muted">
+                  Mostrando 60 de {formatNumber(pendingExpectedRows.length)} pendientes · Revisa todos en Cuadratura.
+                </li>
+              ) : null}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 

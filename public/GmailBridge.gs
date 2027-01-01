@@ -20,7 +20,7 @@
  */
 
 var GMAIL_BRIDGE_NAME = 'ConteoPro Gmail';
-var GMAIL_BRIDGE_VERSION = '1.2.0';
+var GMAIL_BRIDGE_VERSION = '1.3.0';
 var GMAIL_TOKEN_PROP = 'CONTEOPRO_GMAIL_TOKEN';
 
 function configurarGmail() {
@@ -88,6 +88,7 @@ function handleGmailRequest_(action, params, body) {
         tokenRequired: Boolean(expectedToken),
         supportsGmailManifests: true,
         supportsGmailList: true,
+        supportsGmailMessages: true,
         supportsDriveOcr: hasDriveOcr_(),
       });
     }
@@ -106,6 +107,10 @@ function handleGmailRequest_(action, params, body) {
 
     if (action === 'gmail_ocr') {
       return jsonGmail_(ocrManifestAttachmentWithDrive_(params, body || {}));
+    }
+
+    if (action === 'gmail_messages') {
+      return jsonGmail_(searchEmailMessages_(params, body || {}));
     }
 
     return jsonGmail_({ ok: false, error: 'Acción no soportada por GmailBridge: ' + action });
@@ -352,6 +357,59 @@ function getSingleManifestAttachment_(params, body) {
       size: bytes.length,
       base64: Utilities.base64Encode(bytes),
     },
+  };
+}
+
+function searchEmailMessages_(params, body) {
+  var rawQuery = String((body && body.q) || params.q || '').trim();
+  if (!rawQuery) {
+    return { ok: false, error: 'Falta el criterio de búsqueda q para consultar Gmail.' };
+  }
+  var daysNum = Number((body && body.days) || params.days || 90);
+  var days = isFinite(daysNum) ? Math.min(365, Math.max(1, Math.floor(daysNum))) : 90;
+  var limitNum = Number((body && body.limit) || params.limit || 8);
+  var limit = isFinite(limitNum) ? Math.min(20, Math.max(1, Math.floor(limitNum))) : 8;
+
+  var query = /\bnewer_than:/i.test(rawQuery) ? rawQuery : rawQuery + ' newer_than:' + days + 'd';
+  var threads = GmailApp.search(query, 0, Math.min(30, Math.max(limit * 2, 10)));
+  var items = [];
+
+  for (var t = 0; t < threads.length; t += 1) {
+    var messages = threads[t].getMessages();
+    for (var m = messages.length - 1; m >= 0; m -= 1) {
+      var message = messages[m];
+      var messageId = String(message.getId() || '').trim();
+      var bodyHtml = String(message.getBody() || '');
+      if (bodyHtml.length > 250000) bodyHtml = bodyHtml.slice(0, 250000);
+      var bodyText = String(message.getPlainBody() || '');
+      if (bodyText.length > 80000) bodyText = bodyText.slice(0, 80000);
+      var tableRows = parseHtmlTableRows_(bodyHtml);
+
+      items.push({
+        messageId: messageId,
+        threadId: String(threads[t].getId() || ''),
+        subject: String(message.getSubject() || ''),
+        from: String(message.getFrom() || ''),
+        dateMs: message.getDate() ? message.getDate().getTime() : Date.now(),
+        bodyHtml: bodyHtml,
+        bodyText: bodyText,
+        tableRows: tableRows,
+      });
+
+      if (items.length >= limit) break;
+    }
+    if (items.length >= limit) break;
+  }
+
+  items.sort(function (a, b) {
+    return (b.dateMs || 0) - (a.dateMs || 0);
+  });
+
+  return {
+    ok: true,
+    version: GMAIL_BRIDGE_VERSION,
+    query: query,
+    items: items,
   };
 }
 

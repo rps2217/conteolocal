@@ -1,3 +1,5 @@
+import type { ParsedStockTransfer } from './lib/stockTransferEmail';
+
 export type SessionMode = 'guided' | 'blind';
 export type SessionStatus = 'open' | 'closed';
 export type EventKind = 'scan' | 'manual' | 'adjust';
@@ -143,6 +145,8 @@ export interface AppConfig {
   gmailBridgeToken?: string;
   /** Solo en el equipo de oficina: al sincronizar busca nuevos PDFs de manifiestos en Gmail. */
   autoImportGmailManifests?: boolean;
+  /** Al pistolear bultos, descarga y cruza automáticamente manifiestos, facturas y guías en segundo plano. */
+  autoPipelineOnScan?: boolean;
   gmailManifestQuery?: string;
   /** Lista estructurada de correos remitentes de manifiestos (ej. bodegamaquilas@farmaciasknop.cl). */
   manifestEmailSenders?: string[];
@@ -179,6 +183,25 @@ export interface OutboxItem {
 
 export type SyncPhase = 'idle' | 'syncing' | 'ok' | 'error' | 'offline' | 'demo';
 
+export type AutoPipelinePhase =
+  | 'idle'
+  | 'waiting'
+  | 'manifests'
+  | 'dispatches'
+  | 'guides'
+  | 'done'
+  | 'error';
+
+export interface AutoPipelineStatus {
+  phase: AutoPipelinePhase;
+  message: string;
+  manifestsAdded: number;
+  dispatchesAdded: number;
+  guidesPreloaded: number;
+  needsBridgeUpgrade?: boolean;
+  updatedAt: number;
+}
+
 export interface AppState {
   ready: boolean;
   config: AppConfig;
@@ -197,6 +220,12 @@ export interface AppState {
   catalogAt: number | null;
   catalogInfo: CatalogSyncInfo | null;
   skuReviews: Record<string, Record<string, SkuReview>>;
+  /** Guías de Transferencia de Stock precargadas localmente para apertura instantánea en Conteos. */
+  preloadedTransfers: Record<string, ParsedStockTransfer>;
+  /** Estado transitorio del flujo automático en segundo plano disparado al pistolear bultos. */
+  autoPipelineStatus: AutoPipelineStatus;
+  /** Código temporal para abrir Conteos → Desde bulto / guía pre-rellenado desde Bultos cerrados. */
+  pendingTransferCode: string | null;
 }
 
 export type ReconStatus =

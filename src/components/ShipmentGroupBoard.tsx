@@ -11,6 +11,7 @@ import {
   Link2,
   MapPin,
   Package,
+  PackageOpen,
   Trash2,
   Unlink,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
 import { useIsDesktopViewport } from '../lib/useMediaQuery';
 import {
+  extractReferenceSearchTokens,
   findDispatchForPackage,
   formatContainerDisplay,
   formatPackageNumber,
@@ -31,6 +33,10 @@ import {
   resolvePackageParts,
   type ShipmentSequenceSummary,
 } from '../lib/packages';
+import {
+  findPreloadedTransfersForTokens,
+  type ParsedStockTransfer,
+} from '../lib/stockTransferEmail';
 import type { ManifestShipment, PackageScan } from '../types';
 
 export type ShipmentVisualState = 'complete' | 'incomplete' | 'single';
@@ -81,6 +87,8 @@ interface ShipmentGroupBoardProps {
     currentExpected: number;
     currentReference?: string;
   }) => void;
+  preloadedTransfers?: Record<string, ParsedStockTransfer>;
+  onStartTransferCount?: (shipment: string) => void;
 }
 
 export function ShipmentGroupBoard({
@@ -112,6 +120,8 @@ export function ShipmentGroupBoard({
   onLookupShipmentInvoice,
   onOpenManifests,
   onOpenLabelPhoto,
+  preloadedTransfers,
+  onStartTransferCount,
 }: ShipmentGroupBoardProps) {
   const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
   const statusFilter = controlledStatusFilter ?? internalStatusFilter;
@@ -407,6 +417,13 @@ export function ShipmentGroupBoard({
           const shipmentOrders = [...uniqueOrders];
           const canLookupInvoice =
             gmailBridgeEnabled && (shipmentOrders.length > 0 || shipmentContainers.length > 0);
+          const preloadedTokens = [
+            ...extractReferenceSearchTokens(entry.manifestReference),
+            ...(entry.dispatchInvoices ?? []).flatMap((inv) => extractReferenceSearchTokens(inv)),
+          ];
+          const hasPreloadedGuide =
+            Boolean(onStartTransferCount) &&
+            findPreloadedTransfersForTokens(preloadedTransfers, preloadedTokens).length > 0;
 
           const showSlotMatrix =
             entry.expectedTotal > 0 &&
@@ -601,6 +618,17 @@ export function ShipmentGroupBoard({
 
                   {/* Acciones compactas (en móvil ocupan todo el ancho con blanco táctil >= 40px) */}
                   <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+                    {hasPreloadedGuide && onStartTransferCount ? (
+                      <button
+                        type="button"
+                        onClick={() => onStartTransferCount(entry.shipment)}
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-brand/45 bg-brand-soft px-3 text-xs font-semibold text-brand-strong whitespace-nowrap transition hover:bg-brand-soft/80 active:scale-[0.98] dark:text-brand sm:min-h-[34px] sm:rounded-lg sm:px-2.5"
+                        title="Abrir Conteos con la guía precargada para este envío"
+                      >
+                        <PackageOpen className="h-3.5 w-3.5" />
+                        <span>Contar guía</span>
+                      </button>
+                    ) : null}
                     {onOpenLabelPhoto ? (
                       <button
                         type="button"

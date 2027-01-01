@@ -122,6 +122,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   gmailBridgeUrl: DEFAULT_GMAIL_BRIDGE_URL,
   gmailBridgeToken: DEFAULT_GMAIL_BRIDGE_TOKEN,
   autoImportGmailManifests: false,
+  autoPipelineOnScan: true,
   manifestEmailSenders: [...DEFAULT_MANIFEST_SENDERS],
   manifestRequireWord: false,
   gmailManifestQuery: DEFAULT_GMAIL_MANIFEST_QUERY,

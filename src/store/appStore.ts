@@ -2,6 +2,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import type {
   AppConfig,
   AppState,
+  AutoPipelineStatus,
   BackupFile,
   CatalogProduct,
   CatalogSyncInfo,
@@ -38,11 +39,19 @@ import {
   pullChanges,
   pushChanges,
   runGmailDriveOcr,
+  searchGmailMessages,
   type GmailManifestEmailItem,
   type PushPayload,
 } from '../lib/api';
 import { buildReconciliation } from '../lib/aggregation';
-import { normalizeCode } from '../lib/barcode';
+import { buildCatalogIndex, findProductByCode, normalizeCode } from '../lib/barcode';
+import {
+  buildTransferGmailQuery,
+  collectPendingTransferTokens,
+  mergePreloadedTransfers,
+  parseStockTransferMessage,
+  type ParsedStockTransfer,
+} from '../lib/stockTransferEmail';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
 import {
@@ -52,7 +61,10 @@ import {
 import { parseDriveOcrResponse } from '../lib/manifestLocalOcr';
 import { buildDispatchManifestEntry } from '../lib/knopDispatchShared';
 import {
+  buildDispatchByContainerMap,
   buildDispatchByOrderMap,
+  buildManifestByShipmentMap,
+  findDispatchForPackage,
   formatPackageDateParts,
   parsePackageBarcode,
   resolvePackageParts,
@@ -80,6 +92,17 @@ function sortByCreated<T extends { createdAt: number }>(items: T[]): T[] {
   return [...items].sort((a, b) => a.createdAt - b.createdAt);
 }
 
+function idleAutoPipelineStatus(): AutoPipelineStatus {
+  return {
+    phase: 'idle',
+    message: '',
+    manifestsAdded: 0,
+    dispatchesAdded: 0,
+    guidesPreloaded: 0,
+    updatedAt: 0,
+  };
+}
+
 function emptyState(config: AppConfig): AppState {
   return {
     ready: false,
@@ -99,6 +122,9 @@ function emptyState(config: AppConfig): AppState {
     catalogAt: null,
     catalogInfo: null,
     skuReviews: {},
+    preloadedTransfers: {},
+    autoPipelineStatus: idleAutoPipelineStatus(),
+    pendingTransferCode: null,
   };
 }
 
@@ -108,6 +134,16 @@ export interface CreateSessionInput {
   mode: SessionMode;
   scope: string;
   notes: string;
+}
+
+export interface CreateTransferSessionInput {
+  transfer: ParsedStockTransfer;
+  mode: SessionMode;
+  shipment?: string;
+  reference?: string;
+  manifestNumber?: string;
+  location?: string;
+  notes?: string;
 }
 
 export interface CountInput {
@@ -135,6 +171,11 @@ class AppStore {
   private syncing = false;
   private autoTimer: number | null = null;
   private packageSyncTimer: number | null = null;
+  private autoPipelineTimer: number | null = null;
+  private autoPipelineRunning = false;
+  private autoPipelineDirty = false;
+  private bridgeMissingMessagesAction = false;
+  private lastManifestAutoPollAt = 0;
   private initPromise: Promise<void> | null = null;
   private themeMedia: MediaQueryList | null = null;
   private started = false;
@@ -187,6 +228,10 @@ class AppStore {
           snapshot = { ...snapshot, packages: demoPackages };
         }
       }
+      const preloadedTransfers = await metaGet<Record<string, ParsedStockTransfer>>(
+        'preloadedStockTransfers',
+        {},
+      );
       this.state = {
         ...this.state,
         ready: true,
@@ -203,6 +248,9 @@ class AppStore {
         catalogAt: snapshot.catalogAt,
         catalogInfo: snapshot.catalogInfo,
         skuReviews: snapshot.skuReviews ?? {},
+        preloadedTransfers: preloadedTransfers ?? {},
+        autoPipelineStatus: idleAutoPipelineStatus(),
+        pendingTransferCode: null,
         online: navigator.onLine,
         phase: config.demo ? 'demo' : 'idle',
       };
@@ -369,6 +417,9 @@ class AppStore {
       online: navigator.onLine,
       ready: true,
       config,
+      preloadedTransfers: {},
+      autoPipelineStatus: idleAutoPipelineStatus(),
+      pendingTransferCode: null,
     });
   }
 
@@ -399,6 +450,9 @@ class AppStore {
       catalogInfo: null,
       phase: 'idle',
       syncError: null,
+      preloadedTransfers: {},
+      autoPipelineStatus: idleAutoPipelineStatus(),
+      pendingTransferCode: null,
     });
     this.scheduleAutoSync();
   }
@@ -621,6 +675,96 @@ class AppStore {
     };
     await this.persistSession(recount);
     return recount;
+  }
+
+  async createTransferSession(input: CreateTransferSessionInput): Promise<CountSession> {
+    const { config, products, sessions } = this.state;
+    const { transfer } = input;
+    if (!transfer.items || transfer.items.length === 0) {
+      throw new Error('La transferencia no contiene productos válidos para contar.');
+    }
+
+    const index = buildCatalogIndex(products);
+    const addedBySku = new Map<string, CatalogProduct>();
+    const expected: Record<string, number> = {};
+    let expectedTotal = 0;
+
+    for (const item of transfer.items) {
+      const cleanCode = normalizeCode(item.code).replace(/\s+/g, '');
+      if (!cleanCode || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+      const found = findProductByCode(index, cleanCode);
+      const sku = found?.sku ?? cleanCode;
+      if (!found && !addedBySku.has(sku)) {
+        addedBySku.set(sku, {
+          sku,
+          name: item.description || `Producto ${sku}`,
+          barcodes: [cleanCode],
+          expectedQty: 0,
+          hasStock: false,
+          category: 'Transferencia de Stock',
+        });
+      }
+      expected[sku] = (expected[sku] ?? 0) + item.quantity;
+      expectedTotal += item.quantity;
+    }
+
+    if (expectedTotal <= 0 || Object.keys(expected).length === 0) {
+      throw new Error('No se encontraron cantidades positivas en la guía.');
+    }
+
+    if (addedBySku.size > 0) {
+      const newProducts = [...addedBySku.values()];
+      await dbPutMany('products', newProducts);
+      this.set({ products: [...this.state.products, ...newProducts] });
+    }
+
+    const guideTag = transfer.guideNumber ? `Guía ${transfer.guideNumber}` : '';
+    const docTag = transfer.baseDocument ? `Doc. ${transfer.baseDocument}` : '';
+    const refTag = input.reference?.trim() ? `Ref. ${input.reference.trim()}` : '';
+    const shipTag = input.shipment?.trim() ? `Envío ${input.shipment.trim()}` : '';
+
+    const now = Date.now();
+    const defaultName =
+      guideTag && docTag
+        ? `${guideTag} · ${docTag}`
+        : guideTag || docTag || refTag || shipTag || `Transferencia ${new Date(now).toLocaleDateString('es-CL')}`;
+
+    const autoNotes = [
+      transfer.originWarehouse ? `Origen bodega: ${transfer.originWarehouse}` : '',
+      transfer.destinationStore ? `Destino: Local ${transfer.destinationStore}` : '',
+      transfer.transferDate ? `Fecha guía: ${transfer.transferDate}` : '',
+      transfer.operator ? `Operador bodega: ${transfer.operator}` : '',
+      shipTag,
+      refTag,
+      input.manifestNumber?.trim() ? `Manifiesto: ${input.manifestNumber.trim()}` : '',
+      input.notes?.trim() ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const scopeParts = [guideTag, docTag, shipTag].filter(Boolean);
+
+    const session: CountSession = {
+      id: uid('ses_'),
+      code: sessionCode(sessions.map((item) => item.code)),
+      name: defaultName.slice(0, 80),
+      mode: input.mode,
+      status: 'open',
+      location:
+        input.location?.trim() ||
+        (transfer.destinationStore ? `Local ${transfer.destinationStore}` : ''),
+      notes: autoNotes.slice(0, 260),
+      createdAt: now,
+      createdBy: config.userName.trim() || 'Operador',
+      updatedAt: now,
+      expected,
+      expectedTotal,
+      hasTheoretical: true,
+      scopeLabel: scopeParts.join(' · ') || 'Transferencia de Stock',
+    };
+
+    await this.persistSession(session);
+    return session;
   }
 
   async setSkuReview(
@@ -903,6 +1047,7 @@ class AppStore {
     await this.enqueueOutbox('package', pkg.id, pkg);
     this.set({ packages: [...this.state.packages, pkg] });
     this.scheduleQuickPackageSync();
+    this.schedulePackageAutoPipeline('scan');
     return pkg;
   }
 
@@ -927,6 +1072,7 @@ class AppStore {
       packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
     });
     this.scheduleQuickPackageSync();
+    this.schedulePackageAutoPipeline('container');
     return updated;
   }
 
@@ -953,6 +1099,7 @@ class AppStore {
       packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
     });
     this.scheduleQuickPackageSync();
+    this.schedulePackageAutoPipeline('carrier');
     return updated;
   }
 
@@ -969,6 +1116,7 @@ class AppStore {
       packages: this.state.packages.map((item) => (item.id === packageId ? updated : item)),
     });
     this.scheduleQuickPackageSync();
+    this.schedulePackageAutoPipeline('order');
     return updated;
   }
 
@@ -2243,6 +2391,279 @@ class AppStore {
     }
   }
 
+  setPendingTransferCode(code: string | null): void {
+    this.set({ pendingTransferCode: code });
+  }
+
+  async savePreloadedTransfers(
+    incoming: ParsedStockTransfer[],
+    matchedTokens: string[] = [],
+  ): Promise<number> {
+    if (incoming.length === 0) return 0;
+    const prevCount = Object.keys(this.state.preloadedTransfers).length;
+    const merged = mergePreloadedTransfers(this.state.preloadedTransfers, incoming, {
+      matchedTokens,
+    });
+    await metaSet('preloadedStockTransfers', merged);
+    this.set({ preloadedTransfers: merged });
+    const nextCount = Object.keys(merged).length;
+    return Math.max(0, nextCount - prevCount);
+  }
+
+  private clearAutoPipelineTimer(): void {
+    if (this.autoPipelineTimer !== null) {
+      window.clearTimeout(this.autoPipelineTimer);
+      this.autoPipelineTimer = null;
+    }
+  }
+
+  private setAutoPipelineStatus(
+    patch: Omit<AutoPipelineStatus, 'updatedAt'> & { updatedAt?: number },
+  ): void {
+    this.set({
+      autoPipelineStatus: {
+        ...patch,
+        updatedAt: patch.updatedAt ?? Date.now(),
+      },
+    });
+  }
+
+  /**
+   * Agenda el flujo automático en segundo plano (manifiestos → facturas → precarga de guías)
+   * con debounce para que el pistoleo rápido en ráfaga sea instantáneo y se procese en un solo lote.
+   */
+  schedulePackageAutoPipeline(_reason = 'scan'): void {
+    const { config, online } = this.state;
+    if (config.autoPipelineOnScan === false) return;
+    if (!config.gmailManifestsEnabled || !(config.gmailBridgeUrl ?? '').trim()) return;
+    if (config.demo || !online) return;
+
+    if (this.autoPipelineRunning) {
+      this.autoPipelineDirty = true;
+      return;
+    }
+
+    this.clearAutoPipelineTimer();
+    this.setAutoPipelineStatus({
+      phase: 'waiting',
+      message: 'En espera para cruzar manifiestos, facturas y guías…',
+      manifestsAdded: 0,
+      dispatchesAdded: 0,
+      guidesPreloaded: 0,
+      needsBridgeUpgrade: this.bridgeMissingMessagesAction || undefined,
+    });
+    this.autoPipelineTimer = window.setTimeout(() => {
+      this.autoPipelineTimer = null;
+      void this.runPackageAutoPipeline();
+    }, 3500);
+  }
+
+  async runPackageAutoPipeline(options: { force?: boolean } = {}): Promise<void> {
+    const { config, online } = this.state;
+    if (!options.force && config.autoPipelineOnScan === false) return;
+    const bridgeUrl = (config.gmailBridgeUrl ?? '').trim();
+    if (!config.gmailManifestsEnabled || !bridgeUrl || config.demo || !online) return;
+
+    if (this.autoPipelineRunning) {
+      this.autoPipelineDirty = true;
+      return;
+    }
+
+    this.clearAutoPipelineTimer();
+    this.autoPipelineRunning = true;
+    this.autoPipelineDirty = false;
+
+    let manifestsAdded = 0;
+    let dispatchesAdded = 0;
+    let guidesPreloaded = 0;
+    let needsBridgeUpgrade = this.bridgeMissingMessagesAction;
+    const errors: string[] = [];
+
+    try {
+      // 1) Manifiestos de CorreosChile nuevos o no procesados
+      const manifestMap = buildManifestByShipmentMap(this.state.manifests);
+      const hasUnmatchedShipment = this.state.packages.some((pkg) => {
+        if (pkg.deletedAt) return false;
+        const parts = resolvePackageParts(pkg);
+        return Boolean(parts.shipment && !manifestMap.has(parts.shipment));
+      });
+      const lastStoredManifestCheck = await metaGet<number>('gmailManifestCheckedAt', 0);
+      const lastManifestPoll = Math.max(this.lastManifestAutoPollAt, lastStoredManifestCheck);
+      const manifestCooldownMs = hasUnmatchedShipment ? 60_000 : 5 * 60_000;
+
+      if (options.force || Date.now() - lastManifestPoll >= manifestCooldownMs) {
+        this.lastManifestAutoPollAt = Date.now();
+        this.setAutoPipelineStatus({
+          phase: 'manifests',
+          message: 'Descargando y analizando manifiestos nuevos…',
+          manifestsAdded,
+          dispatchesAdded,
+          guidesPreloaded,
+          needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+        });
+        const manifestRes = await this.syncManifestsFromGmail({
+          silent: true,
+          onProgress: (status) => {
+            this.setAutoPipelineStatus({
+              phase: 'manifests',
+              message: status,
+              manifestsAdded,
+              dispatchesAdded,
+              guidesPreloaded,
+              needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+            });
+          },
+        });
+        if (manifestRes.ok) {
+          manifestsAdded = manifestRes.entries;
+        } else if (manifestRes.message) {
+          errors.push(manifestRes.message);
+        }
+      }
+
+      // 2) Avisos de despacho / facturas Knop (aclientes@knop.cl)
+      const dispatchByOrder = buildDispatchByOrderMap(this.state.manifests);
+      const dispatchByContainer = buildDispatchByContainerMap(this.state.manifests);
+      const hasPendingDispatch = this.state.packages.some((pkg) => {
+        if (pkg.deletedAt) return false;
+        const parts = resolvePackageParts(pkg);
+        if (!parts.orderNumber && !parts.containerCode) return false;
+        const existing = findDispatchForPackage(parts, dispatchByOrder, dispatchByContainer);
+        return !existing || !existing.reference;
+      });
+
+      if (options.force || hasPendingDispatch) {
+        this.setAutoPipelineStatus({
+          phase: 'dispatches',
+          message: 'Buscando facturas y avisos de despacho…',
+          manifestsAdded,
+          dispatchesAdded,
+          guidesPreloaded,
+          needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+        });
+        const dispatchRes = await this.syncOrderDispatchesFromGmail({
+          onProgress: (status) => {
+            this.setAutoPipelineStatus({
+              phase: 'dispatches',
+              message: status,
+              manifestsAdded,
+              dispatchesAdded,
+              guidesPreloaded,
+              needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+            });
+          },
+        });
+        if (dispatchRes.ok) {
+          dispatchesAdded = dispatchRes.entriesAdded;
+        } else if (dispatchRes.message) {
+          errors.push(dispatchRes.message);
+        }
+      }
+
+      // 3) Precarga automática de guías de Transferencia de Stock para referencias cruzadas
+      if (!this.bridgeMissingMessagesAction || options.force) {
+        const storedChecked = await metaGet<Record<string, number>>('checkedTransferTokens', {});
+        const checkedTokens: Record<string, number> = { ...(storedChecked ?? {}) };
+        const pendingTokens = collectPendingTransferTokens(
+          this.state.packages,
+          this.state.manifests,
+          this.state.preloadedTransfers,
+          checkedTokens,
+          { maxTokens: 6, missingCooldownMs: 10 * 60_000, force: options.force },
+        );
+
+        if (pendingTokens.length > 0) {
+          const connection = { url: bridgeUrl, token: (config.gmailBridgeToken ?? '').trim() };
+          let checkedDirty = false;
+          for (let i = 0; i < pendingTokens.length; i += 1) {
+            const token = pendingTokens[i];
+            const q = buildTransferGmailQuery([token]);
+            if (!q) continue;
+            this.setAutoPipelineStatus({
+              phase: 'guides',
+              message: `Precargando guía ${token} (${i + 1}/${pendingTokens.length})…`,
+              manifestsAdded,
+              dispatchesAdded,
+              guidesPreloaded,
+              needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+            });
+            try {
+              const res = await searchGmailMessages(connection, { q, days: 90, limit: 6 });
+              const parsed = res.items
+                .map((item) => parseStockTransferMessage(item))
+                .filter((item): item is ParsedStockTransfer => item !== null);
+              if (parsed.length > 0) {
+                const added = await this.savePreloadedTransfers(parsed, [token]);
+                guidesPreloaded += added > 0 ? added : parsed.length;
+              }
+              checkedTokens[token] = Date.now();
+              checkedDirty = true;
+              this.bridgeMissingMessagesAction = false;
+              needsBridgeUpgrade = false;
+            } catch (err) {
+              const msg = getErrorMessage(err);
+              if (/no soportada|unsupported|gmail_messages/i.test(msg)) {
+                this.bridgeMissingMessagesAction = true;
+                needsBridgeUpgrade = true;
+                break;
+              }
+              errors.push(`${token}: ${msg}`);
+            }
+          }
+
+          if (checkedDirty) {
+            const trimmed = Object.entries(checkedTokens)
+              .sort(([, a], [, b]) => b - a)
+              .slice(0, 200);
+            await metaSet('checkedTransferTokens', Object.fromEntries(trimmed));
+          }
+        }
+      }
+
+      const summaryParts: string[] = [];
+      if (manifestsAdded > 0) {
+        summaryParts.push(`${manifestsAdded} manifiesto${manifestsAdded === 1 ? '' : 's'}`);
+      }
+      if (dispatchesAdded > 0) {
+        summaryParts.push(`${dispatchesAdded} factura${dispatchesAdded === 1 ? '' : 's'}`);
+      }
+      if (guidesPreloaded > 0) {
+        summaryParts.push(`${guidesPreloaded} guía${guidesPreloaded === 1 ? '' : 's'} precargada${guidesPreloaded === 1 ? '' : 's'}`);
+      }
+
+      if (errors.length > 0 && summaryParts.length === 0) {
+        this.setAutoPipelineStatus({
+          phase: 'error',
+          message: errors[0],
+          manifestsAdded,
+          dispatchesAdded,
+          guidesPreloaded,
+          needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+        });
+      } else {
+        this.setAutoPipelineStatus({
+          phase: 'done',
+          message:
+            summaryParts.length > 0
+              ? `Actualizado: ${summaryParts.join(' · ')}`
+              : needsBridgeUpgrade
+                ? 'Actualiza GmailBridge.gs (v1.3.0) para precargar guías.'
+                : 'Cruce automático al día.',
+          manifestsAdded,
+          dispatchesAdded,
+          guidesPreloaded,
+          needsBridgeUpgrade: needsBridgeUpgrade || undefined,
+        });
+      }
+    } finally {
+      this.autoPipelineRunning = false;
+      if (this.autoPipelineDirty && this.state.config.autoPipelineOnScan !== false && this.state.online) {
+        this.autoPipelineDirty = false;
+        window.setTimeout(() => void this.runPackageAutoPipeline(), 1200);
+      }
+    }
+  }
+
   async updateSession(
     sessionId: string,
     patch: Partial<Pick<CountSession, 'name' | 'location' | 'notes' | 'mode' | 'status'>>,
@@ -2887,6 +3308,9 @@ class AppStore {
       catalogInfo: null,
       phase: 'idle',
       syncError: null,
+      preloadedTransfers: {},
+      autoPipelineStatus: idleAutoPipelineStatus(),
+      pendingTransferCode: null,
     });
   }
 

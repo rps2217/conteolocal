@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   Layers,
   ListChecks,
   MapPin,
+  PackageOpen,
   Plus,
   RefreshCw,
   ScanLine,
@@ -33,6 +34,10 @@ import { Progress } from '../ui/Progress';
 import { CreateSessionModal } from '../CreateSessionModal';
 import { JoinSessionModal } from '../JoinSessionModal';
 import { go } from '../../lib/router';
+
+const TransferCountModal = lazy(() =>
+  import('../TransferCountModal').then((m) => ({ default: m.TransferCountModal })),
+);
 import { useApp, store } from '../../store/appStore';
 import type { CountSession } from '../../types';
 import { downloadFile, formatNumber, percent, relativeTime } from '../../lib/format';
@@ -94,9 +99,18 @@ export function SessionsScreen() {
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferInitialCode, setTransferInitialCode] = useState<string | undefined>(undefined);
   const [reportsOpen, setReportsOpen] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const reportsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!state.pendingTransferCode) return;
+    setTransferInitialCode(state.pendingTransferCode);
+    setTransferOpen(true);
+    store.setPendingTransferCode(null);
+  }, [state.pendingTransferCode]);
 
   useEffect(() => {
     if (!reportsOpen) return;
@@ -221,9 +235,19 @@ export function SessionsScreen() {
         openSessions.length === 1 ? '' : 's'
       } · ${formatNumber(activeUnits)} unidades contadas`}
       actions={
-        <Button size="sm" onClick={() => setCreateOpen(true)} icon={<Plus className="h-4 w-4" />} className="hidden sm:inline-flex">
-          Nuevo conteo
-        </Button>
+        <div className="hidden items-center gap-2 sm:flex">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setTransferOpen(true)}
+            icon={<PackageOpen className="h-4 w-4" />}
+          >
+            Desde bulto / guía
+          </Button>
+          <Button size="sm" onClick={() => setCreateOpen(true)} icon={<Plus className="h-4 w-4" />}>
+            Nuevo conteo
+          </Button>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -366,6 +390,15 @@ export function SessionsScreen() {
             >
               Unirme por código
             </Button>
+            <Button
+              size="sm"
+              variant="soft"
+              onClick={() => setTransferOpen(true)}
+              icon={<PackageOpen className="h-4 w-4" />}
+              className="sm:hidden"
+            >
+              Desde bulto / guía
+            </Button>
             {(filter === 'cerradas' || filter === 'todas') && closedMonths.length > 1 ? (
               <div className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5 dark:border-[#525260]">
                 <Calendar className="h-3.5 w-3.5 text-muted" />
@@ -475,6 +508,9 @@ export function SessionsScreen() {
                 <div className="flex flex-wrap justify-center gap-2">
                   <Button onClick={() => setCreateOpen(true)} icon={<Plus className="h-4 w-4" />}>
                     Nuevo conteo
+                  </Button>
+                  <Button variant="soft" onClick={() => setTransferOpen(true)} icon={<PackageOpen className="h-4 w-4" />}>
+                    Desde bulto / guía
                   </Button>
                   <Button variant="secondary" onClick={() => setJoinOpen(true)} icon={<KeyRound className="h-4 w-4" />}>
                     Unirme por código
@@ -624,6 +660,24 @@ export function SessionsScreen() {
           return true;
         }}
       />
+      {transferOpen ? (
+        <Suspense fallback={null}>
+          <TransferCountModal
+            open={transferOpen}
+            initialCode={transferInitialCode}
+            onClose={() => {
+              setTransferOpen(false);
+              setTransferInitialCode(undefined);
+            }}
+            onCreated={(session) => {
+              go({ name: 'session', sessionId: session.id, tab: 'count' });
+            }}
+            onOpenExisting={(session) => {
+              go({ name: 'session', sessionId: session.id, tab: 'count' });
+            }}
+          />
+        </Suspense>
+      ) : null}
     </AppShell>
   );
 }

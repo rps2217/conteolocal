@@ -216,6 +216,8 @@ interface LabelOcrResponse {
   reference: string;
   orderNumber: string;
   pedidoNumber: string;
+  containerCode: string;
+  boxNumber: number;
   expectedPackages: number;
   shipment: string;
   recipient: string;
@@ -239,10 +241,20 @@ const LABEL_OCR_SCHEMA = {
       type: 'string',
       description: 'Solo dígitos del campo Pedido si aparece (ej. 500406). Vacío si no aparece.',
     },
+    containerCode: {
+      type: 'string',
+      description:
+        'Solo dígitos del código GS1-128 SSCC de etiqueta Knop Laboratorios (ej. 00678025500004204140). Vacío si no aparece.',
+    },
+    boxNumber: {
+      type: 'integer',
+      description:
+        'Número de bulto individual de la etiqueta si aparece (ej. 2 si dice "Bulto Nro 2"). Usar 0 si no aparece.',
+    },
     expectedPackages: {
       type: 'integer',
       description:
-        'Total de bultos del envío si aparece en la etiqueta (ej. 16 si dice "1/16", "2/16" o "Bultos: 16"). Usar 0 si no aparece.',
+        'Total de bultos del envío si aparece como fracción o total (ej. 16 si dice "1/16", "2/16" o "Bultos: 16"). NO confundir con "Bulto Nro 2". Usar 0 si no aparece.',
     },
     shipment: {
       type: 'string',
@@ -265,6 +277,8 @@ const LABEL_OCR_SCHEMA = {
     'reference',
     'orderNumber',
     'pedidoNumber',
+    'containerCode',
+    'boxNumber',
     'expectedPackages',
     'shipment',
     'recipient',
@@ -276,10 +290,13 @@ const LABEL_OCR_SCHEMA = {
 function sanitizeLabelOcrPayload(parsed: unknown): LabelOcrResponse {
   const rec = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
   const rawPkg = Number(rec.expectedPackages);
+  const rawBox = Number(rec.boxNumber);
   return {
     reference: safeString(rec.reference, 100),
     orderNumber: safeDigits(rec.orderNumber, 20),
     pedidoNumber: safeDigits(rec.pedidoNumber, 20),
+    containerCode: safeDigits(rec.containerCode, 24),
+    boxNumber: Number.isFinite(rawBox) && rawBox >= 1 ? Math.min(999, Math.floor(rawBox)) : 0,
     expectedPackages:
       Number.isFinite(rawPkg) && rawPkg >= 1 ? Math.min(999, Math.floor(rawPkg)) : 0,
     shipment: safeDigits(rec.shipment, 32),
@@ -463,14 +480,16 @@ async function createApp() {
     }
 
     const promptLines = [
-      'Analiza esta fotografía de una etiqueta de bulto (CorreosChile y/o Knop Laboratorios).',
+      'Analiza esta fotografía de una etiqueta de bulto (CorreosChile y/o Preparación de Knop Laboratorios).',
       'Extrae con máxima precisión los textos legibles, SIN inventar dígitos si está borrosa, arrugada o cortada:',
-      '- reference: número de referencia, folio o factura pequeño (ej. Ref., Referencia, Doc., Factura, RT2496/1299991, 597871-599980/2).',
-      '- orderNumber: número junto a "Orden:" si aparece.',
-      '- pedidoNumber: número junto a "Pedido:" si aparece.',
-      '- expectedPackages: total de bultos del envío si ves fracción como "1/16" o "3/16" (devuelve 16) o texto "Total bultos". Si no se ve, devuelve 0.',
+      '- reference: número de referencia, folio o factura pequeño (ej. Ref., Referencia, Doc., Factura, RT2496/1299991, 597871-599980/2). NO pongas el número de Orden ni el Pedido aquí.',
+      '- orderNumber: solo dígitos junto a "Orden:" si aparece (ej. 257786).',
+      '- pedidoNumber: solo dígitos junto a "Pedido:" si aparece (ej. 500406).',
+      '- containerCode: solo dígitos del código SSCC-18 bajo el código de barras de Knop Laboratorios (ej. (00)678025500004204140 -> 00678025500004204140).',
+      '- boxNumber: número de bulto individual si ves "Bulto Nro 2" (devuelve 2). Si no se ve, devuelve 0.',
+      '- expectedPackages: total de bultos del envío si ves fracción como "1/16" o "3/16" (devuelve 16) o texto "Total bultos". NO confundas "Bulto Nro 2" ni "Total unidades: 6" con el total de bultos. Si no se ve, devuelve 0.',
       '- shipment: número de envío/seguimiento de CorreosChile si es legible.',
-      '- recipient y commune: destinatario/local y comuna/ciudad destino si aparecen.',
+      '- recipient y commune: destinatario/cliente/local y comuna/localidad destino si aparecen.',
       '- notes: breve frase en español resumiendo lo leído o si la etiqueta no se lee bien.',
     ];
     if (shipmentHint) {

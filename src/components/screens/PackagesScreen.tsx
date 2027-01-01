@@ -15,8 +15,10 @@ import {
   List,
   PackageCheck,
   Printer,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
 import { Button } from '../ui/Button';
@@ -76,6 +78,7 @@ import {
   todayDateLabel,
 } from '../../lib/packages';
 import { canDeleteSession } from '../../lib/permissions';
+import { go } from '../../lib/router';
 import { toast } from '../../lib/toast';
 import type { PackageScan } from '../../types';
 
@@ -89,9 +92,16 @@ export function PackagesScreen() {
       config: s.config,
       packages: s.packages,
       manifests: s.manifests,
+      preloadedTransfers: s.preloadedTransfers,
+      autoPipelineStatus: s.autoPipelineStatus,
     }),
     shallowEqual,
   );
+  const preloadedGuideCount = useMemo(
+    () => Object.keys(state.preloadedTransfers).length,
+    [state.preloadedTransfers],
+  );
+  const autoPipelineEnabled = state.config.autoPipelineOnScan !== false;
   const confirm = useConfirm();
   const { config } = state;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1293,7 +1303,7 @@ export function PackagesScreen() {
 
           {/* Controles compactos fijos en la columna izquierda de escritorio */}
           <div className="hidden space-y-3 lg:block">
-            <Card className="px-3.5 py-0.5">
+            <Card className="divide-y divide-line px-3.5 py-0.5">
               <Toggle
                 checked={blockDuplicates}
                 onChange={(checked) => {
@@ -1308,6 +1318,22 @@ export function PackagesScreen() {
                     : 'Permite contar códigos repetidos (solo muestra aviso).'
                 }
               />
+              {gmailBridgeEnabled ? (
+                <Toggle
+                  checked={autoPipelineEnabled}
+                  onChange={(checked) => {
+                    store.updateConfig({ autoPipelineOnScan: checked });
+                    focusInput();
+                  }}
+                  icon={<Sparkles className="h-4 w-4 text-brand" />}
+                  label="Auto-cruzar al pistolear"
+                  description={
+                    autoPipelineEnabled
+                      ? 'Descarga manifiestos, facturas y precarga guías en segundo plano.'
+                      : 'Solo descarga manifiestos y facturas cuando lo pidas manualmente.'
+                  }
+                />
+              ) : null}
             </Card>
 
             {dailySummary.length > 0 ? (
@@ -1447,6 +1473,70 @@ export function PackagesScreen() {
             </button>
           </div>
 
+          {/* Estado discreto del flujo automático en segundo plano */}
+          {(() => {
+            const p = state.autoPipelineStatus;
+            const isActive =
+              p.phase === 'waiting' ||
+              p.phase === 'manifests' ||
+              p.phase === 'dispatches' ||
+              p.phase === 'guides';
+            const hasWarning = p.phase === 'error' || Boolean(p.needsBridgeUpgrade);
+            const showBar = isActive || hasWarning || preloadedGuideCount > 0;
+            if (!showBar) return null;
+            return (
+              <div
+                className={cn(
+                  'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs',
+                  isActive
+                    ? 'border-info/30 bg-info-soft/70 text-info'
+                    : hasWarning
+                      ? 'border-warning/35 bg-warning-soft/70 text-warning'
+                      : 'border-success/30 bg-success-soft/60 text-success',
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {isActive ? (
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : hasWarning ? (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate font-semibold">
+                    {isActive
+                      ? p.message
+                      : hasWarning
+                        ? p.message || 'Actualiza GmailBridge.gs (v1.3.0) para precargar guías.'
+                        : `${formatNumber(preloadedGuideCount)} ${preloadedGuideCount === 1 ? 'guía lista' : 'guías listas'} para Conteos`}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {!isActive && preloadedGuideCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => go({ name: 'sessions' })}
+                      className="rounded-lg px-2 py-1 font-bold underline-offset-2 transition hover:underline"
+                    >
+                      Ir a Conteos
+                    </button>
+                  ) : null}
+                  {gmailBridgeEnabled && !isActive ? (
+                    <button
+                      type="button"
+                      onClick={() => void store.runPackageAutoPipeline({ force: true })}
+                      title="Revisar manifiestos, facturas y guías ahora"
+                      aria-label="Revisar manifiestos, facturas y guías ahora"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-current/25 bg-surface/60 transition hover:bg-surface"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Barra unificada: fecha, búsqueda, vista (Por envío | Lista) y opciones compactas en móvil */}
           <div ref={boardRef} className="scroll-mt-20 flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="flex items-center gap-2 sm:contents">
@@ -1543,6 +1633,24 @@ export function PackagesScreen() {
                     }
                   />
                 </div>
+                {gmailBridgeEnabled ? (
+                  <div className="px-3.5 py-0.5">
+                    <Toggle
+                      checked={autoPipelineEnabled}
+                      onChange={(checked) => {
+                        store.updateConfig({ autoPipelineOnScan: checked });
+                        focusInput();
+                      }}
+                      icon={<Sparkles className="h-4 w-4 text-brand" />}
+                      label="Auto-cruzar al pistolear"
+                      description={
+                        autoPipelineEnabled
+                          ? 'Descarga manifiestos, facturas y precarga guías en segundo plano.'
+                          : 'Solo descarga manifiestos y facturas cuando lo pidas manualmente.'
+                      }
+                    />
+                  </div>
+                ) : null}
                 <DailySummaryList
                   dailySummary={dailySummary}
                   dateFilter={dateFilter}
@@ -1636,6 +1744,11 @@ export function PackagesScreen() {
               onLookupShipmentInvoice={(target) => void handleLookupShipmentInvoice(target)}
               onOpenManifests={() => setManifestModalOpen(true)}
               onOpenLabelPhoto={setLabelPhotoTarget}
+              preloadedTransfers={state.preloadedTransfers}
+              onStartTransferCount={(shipment) => {
+                store.setPendingTransferCode(shipment);
+                go({ name: 'sessions' });
+              }}
             />
           ) : (
             <PackageListView

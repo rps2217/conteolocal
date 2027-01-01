@@ -4,6 +4,8 @@ export interface LabelOcrResult {
   reference: string;
   orderNumber: string;
   pedidoNumber: string;
+  containerCode?: string;
+  boxNumber?: number;
   expectedPackages: number;
   shipment: string;
   recipient: string;
