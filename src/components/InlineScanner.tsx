@@ -260,11 +260,13 @@ export function InlineScanner({
           ? 'border-emerald-400 shadow-[0_0_0_4px_rgba(16,185,129,0.45)]'
           : flashSignal?.kind === 'ok'
             ? 'border-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.35)]'
-            : flashSignal?.kind === 'over' || flashSignal?.kind === 'warn'
-              ? 'border-amber-400 shadow-[0_0_0_3px_rgba(251,191,36,0.35)]'
-              : flashSignal?.kind === 'error'
-                ? 'border-rose-500 shadow-[0_0_0_3px_rgba(244,63,94,0.35)]'
-                : 'border-white/15',
+            : flashSignal?.kind === 'duplicate'
+              ? 'border-amber-400 shadow-[0_0_0_5px_rgba(251,191,36,0.6)]'
+              : flashSignal?.kind === 'over' || flashSignal?.kind === 'warn'
+                ? 'border-amber-400 shadow-[0_0_0_3px_rgba(251,191,36,0.35)]'
+                : flashSignal?.kind === 'error'
+                  ? 'border-rose-500 shadow-[0_0_0_3px_rgba(244,63,94,0.35)]'
+                  : 'border-white/15',
       )}
     >
       <div
@@ -335,7 +337,8 @@ export function InlineScanner({
           className={cn(
             'pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold shadow-lg backdrop-blur-md',
             (flashSignal.kind === 'ok' || flashSignal.kind === 'match') && 'bg-emerald-600/95 text-white',
-            (flashSignal.kind === 'warn' || flashSignal.kind === 'over') && 'bg-amber-500/95 text-neutral-950',
+            (flashSignal.kind === 'warn' || flashSignal.kind === 'over' || flashSignal.kind === 'duplicate') &&
+              'bg-amber-400 text-neutral-950',
             flashSignal.kind === 'error' && 'bg-rose-600/95 text-white',
           )}
         >

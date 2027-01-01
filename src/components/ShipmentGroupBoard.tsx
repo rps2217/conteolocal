@@ -337,36 +337,23 @@ export function ShipmentGroupBoard({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5 text-xs text-muted">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {counts.incomplete > 0 ? (
-              <span className="inline-flex items-center gap-1 font-semibold text-warning tabular">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                {formatNumber(counts.missingPackages)}{' '}
-                {counts.missingPackages === 1 ? 'bulto faltante' : 'bultos faltantes'}
-              </span>
-            ) : counts.complete > 0 ? (
-              <span className="inline-flex items-center gap-1 font-semibold text-success">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                Todo completo en pantalla
-              </span>
-            ) : null}
+        {unassignedPackages.length > 0 || counts.incomplete > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5 text-xs text-muted">
             {unassignedPackages.length > 0 ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="tabular font-semibold text-info">
-                  {formatNumber(unassignedPackages.length)} sin envío aún
-                </span>
-              </>
+              <span className="tabular font-semibold text-info">
+                {formatNumber(unassignedPackages.length)} sin envío aún
+              </span>
+            ) : (
+              <span />
+            )}
+            {counts.incomplete > 0 ? (
+              <span className="text-[11px] text-muted">
+                <span className="font-semibold text-success">Verde</span> leído ·{' '}
+                <span className="font-semibold text-warning">Ámbar</span> faltante (toca para rastrear)
+              </span>
             ) : null}
           </div>
-          {counts.incomplete > 0 || counts.complete > 0 ? (
-            <span className="text-[11px] text-muted">
-              <span className="font-semibold text-success">Verde</span> leído ·{' '}
-              <span className="font-semibold text-warning">Ámbar</span> faltante (toca para rastrear)
-            </span>
-          ) : null}
-        </div>
+        ) : null}
       </div>
 
       {/* Tarjetas agrupadas por envío */}

@@ -60,9 +60,11 @@ import {
 } from '../src/lib/knopDispatchPdf';
 import { extractOrderNumberFromDispatch } from '../src/lib/knopDispatchShared';
 import {
+  compareManifestGroupsByDate,
   decodeBase64ToBytes,
   matchesFilterField,
   normalizeManifestMatchText,
+  parseManifestDateMs,
 } from '../src/lib/manifestText';
 import { shallowEqual } from '../src/lib/shallowEqual';
 import {
@@ -1679,6 +1681,33 @@ async function runAsyncSuites(): Promise<void> {
       expectedPackages: 0,
     });
     assert.equal(defaulted?.expectedPackages, 1);
+  });
+
+  await test('manifestText: parseManifestDateMs y compareManifestGroupsByDate ordenan por fecha de manifiesto', () => {
+    assert.equal(parseManifestDateMs(''), null);
+    assert.equal(parseManifestDateMs('99-99-2026'), null);
+    assert.equal(parseManifestDateMs('31-02-2026'), null);
+
+    const dec16 = parseManifestDateMs('16-12-2026');
+    const dec11 = parseManifestDateMs('11/12/2026');
+    const dec04 = parseManifestDateMs('2026-12-04');
+    const dec20Text = parseManifestDateMs('20 dic 2026');
+    assert.ok(dec16 && dec11 && dec04 && dec20Text);
+    assert.ok(dec20Text > dec16 && dec16 > dec11 && dec11 > dec04);
+
+    // Un manifiesto más antiguo importado más tarde debe quedar debajo del más reciente
+    const sorted = [
+      { id: 'old-late-import', manifestDate: '11-12-2026', importedAt: 9_000_000_000_000 },
+      { id: 'same-day-early', manifestDate: '16-12-2026', importedAt: 1000 },
+      { id: 'same-day-late', manifestDate: '16-12-2026', importedAt: 2000 },
+      { id: 'newest', manifestDate: '2026-12-20', importedAt: 500 },
+      { id: 'no-date-recent', manifestDate: '', importedAt: Date.UTC(2026, 11, 25) },
+    ].sort(compareManifestGroupsByDate);
+
+    assert.deepEqual(
+      sorted.map((x) => x.id),
+      ['no-date-recent', 'newest', 'same-day-late', 'same-day-early', 'old-late-import'],
+    );
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

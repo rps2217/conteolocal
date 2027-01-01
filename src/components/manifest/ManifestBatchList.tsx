@@ -57,6 +57,11 @@ export function ManifestBatchList({
           <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
             Manifiestos cargados ({formatNumber(groups.length)})
           </h3>
+          {groups.length > 1 ? (
+            <span className="text-[11px] text-muted">
+              Por fecha de manifiesto
+            </span>
+          ) : null}
           {activeRecipientFilter || activeCommuneFilter ? (
             <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
               Solo: {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}

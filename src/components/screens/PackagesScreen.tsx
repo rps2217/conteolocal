@@ -6,8 +6,7 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Download,
   FileText,
   FlaskConical,
@@ -17,17 +16,23 @@ import {
   PackageCheck,
   Printer,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
+import { Modal } from '../ui/Modal';
 import { SearchInput } from '../ui/SearchInput';
 import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { DailySummaryList } from '../packages/DailySummaryList';
+import {
+  ScanFeedbackOverlay,
+  type ScanFeedbackAlert,
+} from '../packages/ScanFeedbackOverlay';
 import { LastScannedCard } from '../packages/LastScannedCard';
 import { PackageListView, type PackageListSort } from '../packages/PackageListView';
 import {
@@ -110,6 +115,9 @@ export function PackagesScreen() {
   const [selectedShipments, setSelectedShipments] = useState<string[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
+  const [lastScannedModalOpen, setLastScannedModalOpen] = useState(false);
+  const [scanAlert, setScanAlert] = useState<ScanFeedbackAlert | null>(null);
+  const scanAlertTimerRef = useRef<number | null>(null);
   const [labelPhotoTarget, setLabelPhotoTarget] = useState<LabelPhotoTarget | null>(null);
   const [lookingUpShipment, setLookingUpShipment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
@@ -119,6 +127,30 @@ export function PackagesScreen() {
   const gmailBridgeEnabled = Boolean(
     config.gmailManifestsEnabled && (config.gmailBridgeUrl ?? '').trim(),
   );
+
+  const triggerScanAlert = useCallback(
+    (payload: Omit<ScanFeedbackAlert, 'key'>) => {
+      if (scanAlertTimerRef.current !== null) {
+        window.clearTimeout(scanAlertTimerRef.current);
+      }
+      const durationMs =
+        payload.durationMs ?? (payload.size === 'compact' ? 1500 : payload.tone === 'warning' ? 2300 : 1750);
+      setScanAlert({ ...payload, key: Date.now(), durationMs });
+      scanAlertTimerRef.current = window.setTimeout(() => {
+        setScanAlert(null);
+        scanAlertTimerRef.current = null;
+      }, durationMs);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scanAlertTimerRef.current !== null) {
+        window.clearTimeout(scanAlertTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleLookupShipmentInvoice = useCallback(
     async (target: { shipment: string; orders: string[]; containers: string[] }) => {
@@ -410,12 +442,26 @@ export function PackagesScreen() {
               : parsed.formatted;
 
       if (isDuplicate && blockDuplicates) {
+        const headline =
+          parsed.kind === 'container'
+            ? 'Contenedor ya pisteado'
+            : parsed.kind === 'order'
+              ? 'Orden ya pisteada'
+              : 'Bulto ya pisteado';
+        triggerScanAlert({
+          tone: 'duplicate',
+          headline,
+          subtitle: 'Bloqueado · no se volvió a sumar',
+          code: shortCode,
+          flash: 'double',
+          size: 'prominent',
+        });
         setFlash({
           key: Date.now(),
-          kind: 'warn',
-          title: `Bloqueado · ya leído hoy (${shortCode})`,
+          kind: 'duplicate',
+          title: `Ya pisteado hoy · ${shortCode}`,
         });
-        feedback('warn', { sound: config.sound, vibrate: config.vibrate });
+        feedback('duplicate', { sound: config.sound, vibrate: config.vibrate });
         if (dateFilter !== 'all' && dateFilter !== currentDay) {
           setDateFilter(currentDay);
         }
@@ -447,6 +493,16 @@ export function PackagesScreen() {
           latestParts?.orderNumber === parsed.orderNumber &&
           (isLatestOrderOnly || elapsedSinceLast <= 5_000)
         ) {
+          triggerScanAlert({
+            tone: 'warning',
+            headline: isLatestOrderOnly ? 'Orden lista' : 'Orden ya vinculada',
+            subtitle: isLatestOrderOnly
+              ? 'Escanea el contenedor o envío para vincular'
+              : 'Este bulto ya tiene esta orden',
+            code: `Orden ${parsed.orderNumber}`,
+            flash: 'single',
+            size: 'compact',
+          });
           setFlash({
             key: Date.now(),
             kind: 'warn',
@@ -472,6 +528,14 @@ export function PackagesScreen() {
               : latestParts.containerCode
                 ? `Contenedor ${formatContainerShort(latestParts.containerCode)}`
                 : `Envío ${latestParts.shipment}`;
+            triggerScanAlert({
+              tone: 'info',
+              headline: 'Orden vinculada',
+              subtitle: `Asociada a ${targetLabel}`,
+              code: `Orden ${parsed.orderNumber}`,
+              flash: 'none',
+              size: 'compact',
+            });
             setFlash({
               key: Date.now(),
               kind: 'match',
@@ -504,6 +568,14 @@ export function PackagesScreen() {
             : latestParts?.shipment
               ? `Envío ${latestParts.shipment}`
               : `Orden ${latestParts?.orderNumber}`;
+          triggerScanAlert({
+            tone: 'info',
+            headline: 'Contenedor vinculado',
+            subtitle: `Asociado a ${targetLabel}`,
+            code: formatContainerShort(parsed.containerCode),
+            flash: 'none',
+            size: 'compact',
+          });
           setFlash({
             key: Date.now(),
             kind: 'match',
@@ -547,6 +619,7 @@ export function PackagesScreen() {
             ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
             : undefined;
 
+          let prevIncomplete: { shipment: string; missingCount: number; missingSummary: string } | null = null;
           if (
             prevCarrierShipment &&
             parsed.shipment &&
@@ -554,19 +627,20 @@ export function PackagesScreen() {
           ) {
             const prevSummary = allSummaries.find((entry) => entry.shipment === prevCarrierShipment);
             if (prevSummary && prevSummary.missingNumbers.length > 0) {
-              toast.warning(
-                `Envío ${prevSummary.shipment} incompleto`,
-                `Quedaron ${prevSummary.missingNumbers.length} sin pistolear: ${prevSummary.missingSummary}`,
-              );
+              prevIncomplete = {
+                shipment: prevSummary.shipment,
+                missingCount: prevSummary.missingNumbers.length,
+                missingSummary: prevSummary.missingSummary,
+              };
             }
           }
 
-          const kind: 'ok' | 'match' =
+          const isCompleted = Boolean(
             activeShipment &&
-            activeShipment.missingNumbers.length === 0 &&
-            activeShipment.expectedTotal > 1
-              ? 'match'
-              : 'ok';
+              activeShipment.missingNumbers.length === 0 &&
+              activeShipment.expectedTotal > 1,
+          );
+          const kind: 'ok' | 'match' = isCompleted ? 'match' : 'ok';
 
           const pairedSuffix = latestParts?.containerCode
             ? formatContainerShort(latestParts.containerCode)
@@ -580,7 +654,7 @@ export function PackagesScreen() {
                 ? `Falta 1 (${activeShipment.missingSummary})`
                 : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
             flashTitle = `Bulto ${parsed.packageNumber ?? ''} + ${pairedSuffix} · ${faltaLabel}`.trim();
-          } else if (activeShipment && activeShipment.expectedTotal > 1) {
+          } else if (isCompleted && activeShipment) {
             const spanNote =
               activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
             flashTitle = `Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
@@ -588,12 +662,49 @@ export function PackagesScreen() {
             flashTitle = `Bulto ${parsed.packageNumber ?? ''} vinculado a ${pairedSuffix}`.trim();
           }
 
+          if (prevIncomplete) {
+            triggerScanAlert({
+              tone: 'warning',
+              headline: 'Envío anterior incompleto',
+              subtitle:
+                prevIncomplete.missingCount === 1
+                  ? `Faltó 1 bulto: ${prevIncomplete.missingSummary}`
+                  : `Faltaron ${prevIncomplete.missingCount} bultos: ${prevIncomplete.missingSummary}`,
+              code: `Envío ${prevIncomplete.shipment}`,
+              flash: 'single',
+              size: 'prominent',
+            });
+          } else if (isCompleted && activeShipment) {
+            const spanNote =
+              activeShipment.dates.length > 1 ? ` (${activeShipment.dates.length} días)` : '';
+            triggerScanAlert({
+              tone: 'success',
+              headline: 'Envío completo',
+              subtitle: `${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal} bultos registrados${spanNote}`,
+              code: activeShipment.shipment,
+              flash: 'single',
+              size: 'prominent',
+            });
+          } else {
+            triggerScanAlert({
+              tone: 'info',
+              headline: 'Etiqueta vinculada',
+              subtitle: `Bulto ${parsed.packageNumber ?? ''} unido a ${pairedSuffix}`.trim(),
+              code: parsed.shipment || undefined,
+              flash: 'none',
+              size: 'compact',
+            });
+          }
+
           setFlash({
             key: Date.now(),
             kind,
             title: flashTitle,
           });
-          feedback(kind, { sound: config.sound, vibrate: config.vibrate });
+          feedback(prevIncomplete ? 'warn' : kind, {
+            sound: config.sound,
+            vibrate: config.vibrate,
+          });
           if (dateFilter !== 'all' && dateFilter !== attached.dateLabel) {
             setDateFilter(attached.dateLabel);
           }
@@ -621,23 +732,69 @@ export function PackagesScreen() {
         ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
         : undefined;
 
+      let prevIncomplete: { shipment: string; missingCount: number; missingSummary: string } | null = null;
       if (prevShipment && parsed.shipment && prevShipment !== parsed.shipment) {
         const prevSummary = allSummaries.find((entry) => entry.shipment === prevShipment);
         if (prevSummary && prevSummary.missingNumbers.length > 0) {
-          toast.warning(
-            `Envío ${prevSummary.shipment} incompleto`,
-            `Quedaron ${prevSummary.missingNumbers.length} sin pistolear: ${prevSummary.missingSummary}`,
-          );
+          prevIncomplete = {
+            shipment: prevSummary.shipment,
+            missingCount: prevSummary.missingNumbers.length,
+            missingSummary: prevSummary.missingSummary,
+          };
         }
       }
 
-      const kind: 'ok' | 'warn' | 'match' = isDuplicate
-        ? 'warn'
-        : activeShipment &&
-            activeShipment.missingNumbers.length === 0 &&
-            activeShipment.expectedTotal > 1
+      const isCompleted = Boolean(
+        !isDuplicate &&
+          activeShipment &&
+          activeShipment.missingNumbers.length === 0 &&
+          activeShipment.expectedTotal > 1,
+      );
+      const kind: 'ok' | 'duplicate' | 'match' = isDuplicate
+        ? 'duplicate'
+        : isCompleted
           ? 'match'
           : 'ok';
+
+      if (isDuplicate) {
+        const headline =
+          parsed.kind === 'container'
+            ? 'Contenedor ya pisteado'
+            : parsed.kind === 'order'
+              ? 'Orden ya pisteada'
+              : 'Bulto ya pisteado';
+        triggerScanAlert({
+          tone: 'duplicate',
+          headline,
+          subtitle: `Se registró repetido (#${formatNumber(nextCount)})`,
+          code: shortCode,
+          flash: 'double',
+          size: 'prominent',
+        });
+      } else if (prevIncomplete) {
+        triggerScanAlert({
+          tone: 'warning',
+          headline: 'Envío anterior incompleto',
+          subtitle:
+            prevIncomplete.missingCount === 1
+              ? `Faltó 1 bulto: ${prevIncomplete.missingSummary}`
+              : `Faltaron ${prevIncomplete.missingCount} bultos: ${prevIncomplete.missingSummary}`,
+          code: `Envío ${prevIncomplete.shipment}`,
+          flash: 'single',
+          size: 'prominent',
+        });
+      } else if (isCompleted && activeShipment) {
+        const spanNote =
+          activeShipment.dates.length > 1 ? ` (${activeShipment.dates.length} días)` : '';
+        triggerScanAlert({
+          tone: 'success',
+          headline: 'Envío completo',
+          subtitle: `${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal} bultos registrados${spanNote}`,
+          code: activeShipment.shipment,
+          flash: 'single',
+          size: 'prominent',
+        });
+      }
 
       const recipientPrefix = activeShipment?.manifestRecipient
         ? `${activeShipment.manifestRecipient} · `
@@ -652,7 +809,7 @@ export function PackagesScreen() {
             ? `Falta 1 (${activeShipment.missingSummary})`
             : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
         flashTitle = `${recipientPrefix}Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
-      } else if (activeShipment && activeShipment.expectedTotal > 1) {
+      } else if (isCompleted && activeShipment) {
         const spanNote =
           activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
         flashTitle = `${recipientPrefix}Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
@@ -671,13 +828,16 @@ export function PackagesScreen() {
         kind,
         title: flashTitle,
       });
-      feedback(kind, { sound: config.sound, vibrate: config.vibrate });
+      feedback(prevIncomplete && !isDuplicate ? 'warn' : kind, {
+        sound: config.sound,
+        vibrate: config.vibrate,
+      });
       if (dateFilter !== 'all' && dateFilter !== created.dateLabel) {
         setDateFilter(created.dateLabel);
       }
       focusInput();
     },
-    [blockDuplicates, config.sound, config.vibrate, dateFilter, focusInput],
+    [blockDuplicates, config.sound, config.vibrate, dateFilter, focusInput, triggerScanAlert],
   );
 
   const submitInput = () => {
@@ -1131,19 +1291,6 @@ export function PackagesScreen() {
             </form>
           ) : null}
 
-          {/* Resumen rápido de último pistoleo */}
-          {lastScanned ? (
-            <LastScannedCard
-              item={lastScanned}
-              manifestByShipment={manifestByShipment}
-              dispatchByOrder={dispatchByOrder}
-              dispatchByContainer={dispatchByContainer}
-              onUndo={(item) => void removeScan(item, true)}
-              onUnlinkContainer={(item) => void unlinkContainer(item)}
-              onUnlinkOrder={(item) => void unlinkOrder(item)}
-            />
-          ) : null}
-
           {/* Controles compactos fijos en la columna izquierda de escritorio */}
           <div className="hidden space-y-3 lg:block">
             <Card className="px-3.5 py-0.5">
@@ -1198,42 +1345,52 @@ export function PackagesScreen() {
               icon={<PackageCheck className="h-4 w-4" />}
               tone="brand"
             />
-            <StatCard
-              compact
-              label="Última lectura"
-              value={lastScanned ? lastScanned.timeLabel : '—'}
-              hint={
-                lastScanned
-                  ? (() => {
-                      const parts = resolvePackageParts(lastScanned);
-                      const mf = parts.shipment ? manifestByShipment.get(parts.shipment) : undefined;
-                      if (parts.shipment && parts.packageNumber) {
-                        const extras = [
-                          mf?.recipient ?? '',
-                          parts.containerCode ? 'SSCC' : '',
-                          parts.orderNumber ? `Ord. ${parts.orderNumber}` : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ');
-                        return extras
-                          ? `Envío ${parts.shipment} · Bulto ${parts.packageNumber} (${extras})`
-                          : `Envío ${parts.shipment} · Bulto ${parts.packageNumber}`;
-                      }
-                      if (parts.containerCode) {
-                        return parts.orderNumber
-                          ? `Contenedor ${formatContainerShort(parts.containerCode)} · Ord. ${parts.orderNumber}`
-                          : `Contenedor ${formatContainerShort(parts.containerCode)}`;
-                      }
-                      if (parts.orderNumber) {
-                        return `Orden ${parts.orderNumber}`;
-                      }
-                      return lastScanned.barcode;
-                    })()
-                  : 'Listo para pistoleo continuo'
-              }
-              icon={<Calendar className="h-4 w-4" />}
-              tone="neutral"
-            />
+            {lastScanned ? (
+              <button
+                type="button"
+                onClick={() => setLastScannedModalOpen(true)}
+                aria-label="Ver detalle y deshacer última lectura"
+                className="group w-full text-left transition active:scale-[0.98]"
+              >
+                <StatCard
+                  compact
+                  label="Última lectura"
+                  value={lastScanned.timeLabel}
+                  hint={
+                    <span className="inline-flex max-w-full items-center gap-0.5 text-brand-strong dark:text-brand">
+                      <span className="truncate">
+                        {(() => {
+                          const parts = resolvePackageParts(lastScanned);
+                          if (parts.shipment && parts.packageNumber) {
+                            return `Envío ${parts.shipment} · #${parts.packageNumber}`;
+                          }
+                          if (parts.containerCode) {
+                            return `Cont. ${formatContainerShort(parts.containerCode)}`;
+                          }
+                          if (parts.orderNumber) {
+                            return `Orden ${parts.orderNumber}`;
+                          }
+                          return 'Ver detalle';
+                        })()}
+                      </span>
+                      <ChevronRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  }
+                  icon={<Calendar className="h-4 w-4" />}
+                  tone="neutral"
+                  className="h-full transition group-hover:border-brand/45"
+                />
+              </button>
+            ) : (
+              <StatCard
+                compact
+                label="Última lectura"
+                value="—"
+                hint="Sin lecturas aún"
+                icon={<Calendar className="h-4 w-4" />}
+                tone="neutral"
+              />
+            )}
             <button
               type="button"
               onClick={() => handleJumpToStatus('incomplete')}
@@ -1290,29 +1447,86 @@ export function PackagesScreen() {
             </button>
           </div>
 
-          {/* Opciones y totales por día plegables en móvil/tablet (en escritorio viven fijos a la izquierda) */}
-          <Card className="overflow-hidden lg:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileOptionsOpen((prev) => !prev)}
-              className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-muted transition hover:bg-surface-2/60"
-            >
-              <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-brand" />
-                <span className="truncate text-ink">Opciones y totales por día</span>
-                <span className="tabular text-muted">
-                  · {blockDuplicates ? 'Sin repetidos' : 'Permite repetidos'}
-                  {dailySummary.length > 0 ? ` · ${dailySummary.length} d` : ''}
-                </span>
-              </span>
-              {mobileOptionsOpen ? (
-                <ChevronUp className="h-4 w-4 shrink-0" />
-              ) : (
-                <ChevronDown className="h-4 w-4 shrink-0" />
-              )}
-            </button>
-            {mobileOptionsOpen ? (
-              <div className="divide-y divide-line border-t border-line">
+          {/* Barra unificada: fecha, búsqueda, vista (Por envío | Lista) y opciones compactas en móvil */}
+          <div ref={boardRef} className="scroll-mt-20 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2 sm:contents">
+              <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+                <select
+                  value={dateFilter}
+                  onChange={(event) => setDateFilter(event.target.value)}
+                  aria-label="Filtrar por día"
+                  className="h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink outline-none transition focus:border-brand dark:border-[#50505d]"
+                >
+                  {availableDates.map((date) => (
+                    <option key={date} value={date}>
+                      {formatPackageDayHeading(date)}
+                    </option>
+                  ))}
+                  <option value="all">Todos los días ({formatNumber(livePackages.length)})</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileOptionsOpen((prev) => !prev)}
+                aria-expanded={mobileOptionsOpen}
+                aria-label="Opciones y totales por día"
+                title="Opciones y totales por día"
+                className={cn(
+                  'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition active:scale-95 lg:hidden',
+                  mobileOptionsOpen
+                    ? 'border-brand/45 bg-brand-soft text-brand-strong dark:text-brand'
+                    : 'border-line bg-surface text-muted hover:text-ink',
+                )}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+              <div
+                className="inline-flex h-11 shrink-0 items-center rounded-xl border border-line bg-surface p-1 sm:order-3"
+                role="group"
+                aria-label="Modo de visualización"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grouped')}
+                  aria-pressed={viewMode === 'grouped'}
+                  className={cn(
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
+                    viewMode === 'grouped'
+                      ? 'bg-brand text-on-brand shadow-2xs'
+                      : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span className="sm:hidden">Envíos</span>
+                  <span className="hidden sm:inline">Por envío</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-pressed={viewMode === 'list'}
+                  className={cn(
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
+                    viewMode === 'list'
+                      ? 'bg-brand text-on-brand shadow-2xs'
+                      : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  <span>Lista</span>
+                </button>
+              </div>
+            </div>
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Buscar envío, local, comuna, ref., factura u orden…"
+              className="flex-1 sm:order-2"
+            />
+          </div>
+
+          {mobileOptionsOpen ? (
+            <Card className="overflow-hidden lg:hidden">
+              <div className="divide-y divide-line">
                 <div className="px-3.5 py-0.5">
                   <Toggle
                     checked={blockDuplicates}
@@ -1344,69 +1558,8 @@ export function PackagesScreen() {
                   onRemoveDayBatch={(entry) => void removeDayBatch(entry)}
                 />
               </div>
-            ) : null}
-          </Card>
-
-          {/* Barra unificada: fecha, búsqueda y selector de vista (Por envío | Lista) */}
-          <div ref={boardRef} className="scroll-mt-20 flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-2 sm:contents">
-              <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
-                <select
-                  value={dateFilter}
-                  onChange={(event) => setDateFilter(event.target.value)}
-                  aria-label="Filtrar por día"
-                  className="h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink outline-none transition focus:border-brand dark:border-[#50505d]"
-                >
-                  {availableDates.map((date) => (
-                    <option key={date} value={date}>
-                      {formatPackageDayHeading(date)}
-                    </option>
-                  ))}
-                  <option value="all">Todos los días ({formatNumber(livePackages.length)})</option>
-                </select>
-              </div>
-              <div
-                className="inline-flex h-11 shrink-0 items-center rounded-xl border border-line bg-surface p-1 sm:order-3"
-                role="group"
-                aria-label="Modo de visualización"
-              >
-                <button
-                  type="button"
-                  onClick={() => setViewMode('grouped')}
-                  aria-pressed={viewMode === 'grouped'}
-                  className={cn(
-                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
-                    viewMode === 'grouped'
-                      ? 'bg-brand text-on-brand shadow-2xs'
-                      : 'text-muted hover:text-ink',
-                  )}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>Por envío</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('list')}
-                  aria-pressed={viewMode === 'list'}
-                  className={cn(
-                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3',
-                    viewMode === 'list'
-                      ? 'bg-brand text-on-brand shadow-2xs'
-                      : 'text-muted hover:text-ink',
-                  )}
-                >
-                  <List className="h-3.5 w-3.5" />
-                  <span>Lista</span>
-                </button>
-              </div>
-            </div>
-            <SearchInput
-              value={query}
-              onChange={setQuery}
-              placeholder="Buscar envío, local, comuna, ref., factura u orden…"
-              className="flex-1 sm:order-2"
-            />
-          </div>
+            </Card>
+          ) : null}
 
           {/* Barra de selección para imprimir 80 mm en escritorio */}
           {validSelectedShipments.length > 0 ? (
@@ -1541,6 +1694,38 @@ export function PackagesScreen() {
           />
         </Suspense>
       ) : null}
+
+      <Modal
+        open={lastScannedModalOpen && Boolean(lastScanned)}
+        onClose={() => setLastScannedModalOpen(false)}
+        title="Última lectura"
+        subtitle="Detalle del último código registrado y opción para deshacer."
+        icon={<PackageCheck className="h-5 w-5" />}
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setLastScannedModalOpen(false)}>
+            Cerrar
+          </Button>
+        }
+      >
+        {lastScanned ? (
+          <LastScannedCard
+            embedded
+            item={lastScanned}
+            manifestByShipment={manifestByShipment}
+            dispatchByOrder={dispatchByOrder}
+            dispatchByContainer={dispatchByContainer}
+            onUndo={(item) => {
+              setLastScannedModalOpen(false);
+              void removeScan(item, true);
+            }}
+            onUnlinkContainer={(item) => void unlinkContainer(item)}
+            onUnlinkOrder={(item) => void unlinkOrder(item)}
+          />
+        ) : null}
+      </Modal>
+
+      <ScanFeedbackOverlay alert={scanAlert} />
     </AppShell>
   );
 }

@@ -24,6 +24,7 @@ import { ManifestBatchList, type ManifestGroup } from './manifest/ManifestBatchL
 import { useApp, store } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
 import {
+  compareManifestGroupsByDate,
   decodeBase64ToBytes,
   matchesManifestTarget,
 } from '../lib/manifestText';
@@ -330,9 +331,13 @@ export function ManifestImportModal({
       const matchedCount = items.filter((entry) =>
         scannedShipments.has(entry.shipment),
       ).length;
+      const manifestDate =
+        latest.manifestDate ||
+        items.find((entry) => Boolean(entry.manifestDate?.trim()))?.manifestDate ||
+        '';
       groups.push({
         manifestNumber,
-        manifestDate: latest.manifestDate || '',
+        manifestDate,
         source: latest.source,
         importedAt: latest.importedAt,
         items,
@@ -341,7 +346,7 @@ export function ManifestImportModal({
       });
     }
 
-    return groups.sort((a, b) => b.importedAt - a.importedAt);
+    return groups.sort(compareManifestGroupsByDate);
   }, [
     state.manifests,
     scannedShipments,
