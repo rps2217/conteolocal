@@ -778,11 +778,15 @@ export function collectPendingTransferTokens(
     missingCooldownMs?: number;
     maxTokens?: number;
     force?: boolean;
+    knownTokens?: string[];
   } = {},
 ): string[] {
   const now = options.now ?? Date.now();
   const missingCooldownMs = options.missingCooldownMs ?? 10 * 60_000;
   const maxTokens = options.maxTokens ?? 8;
+  const knownSet = new Set(
+    (options.knownTokens ?? []).map(normalizeToken).filter((t) => t.length >= 4),
+  );
 
   const manifestMap = buildManifestByShipmentMap(manifests);
   const dispatchByOrder = buildDispatchByOrderMap(manifests);
@@ -820,6 +824,7 @@ export function collectPendingTransferTokens(
   const pending: string[] = [];
   for (const token of candidates) {
     if (pending.length >= maxTokens) break;
+    if (knownSet.has(token)) continue;
     if (findPreloadedTransfersForTokens(preloadedTransfers, [token]).length > 0) continue;
     if (!options.force) {
       const lastChecked = checkedTokens[token] ?? 0;

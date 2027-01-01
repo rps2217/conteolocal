@@ -87,6 +87,11 @@ import {
   type ParsedStockTransfer,
 } from '../src/lib/stockTransferEmail';
 import {
+  buildThermalCountTicketData,
+  extractTransferHeaderFromSession,
+  resolveSessionTransferSnapshot,
+} from '../src/lib/thermalCountTicket';
+import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
   DEFAULT_MANIFEST_SENDERS,
@@ -106,6 +111,7 @@ import type {
   CountSession,
   ManifestShipment,
   PackageScan,
+  ReconciliationRow,
   StockMovement,
 } from '../src/types';
 
@@ -1968,6 +1974,134 @@ async function runAsyncSuites(): Promise<void> {
       { now: 10_000, missingCooldownMs: 60_000, force: true },
     );
     assert.deepEqual(forced, ['554409', '606467', '607672']);
+
+    const skipKnownSessions = collectPendingTransferTokens(
+      pkgs,
+      manifests,
+      {},
+      {},
+      { now: 10_000, force: true, knownTokens: ['606467', '607672'] },
+    );
+    assert.deepEqual(skipKnownSessions, ['554409']);
+  });
+
+  test('thermalCountTicket: reconstruye encabezado, cruza líneas precargadas y arma ticket POS 80mm', () => {
+    const transferSession: CountSession = {
+      ...session(),
+      id: 'ses-t-607672',
+      name: 'Guía 607672 · Doc. 606467',
+      scopeLabel: 'Guía 607672 · Doc. 606467 · Envío 777003975508',
+      notes: 'Origen bodega: 080 · Destino: Local 121 · Fecha guía: 29-12-2026 · Operador bodega: JCANSINO',
+      status: 'closed',
+    };
+
+    const parsedHeader = extractTransferHeaderFromSession(transferSession);
+    assert.equal(parsedHeader.guideNumber, '607672');
+    assert.equal(parsedHeader.baseDocument, '606467');
+    assert.equal(parsedHeader.transferDate, '29-12-2026');
+    assert.equal(parsedHeader.operator, 'JCANSINO');
+
+    const preloaded = mergePreloadedTransfers(
+      {},
+      [
+        {
+          guideNumber: '607672',
+          baseDocument: '606467',
+          transferDate: '29-12-2026',
+          originWarehouse: '080',
+          destinationStore: '121',
+          operator: 'JCANSINO',
+          status: 'En tránsito',
+          subject: 'Transferencia de Stock 606467',
+          messageId: 'm-607672',
+          lines: [
+            { line: '0', code: '2690000005525', description: 'GUATERO SEMILLA', quantity: 5, lot: 'L1', expiry: '30-12-2031' },
+            { line: '1', code: '2690000005525', description: 'GUATERO SEMILLA', quantity: 2, lot: 'L2', expiry: '30-12-2032' },
+            { line: '2', code: '2690000006188', description: 'TOALLAS 25 UND', quantity: 16, lot: 'A61', expiry: '30-09-2028' },
+          ],
+          items: [
+            { code: '2690000005525', description: 'GUATERO SEMILLA', quantity: 7, lots: [] },
+            { code: '2690000006188', description: 'TOALLAS 25 UND', quantity: 16, lots: [] },
+          ],
+          totalUnits: 23,
+        },
+      ],
+      { now: 5000 },
+    );
+
+    const snapshot = resolveSessionTransferSnapshot(transferSession, {}, preloaded);
+    assert.ok(snapshot);
+    assert.equal(snapshot.lines.length, 3);
+
+    const rows: ReconciliationRow[] = [
+      {
+        sku: '2690000005525',
+        name: 'GUATERO SEMILLA',
+        barcode: '2690000005525',
+        expected: 7,
+        movements: 0,
+        effectiveExpected: 7,
+        counted: 6,
+        diff: -1,
+        status: 'faltante',
+        inSnapshot: true,
+        events: 2,
+        contributors: ['Ana'],
+        lastAt: 1000,
+      },
+      {
+        sku: '2690000006188',
+        name: 'TOALLAS 25 UND',
+        barcode: '2690000006188',
+        expected: 16,
+        movements: 0,
+        effectiveExpected: 16,
+        counted: 16,
+        diff: 0,
+        status: 'ok',
+        inSnapshot: true,
+        events: 1,
+        contributors: ['Ana'],
+        lastAt: 1000,
+      },
+    ];
+
+    const guideTicket = buildThermalCountTicketData({
+      session: transferSession,
+      rows,
+      snapshot,
+      qtyMode: 'guide',
+    });
+    assert.equal(guideTicket.title, 'TRANSFERENCIA DE STOCK');
+    assert.equal(guideTicket.items.length, 3);
+    assert.equal(guideTicket.items[0].line, '0');
+    assert.equal(guideTicket.items[0].lot, 'L1');
+    assert.equal(guideTicket.items[0].quantity, 5);
+    assert.equal(guideTicket.headerLines[0].value, '607672');
+    assert.equal(guideTicket.headerLines[3].value, 'JCANSINO');
+
+    const countTicket = buildThermalCountTicketData({
+      session: transferSession,
+      rows,
+      snapshot,
+      qtyMode: 'counted',
+      onlyDifferences: true,
+    });
+    assert.equal(countTicket.items.length, 1);
+    assert.equal(countTicket.items[0].quantity, 6);
+    assert.equal(countTicket.items[0].diff, -1);
+    assert.equal(countTicket.items[0].lot, 'L1/L2');
+    assert.equal(countTicket.totalExpected, 23);
+    assert.equal(countTicket.totalCounted, 22);
+    assert.equal(countTicket.totalDiff, -1);
+
+    const regularTicket = buildThermalCountTicketData({
+      session: session(),
+      rows,
+      snapshot: null,
+    });
+    assert.equal(regularTicket.title, 'CONTEO DE INVENTARIO');
+    assert.equal(regularTicket.docType, 'inventario');
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

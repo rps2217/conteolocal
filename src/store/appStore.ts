@@ -52,6 +52,10 @@ import {
   parseStockTransferMessage,
   type ParsedStockTransfer,
 } from '../lib/stockTransferEmail';
+import {
+  createSnapshotFromTransfer,
+  type SessionTransferSnapshot,
+} from '../lib/thermalCountTicket';
 import { buildDemoDataset } from '../lib/demo';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
 import {
@@ -60,10 +64,12 @@ import {
 } from '../lib/manifestText';
 import { parseDriveOcrResponse } from '../lib/manifestLocalOcr';
 import { buildDispatchManifestEntry } from '../lib/knopDispatchShared';
+import { loadAnalyzedAttachments } from '../lib/analyzedAttachments';
 import {
   buildDispatchByContainerMap,
   buildDispatchByOrderMap,
   buildManifestByShipmentMap,
+  extractReferenceSearchTokens,
   findDispatchForPackage,
   formatPackageDateParts,
   parsePackageBarcode,
@@ -125,6 +131,7 @@ function emptyState(config: AppConfig): AppState {
     preloadedTransfers: {},
     autoPipelineStatus: idleAutoPipelineStatus(),
     pendingTransferCode: null,
+    sessionTransferMeta: {},
   };
 }
 
@@ -232,6 +239,10 @@ class AppStore {
         'preloadedStockTransfers',
         {},
       );
+      const sessionTransferMeta = await metaGet<Record<string, SessionTransferSnapshot>>(
+        'sessionTransferMeta',
+        {},
+      );
       this.state = {
         ...this.state,
         ready: true,
@@ -251,6 +262,7 @@ class AppStore {
         preloadedTransfers: preloadedTransfers ?? {},
         autoPipelineStatus: idleAutoPipelineStatus(),
         pendingTransferCode: null,
+        sessionTransferMeta: sessionTransferMeta ?? {},
         online: navigator.onLine,
         phase: config.demo ? 'demo' : 'idle',
       };
@@ -420,6 +432,7 @@ class AppStore {
       preloadedTransfers: {},
       autoPipelineStatus: idleAutoPipelineStatus(),
       pendingTransferCode: null,
+      sessionTransferMeta: {},
     });
   }
 
@@ -453,6 +466,7 @@ class AppStore {
       preloadedTransfers: {},
       autoPipelineStatus: idleAutoPipelineStatus(),
       pendingTransferCode: null,
+      sessionTransferMeta: {},
     });
     this.scheduleAutoSync();
   }
@@ -764,6 +778,22 @@ class AppStore {
     };
 
     await this.persistSession(session);
+
+    const snapshot = createSnapshotFromTransfer(transfer, {
+      shipment: input.shipment?.trim() || undefined,
+      reference: input.reference?.trim() || undefined,
+      manifestNumber: input.manifestNumber?.trim() || undefined,
+    });
+    const nextMetaEntries = Object.entries({
+      ...this.state.sessionTransferMeta,
+      [session.id]: snapshot,
+    })
+      .sort(([, a], [, b]) => (b.savedAt ?? 0) - (a.savedAt ?? 0))
+      .slice(0, 150);
+    const nextMeta = Object.fromEntries(nextMetaEntries);
+    await metaSet('sessionTransferMeta', nextMeta);
+    this.set({ sessionTransferMeta: nextMeta });
+
     return session;
   }
 
@@ -1461,6 +1491,22 @@ class AppStore {
         : [];
 
     const includeProcessed = Boolean(options.includeProcessed);
+    const manualResolvedIds: string[] = [];
+    if (!includeProcessed) {
+      const manualHistory = loadAnalyzedAttachments();
+      const finalStatuses = new Set([
+        'loaded',
+        'already_loaded',
+        'no_commune',
+        'other_stores',
+        'unrecognized',
+      ]);
+      for (const entry of Object.values(manualHistory)) {
+        if (entry.messageId && finalStatuses.has(entry.status)) {
+          manualResolvedIds.push(entry.messageId);
+        }
+      }
+    }
     // En "Releer últimos" empezamos con excludeSet vacío para ir paginando TODOS los correos
     // del rango seleccionado sin repetir el mismo lote en cada vuelta.
     const excludeSet = new Set<string>(
@@ -1468,6 +1514,7 @@ class AppStore {
         ? []
         : [
             ...cachedProcessedIds,
+            ...manualResolvedIds,
             ...this.state.manifests
               .filter((item) => !item.deletedAt && item.gmailMessageId)
               .map((item) => item.gmailMessageId as string),
@@ -2252,10 +2299,17 @@ class AppStore {
 
     const allOrders = [...activeOrders];
     const existingDispatchByOrder = buildDispatchByOrderMap(this.state.manifests);
+    const existingDispatchByContainer = buildDispatchByContainerMap(this.state.manifests);
     const pendingOrders = options.includeMatched
       ? allOrders
       : allOrders.filter((orderNum) => {
           const existing = existingDispatchByOrder.get(orderNum);
+          return !existing || !existing.reference;
+        });
+    const pendingContainers = options.includeMatched
+      ? [...activeContainers]
+      : [...activeContainers].filter((container) => {
+          const existing = existingDispatchByContainer.get(container);
           return !existing || !existing.reference;
         });
 
@@ -2269,13 +2323,16 @@ class AppStore {
       };
     }
 
-    if (pendingOrders.length === 0 && activeContainers.size === 0 && !options.includeMatched) {
+    if (pendingOrders.length === 0 && pendingContainers.length === 0 && !options.includeMatched) {
       return {
         ...empty,
         ok: true,
         ordersChecked: allOrders.length,
         pendingOrders: 0,
-        message: `Las ${allOrders.length} orden(es) pistoleadas ya tienen factura vinculada.`,
+        message:
+          allOrders.length > 0
+            ? `Las ${allOrders.length} orden(es) pistoleadas ya tienen factura vinculada.`
+            : 'Los contenedores SSCC pistoleados ya tienen factura vinculada.',
       };
     }
 
@@ -2299,10 +2356,25 @@ class AppStore {
     const warnings: string[] = [];
     let emailsFound = 0;
 
+    let cachedDispatchIds = options.includeMatched
+      ? []
+      : await metaGet<string[]>('gmailProcessedDispatchIds', []);
+    if (!Array.isArray(cachedDispatchIds)) cachedDispatchIds = [];
+    const importedManifestMessageIds = options.includeMatched
+      ? []
+      : this.state.manifests
+          .filter((item) => !item.deletedAt && item.gmailMessageId)
+          .map((item) => item.gmailMessageId as string);
+    const newlyProcessedDispatchIds = new Set<string>();
+    const failedDispatchIds = new Set<string>();
+
     try {
       for (let qIdx = 0; qIdx < queries.length; qIdx += 1) {
         const q = queries[qIdx];
-        const excludeSet = new Set<string>();
+        const excludeSet = new Set<string>([
+          ...cachedDispatchIds,
+          ...importedManifestMessageIds,
+        ]);
         for (let batchIdx = 0; batchIdx < 6; batchIdx += 1) {
           options.onProgress?.(
             `Buscando avisos de despacho en ${DEFAULT_KNOP_DISPATCH_SENDER} (${qIdx + 1}/${queries.length})…`,
@@ -2318,7 +2390,10 @@ class AppStore {
           emailsFound += batch.attachments.length;
 
           for (const att of batch.attachments) {
-            if (att.messageId) excludeSet.add(att.messageId);
+            if (att.messageId) {
+              excludeSet.add(att.messageId);
+              newlyProcessedDispatchIds.add(att.messageId);
+            }
             try {
               options.onProgress?.(`Leyendo aviso ${att.filename}…`);
               const bytes = decodeBase64ToBytes(att.base64);
@@ -2346,11 +2421,20 @@ class AppStore {
                 });
               }
             } catch (err) {
+              if (att.messageId) failedDispatchIds.add(att.messageId);
               warnings.push(`${att.filename}: ${getErrorMessage(err)}`);
             }
           }
 
           if (!batch.hasMore) break;
+        }
+      }
+
+      if (!options.includeMatched && newlyProcessedDispatchIds.size > 0) {
+        const cleanIds = [...newlyProcessedDispatchIds].filter((id) => !failedDispatchIds.has(id));
+        if (cleanIds.length > 0) {
+          const mergedIds = [...new Set([...cachedDispatchIds, ...cleanIds])].slice(-300);
+          await metaSet('gmailProcessedDispatchIds', mergedIds);
         }
       }
 
@@ -2564,12 +2648,23 @@ class AppStore {
       if (!this.bridgeMissingMessagesAction || options.force) {
         const storedChecked = await metaGet<Record<string, number>>('checkedTransferTokens', {});
         const checkedTokens: Record<string, number> = { ...(storedChecked ?? {}) };
+        const knownSessionTokens: string[] = [];
+        for (const meta of Object.values(this.state.sessionTransferMeta)) {
+          if (meta.guideNumber) knownSessionTokens.push(...extractReferenceSearchTokens(meta.guideNumber));
+          if (meta.baseDocument) knownSessionTokens.push(...extractReferenceSearchTokens(meta.baseDocument));
+          if (meta.reference) knownSessionTokens.push(...extractReferenceSearchTokens(meta.reference));
+        }
         const pendingTokens = collectPendingTransferTokens(
           this.state.packages,
           this.state.manifests,
           this.state.preloadedTransfers,
           checkedTokens,
-          { maxTokens: 6, missingCooldownMs: 10 * 60_000, force: options.force },
+          {
+            maxTokens: 6,
+            missingCooldownMs: 10 * 60_000,
+            force: options.force,
+            knownTokens: knownSessionTokens,
+          },
         );
 
         if (pendingTokens.length > 0) {
@@ -3311,6 +3406,7 @@ class AppStore {
       preloadedTransfers: {},
       autoPipelineStatus: idleAutoPipelineStatus(),
       pendingTransferCode: null,
+      sessionTransferMeta: {},
     });
   }
 

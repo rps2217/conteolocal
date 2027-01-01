@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Barcode,
@@ -12,6 +12,7 @@ import {
   Minus,
   MoreHorizontal,
   Plus,
+  Printer,
   Repeat2,
   ScanLine,
   Search,
@@ -33,7 +34,11 @@ import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { useApp, store } from '../../store/appStore';
 import type { CatalogProduct, CountEvent, CountSession } from '../../types';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../../lib/barcode';
-import { aggregateEvents, formatDelta } from '../../lib/aggregation';
+import { aggregateEvents, buildReconciliation, formatDelta } from '../../lib/aggregation';
+
+const ThermalCountTicketModal = lazy(() =>
+  import('../ThermalCountTicketModal').then((m) => ({ default: m.ThermalCountTicketModal })),
+);
 import { feedback } from '../../lib/feedback';
 import { go } from '../../lib/router';
 import { formatNumber } from '../../lib/format';
@@ -70,6 +75,7 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
   const [pendingOpen, setPendingOpen] = useState(() => Object.keys(session.expected ?? {}).length <= 40);
+  const [ticketOpen, setTicketOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const sessionOpen = session.status === 'open' && !session.deletedAt;
@@ -102,6 +108,16 @@ export function CountScreen({ session }: { session: CountSession }) {
   }, [sessionMovements]);
 
   const lastEvent = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
+
+  const ticketRows = useMemo(() => {
+    if (!ticketOpen) return [];
+    return buildReconciliation({
+      session,
+      products,
+      events: sessionEvents,
+      movements: sessionMovements,
+    }).rows;
+  }, [products, session, sessionEvents, sessionMovements, ticketOpen]);
 
   const progress =
     session.hasTheoretical && session.expectedTotal > 0
@@ -741,6 +757,17 @@ export function CountScreen({ session }: { session: CountSession }) {
                   <Repeat2 className="h-4 w-4 text-muted" />
                   <span>Registrar movimiento (Mov.)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setTicketOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
+                >
+                  <Printer className="h-4 w-4 text-brand" />
+                  <span>Imprimir ticket (80 mm)</span>
+                </button>
               </div>
             ) : null}
           </div>
@@ -1260,6 +1287,16 @@ export function CountScreen({ session }: { session: CountSession }) {
           );
         }}
       />
+      {ticketOpen ? (
+        <Suspense fallback={null}>
+          <ThermalCountTicketModal
+            open={ticketOpen}
+            onClose={() => setTicketOpen(false)}
+            session={session}
+            rows={ticketRows}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

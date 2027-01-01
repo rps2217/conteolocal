@@ -1,4 +1,5 @@
 import type { ParsedStockTransfer } from './lib/stockTransferEmail';
+import type { SessionTransferSnapshot } from './lib/thermalCountTicket';
 
 export type SessionMode = 'guided' | 'blind';
 export type SessionStatus = 'open' | 'closed';
@@ -226,6 +227,8 @@ export interface AppState {
   autoPipelineStatus: AutoPipelineStatus;
   /** Código temporal para abrir Conteos → Desde bulto / guía pre-rellenado desde Bultos cerrados. */
   pendingTransferCode: string | null;
+  /** Encabezados y líneas (L:, Lote:, Venc.) de guías asociadas a sesiones para ticket POS 80mm. */
+  sessionTransferMeta: Record<string, SessionTransferSnapshot>;
 }
 
 export type ReconStatus =

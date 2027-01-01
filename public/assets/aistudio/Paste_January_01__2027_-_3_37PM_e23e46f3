@@ -1,0 +1,849 @@
+/**
+ * Construye el panel lateral en Gmail con detección de Guía, Factura o PedidosYa
+ * + Botón para capturar datos hacia el Formulario FRC (con selector de Línea)
+ */
+function buildAddonUI(e) {
+  if (!e || !e.gmail) {
+    Logger.log("Aviso: buildAddonUI(e) solo se ejecuta al abrir un correo dentro de Gmail.");
+    return;
+  }
+
+  const accessToken = e.gmail.accessToken;
+  GmailApp.setCurrentMessageAccessToken(accessToken);
+
+  const messageId = e.gmail.messageId;
+  const message = GmailApp.getMessageById(messageId);
+  const htmlBody = message.getBody() || "";
+  const subject = (message.getSubject() || "").toLowerCase();
+  const remitente = (message.getFrom() || "").toLowerCase();
+  const cuerpoMin = htmlBody.toLowerCase();
+
+  const tieneTabla = /<table[\s\S]*?<\/table>/i.test(htmlBody);
+
+  const esPedidosYa =
+    remitente.includes("prepagos_fknop@farmaciasknop.cl") ||
+    subject.includes("pedidosya") ||
+    subject.includes("pedidos ya") ||
+    cuerpoMin.includes("pedidos ya") ||
+    cuerpoMin.includes("pedidosya") ||
+    cuerpoMin.includes("shopper debe entregarle");
+
+  let tipoDetectado = "guia";
+  if (esPedidosYa) {
+    tipoDetectado = "pedidosya";
+  } else if (subject.includes("factura") || subject.includes("fac-")) {
+    tipoDetectado = "factura";
+  }
+
+  const card = CardService.newCardBuilder();
+  card.setHeader(
+    CardService.newCardHeader()
+      .setTitle("Impresor POS (80mm) v2")
+      .setSubtitle(tieneTabla ? `Detectado: ${tipoDetectado.toUpperCase()}` : "Sin tabla")
+  );
+
+  const section = CardService.newCardSection();
+
+  if (tieneTabla) {
+    const webAppUrl = "https://script.google.com/a/macros/farmaciasknop.cl/s/AKfycbxgVgACG-9GE6fc4ztimH7PqaIpb7zc0lNpT1f5dETEGUAvOqcsc8xw6V8Bh05aJuc5/exec";
+
+    section.addWidget(
+      CardService.newTextButton()
+        .setText("📦 Imprimir GUÍA (80mm)")
+        .setOpenLink(CardService.newOpenLink().setUrl(`${webAppUrl}?msgId=${messageId}&tipo=guia`).setOpenAs(CardService.OpenAs.FULL_SIZE))
+    );
+    section.addWidget(
+      CardService.newTextButton()
+        .setText("🧾 Imprimir FACTURA (80mm)")
+        .setOpenLink(CardService.newOpenLink().setUrl(`${webAppUrl}?msgId=${messageId}&tipo=factura`).setOpenAs(CardService.OpenAs.FULL_SIZE))
+    );
+    section.addWidget(
+      CardService.newTextButton()
+        .setText("🛵 Imprimir PEDIDOSYA (80mm)")
+        .setOpenLink(CardService.newOpenLink().setUrl(`${webAppUrl}?msgId=${messageId}&tipo=pedidosya`).setOpenAs(CardService.OpenAs.FULL_SIZE))
+    );
+
+    if (tipoDetectado === "guia") {
+      section.addWidget(CardService.newDivider());
+      section.addWidget(
+        CardService.newTextButton()
+          .setText("📥 Capturar datos para FRC")
+          .setOnClickAction(
+            CardService.newAction()
+              .setFunctionName("pedirLineaFRC")
+              .setParameters({ messageId: messageId })
+          )
+      );
+    }
+  } else {
+    section.addWidget(CardService.newTextParagraph().setText("No se encontró tabla en este correo."));
+  }
+
+  card.addSection(section);
+  return card.build();
+}
+
+/**
+ * Paso intermedio: pregunta al usuario qué número de Línea desea capturar
+ */
+function pedirLineaFRC(e) {
+  const messageId = e.parameters.messageId;
+
+  const card = CardService.newCardBuilder()
+    .setHeader(
+      CardService.newCardHeader()
+        .setTitle("Capturar datos para FRC")
+        .setSubtitle("Indica el N° de Línea de la tabla")
+    )
+    .addSection(
+      CardService.newCardSection()
+        .addWidget(
+          CardService.newTextInput()
+            .setFieldName("numero_linea")
+            .setTitle("Número de Línea (ej: 0, 1, 5...)")
+            .setHint("Déjalo vacío si solo quieres los datos del encabezado")
+        )
+        .addWidget(
+          CardService.newTextButton()
+            .setText("⚡ Generar Script FRC")
+            .setOnClickAction(
+              CardService.newAction()
+                .setFunctionName("capturarParaFRC")
+                .setParameters({ messageId: messageId })
+            )
+        )
+    );
+
+  return CardService.newActionResponseBuilder()
+    .setNavigation(CardService.newNavigation().pushCard(card.build()))
+    .build();
+}
+
+/**
+ * Extrae encabezados + la fila (Línea) elegida y genera el script para consola (F12)
+ * que rellena el formulario Y crea el panel flotante con mapeo dinámico por encabezado <th>.
+ */
+function capturarParaFRC(e) {
+  const accessToken = e.gmail.accessToken;
+  GmailApp.setCurrentMessageAccessToken(accessToken);
+
+  const messageId = e.parameters.messageId;
+  const lineaInput = (e.formInput && e.formInput.numero_linea !== undefined)
+    ? String(e.formInput.numero_linea).trim()
+    : "";
+
+  const message = GmailApp.getMessageById(messageId);
+  const htmlBody = message.getBody() || "";
+  const textoPlano = decodificarHtml(htmlBody);
+
+  const nroGuia = extraerCampo(textoPlano, /N[uú]mero\s*de\s*Gu[ií]a\s*:\s*([0-9]+)/i);
+  const docBase = extraerCampo(textoPlano, /Documento\s*Base\s*:\s*([0-9]+)/i);
+  const fechaRaw = extraerCampo(textoPlano, /Fecha\s*:\s*([0-9]{2}[-\/][0-9]{2}[-\/][0-9]{4})/i);
+  const local = extraerCampo(textoPlano, /Local\s*Destino\s*:\s*([0-9]+)/i);
+  const operador = extraerCampo(textoPlano, /Operador\s*Bodega\s*:\s*([A-Z0-9_-]+)/i);
+
+  const convertirFechaISO = (f) => {
+    if (!f || f === "N/A") return "";
+    const partes = f.trim().split(/[-\/]/);
+    if (partes.length !== 3) return "";
+    return `${partes[2]}-${partes[1].padStart(2, "0")}-${partes[0].padStart(2, "0")}`;
+  };
+
+  let item = { linea: "", codigo: "", cantidad: "", lote: "", vencRaw: "", vencISO: "" };
+  if (lineaInput !== "") {
+    const filas = htmlBody.match(/<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?<\/tr>/gi) || [];
+    for (const trHtml of filas) {
+      const celdas = trHtml.match(/<(td|th)\b[^>]*>(?:(?!<(?:td|th)\b)[\s\S])*?<\/\1>/gi) || [];
+      if (celdas.length >= 7) {
+        const colLinea = limpiarTextoCelda(celdas[0]).replace(/\s+/g, "");
+        if (colLinea === lineaInput) {
+          item.linea = colLinea;
+          item.codigo = limpiarTextoCelda(celdas[1]);
+          item.cantidad = limpiarTextoCelda(celdas[3]);
+          item.lote = limpiarTextoCelda(celdas[5]);
+          item.vencRaw = limpiarTextoCelda(celdas[6]);
+          item.vencISO = convertirFechaISO(item.vencRaw);
+          break;
+        }
+      }
+    }
+  }
+
+  const datos = {
+    guia: nroGuia !== "N/A" ? nroGuia : "",
+    docBase: docBase !== "N/A" ? docBase : "",
+    fechaISO: convertirFechaISO(fechaRaw),
+    local: local !== "N/A" ? local : "",
+    operador: operador !== "N/A" ? operador : "",
+    tipoDespacho: "Correos",
+    codigo: item.codigo,
+    cantidad: item.cantidad,
+    lote: item.lote,
+    vencISO: item.vencISO
+  };
+
+  const scriptConsola = `(() => {
+  const d = ${JSON.stringify(datos)};
+  const URL_MAPEADOR = "https://script.google.com/macros/s/AKfycbyl4GhcNwT_gjVlplf54qgysIdcchRovGkCO4oeCG-BivOrCSzZFASud_qqmpdInmjy/exec";
+  const norm = s => (s || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/\\*/g, "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const findCampo = (etiqueta) => {
+    const obj = norm(etiqueta);
+    const nodos = [...document.querySelectorAll("label, span, div")].filter(el => el.children.length === 0 && norm(el.textContent) !== "");
+    const label = nodos.find(el => norm(el.textContent) === obj) || nodos.find(el => norm(el.textContent).includes(obj));
+    if (!label) return null;
+    let campo = (label.tagName === "LABEL" && label.getAttribute("for")) ? document.getElementById(label.getAttribute("for")) : null;
+    let padre = label.parentElement;
+    for (let i = 0; i < 3 && !campo && padre; i++) {
+      campo = padre.querySelector("input, select");
+      padre = padre.parentElement;
+    }
+    return campo;
+  };
+  const set = (etiqueta, valor) => {
+    if (!valor) return;
+    const campo = findCampo(etiqueta);
+    if (!campo) { console.warn("No se encontró campo para:", etiqueta); return; }
+    campo.value = valor;
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
+    campo.dispatchEvent(new Event("change", { bubbles: true }));
+    console.log("OK:", etiqueta, "->", valor);
+  };
+  set("Datos del Local", d.local);
+  set("Documento Base", d.docBase);
+  set("Guia Interna", d.guia);
+  set("Fecha Pedido", d.fechaISO);
+  set("Tipo Despacho", d.tipoDespacho);
+  set("Operador Logístico CD", d.operador);
+  set("Código Producto", d.codigo);
+  set("Guia Dice", d.cantidad);
+  set("Lote", d.lote);
+  set("Fecha Vencimiento", d.vencISO);
+  console.log("✅ Guía " + d.guia + " cargada en FRC");
+
+  // === PANEL FLOTANTE: CAPTURAR TODO (CON LECTURA DINÁMICA DE ENCABEZADOS) ===
+  if (!document.getElementById("panel-flotante-frc")) {
+    let ultimoPaquete = null;
+    const getVal = (etiqueta) => {
+      const campo = findCampo(etiqueta);
+      if (!campo) return "";
+      if (campo.tagName === "SELECT") {
+        return campo.options[campo.selectedIndex]?.text?.trim() || campo.value;
+      }
+      return campo.value.trim();
+    };
+
+    const panel = document.createElement("div");
+    panel.id = "panel-flotante-frc";
+    Object.assign(panel.style, {
+      position: "fixed", bottom: "20px", right: "20px", zIndex: "99999",
+      display: "flex", flexDirection: "column", gap: "8px",
+      background: "#ffffff", padding: "10px", borderRadius: "10px",
+      boxShadow: "0 4px 16px rgba(0,0,0,0.28)", border: "1px solid #d0d7de"
+    });
+
+    const btnCapturar = document.createElement("button");
+    btnCapturar.textContent = "📋 Capturar Todo (FRC)";
+    Object.assign(btnCapturar.style, {
+      padding: "10px 16px", backgroundColor: "#00796B", color: "#fff",
+      border: "none", borderRadius: "6px", cursor: "pointer",
+      fontWeight: "bold", fontSize: "13px"
+    });
+
+    const btnGuardar = document.createElement("button");
+    btnGuardar.textContent = "🚀 Guardar en Google Sheets";
+    Object.assign(btnGuardar.style, {
+      padding: "10px 16px", backgroundColor: "#1a73e8", color: "#fff",
+      border: "none", borderRadius: "6px", cursor: "pointer",
+      fontWeight: "bold", fontSize: "13px", display: "none"
+    });
+
+    const lblEstado = document.createElement("div");
+    Object.assign(lblEstado.style, {
+      fontSize: "11px", color: "#333", textAlign: "center", fontWeight: "bold", display: "none"
+    });
+
+    btnCapturar.onclick = () => {
+      const tabla = [...document.querySelectorAll("table")].find(t =>
+        norm(t.innerText).includes("folio unico") && norm(t.innerText).includes("guia dice")
+      );
+      if (!tabla) return alert("No se encontró la tabla 'LISTADO DE ÍTEMS A EXPORTAR'.");
+      const filas = [...tabla.querySelectorAll("tbody tr")];
+      if (filas.length === 0) return alert("La tabla aún no tiene ítems.");
+
+      // Lee los encabezados <th> reales para NO desfasarse nunca aunque cambien columnas
+      const headers = [...tabla.querySelectorAll("thead th")].map(th => norm(th.innerText));
+      const idx = (claves) => headers.findIndex(h => claves.some(k => h.includes(norm(k))));
+
+      const iFolio = idx(["folio unico", "folio"]);
+      const iCod   = idx(["codigo", "sku"]);
+      const iDesc  = idx(["descripcion", "producto"]);
+      const iGuia  = idx(["guia dice"]);
+      const iRec   = idx(["rec. fisica", "rec fisica", "recepcion"]);
+      const iDif   = idx(["dif.", "dif", "diferencia"]);
+      const iVence = idx(["vencimiento", "vence"]);
+      const iLote  = idx(["lote"]);
+      const iObs   = idx(["otros detalles", "motivo", "obs"]);
+
+      ultimoPaquete = {
+        cabecera: {
+          LOCAL: getVal("Datos del Local"),
+          EMAIL_NOTIF: getVal("Email Notificación"),
+          TIPO_FRC: getVal("Tipo FRC"),
+          DOC_BASE: getVal("Documento Base"),
+          GUIA_INTERNA: getVal("Guia Interna"),
+          FECHA_PEDIDO: getVal("Fecha Pedido"),
+          TIPO_DESPACHO: getVal("Tipo Despacho"),
+          OPERADOR_CD: getVal("Operador Logístico CD"),
+          ORDEN_TRASLADO: getVal("Orden Traslado Correo")
+        },
+        items: filas.map(tr => {
+          const td = [...tr.querySelectorAll("td")].map(c => c.innerText.replace(/\\s+/g, " ").trim());
+          const leer = (i) => (i >= 0 && td[i] !== undefined) ? td[i] : "";
+          const obsRaw = leer(iObs);
+          return {
+            FRC_N: leer(iFolio),
+            FRC_SKU: leer(iCod),
+            FRC_DESC: leer(iDesc),
+            GUIA_DICE: leer(iGuia),
+            REC_FISICA: leer(iRec),
+            FRC_CANT: leer(iDif),
+            FRC_VENCE: leer(iVence),
+            FRC_LOTE: leer(iLote),
+            OBS: (obsRaw && !/^-{2,}$/.test(obsRaw)) ? obsRaw : ""
+          };
+        })
+      };
+
+      navigator.clipboard.writeText("FRC_PAQUETE_COMPLETO:" + JSON.stringify(ultimoPaquete)).catch(() => {});
+      lblEstado.textContent = "✅ " + filas.length + " ítem(s) listos para enviar";
+      lblEstado.style.color = "#137333";
+      lblEstado.style.display = "block";
+      btnGuardar.style.display = "block";
+      btnGuardar.disabled = false;
+      btnGuardar.textContent = "🚀 Guardar en Google Sheets (" + filas.length + ")";
+    };
+
+    btnGuardar.onclick = () => {
+      if (!ultimoPaquete) return;
+      btnGuardar.disabled = true;
+      btnGuardar.textContent = "Enviando...";
+      lblEstado.textContent = "Guardando en Google Sheets...";
+      lblEstado.style.color = "#1a73e8";
+
+      fetch(URL_MAPEADOR, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(ultimoPaquete)
+      }).then(() => {
+        lblEstado.textContent = "✅ ¡Enviado! Verifica tu hoja FRC.";
+        lblEstado.style.color = "#137333";
+        btnGuardar.textContent = "✓ Guardado";
+      }).catch(err => {
+        lblEstado.textContent = "❌ Error al enviar: " + err.message;
+        lblEstado.style.color = "#c5221f";
+        btnGuardar.disabled = false;
+        btnGuardar.textContent = "Reintentar envío";
+      });
+    };
+
+    panel.appendChild(btnCapturar);
+    panel.appendChild(btnGuardar);
+    panel.appendChild(lblEstado);
+    document.body.appendChild(panel);
+  }
+})();`;
+
+  PropertiesService.getUserProperties().setProperty("SCRIPT_FRC_COPIAR", scriptConsola);
+
+  const webAppUrl = "https://script.google.com/a/macros/farmaciasknop.cl/s/AKfycbxgVgACG-9GE6fc4ztimH7PqaIpb7zc0lNpT1f5dETEGUAvOqcsc8xw6V8Bh05aJuc5/exec";
+
+  let resumen = `<b>Encabezado:</b>\n• Local: ${datos.local}\n• Doc. Base: ${datos.docBase}\n• Guía: ${datos.guia}\n• Fecha: ${fechaRaw}\n• Despacho: Correos\n• Operador: ${datos.operador}`;
+  if (lineaInput !== "") {
+    if (item.codigo) {
+      resumen += `\n\n<b>Línea ${item.linea}:</b>\n• Código: ${item.codigo}\n• Guía Dice (Cant): ${item.cantidad}\n• Lote: ${item.lote}\n• Vencimiento: ${item.vencRaw}`;
+    } else {
+      resumen += `\n\n⚠️ <b>No se encontró la Línea "${lineaInput}" en la tabla.</b>`;
+    }
+  }
+
+  const card = CardService.newCardBuilder()
+    .setHeader(
+      CardService.newCardHeader()
+        .setTitle(`Guía ${datos.guia || "N/A"} lista`)
+        .setSubtitle(item.codigo ? `Con Línea ${item.linea}` : "Solo encabezados")
+    )
+    .addSection(
+      CardService.newCardSection()
+        .addWidget(
+          CardService.newTextButton()
+            .setText("📋 Abrir botón de copiado rápido")
+            .setOpenLink(
+              CardService.newOpenLink()
+                .setUrl(`${webAppUrl}?accion=copiar_frc`)
+                .setOpenAs(CardService.OpenAs.OVERLAY)
+            )
+        )
+        .addWidget(
+          CardService.newTextInput()
+            .setFieldName("script_frc")
+            .setTitle("O copia manualmente aquí:")
+            .setValue(scriptConsola)
+            .setMultiline(true)
+        )
+        .addWidget(
+          CardService.newTextParagraph().setText(resumen)
+        )
+    );
+
+  return CardService.newActionResponseBuilder()
+    .setNavigation(CardService.newNavigation().pushCard(card.build()))
+    .build();
+}
+
+/**
+ * Genera la vista limpia optimizada para impresoras térmicas de 80 mm
+ * O la mini-ventana de copiado rápido (con auto-cierre) si se consulta con ?accion=copiar_frc
+ */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.accion === "copiar_frc") {
+    const scriptGuardado = PropertiesService.getUserProperties().getProperty("SCRIPT_FRC_COPIAR") || "";
+    const htmlCopiar = `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8">
+          <title>Copiar Script FRC</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; text-align: center; }
+            button { background: #00796B; color: #fff; border: none; padding: 14px 24px; font-size: 16px; border-radius: 8px; cursor: pointer; font-weight: bold; }
+            textarea { width: 100%; height: 180px; margin-top: 15px; font-family: monospace; font-size: 12px; }
+          </style>
+        </head>
+        <body>
+          <button onclick="copiar()">📋 COPIAR SCRIPT AHORA</button>
+          <p id="msg" style="color: green; font-weight: bold;"></p>
+          <textarea id="txt" readonly>${scriptGuardado.replace(/</g, "&lt;")}</textarea>
+          <script>
+            function copiar() {
+              const t = document.getElementById('txt');
+              t.select();
+              navigator.clipboard.writeText(t.value).then(() => {
+                document.getElementById('msg').textContent = '✅ ¡Copiado! Cerrando ventana...';
+                setTimeout(() => {
+                  window.close();
+                }, 400);
+              }).catch(() => {
+                document.execCommand('copy');
+                document.getElementById('msg').textContent = '✅ ¡Copiado! Cerrando ventana...';
+                setTimeout(() => {
+                  window.close();
+                }, 400);
+              });
+            }
+          </script>
+        </body>
+      </html>
+    `;
+    return HtmlService.createHtmlOutput(htmlCopiar);
+  }
+
+  const messageId = e.parameter.msgId;
+  const tipo = e.parameter.tipo || "guia";
+
+  if (!messageId) {
+    return HtmlService.createHtmlOutput("<h3>Error: Sin ID de mensaje.</h3>");
+  }
+
+  const message = GmailApp.getMessageById(messageId);
+  const htmlBody = message.getBody();
+  const subject = message.getSubject();
+  const datosProcesados = procesarDocumento(htmlBody, tipo, subject);
+
+  let tituloDocumento = "FACTURA PROVEEDOR";
+  if (tipo === "guia") {
+    tituloDocumento = "TRANSFERENCIA DE STOCK";
+  } else if (tipo === "pedidosya") {
+    tituloDocumento = "PEDIDO PEDIDOSYA";
+  }
+
+  const htmlOutput = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8">
+        <title>POS 80mm - ${tipo.toUpperCase()}</title>
+        <style>
+          * { box-sizing: border-box; }
+          @page {
+            size: 80mm auto;
+            margin: 0mm;
+          }
+          @media print {
+            .no-print { display: none !important; }
+            html, body {
+              margin: 0 !important;
+              padding: 1mm 4.5mm 1mm 3.5mm !important;
+              width: 72mm !important;
+              max-width: 80mm !important;
+            }
+          }
+          body {
+            font-family: Arial, Helvetica, sans-serif;
+            width: 72mm;
+            max-width: 80mm;
+            margin: 0 auto;
+            padding: 2mm 4.5mm 2mm 3.5mm;
+            font-size: 8.5pt;
+            font-weight: bold;
+            color: #000;
+          }
+          .header-pos {
+            text-align: center;
+            border-bottom: 1.5px dashed #000;
+            padding-bottom: 5px;
+            margin-bottom: 6px;
+          }
+          .header-pos h2 {
+            font-size: 10pt;
+            font-weight: 900;
+            margin: 0 0 4px 0;
+            text-transform: uppercase;
+          }
+          .info-block {
+            font-size: 8.5pt;
+            font-weight: bold;
+            margin-bottom: 6px;
+            border-bottom: 1.5px dashed #000;
+            padding-bottom: 5px;
+            line-height: 1.3;
+          }
+          .info-block div { margin: 2px 0; }
+          .info-block strong { font-weight: 900; }
+
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 8pt;
+            font-weight: bold;
+            table-layout: fixed;
+          }
+          th {
+            font-size: 8pt;
+            font-weight: 900;
+            border-bottom: 1.5px solid #000;
+            padding: 4px 1px;
+            text-align: left;
+          }
+          td {
+            padding: 4px 1px;
+            text-align: left;
+            vertical-align: middle;
+            border-bottom: 1px dashed #000;
+            line-height: 1.2;
+          }
+          tr.fila-item td {
+            border-bottom: none;
+            padding-bottom: 1px;
+          }
+          tr.fila-extra td {
+            border-bottom: 1px dashed #000;
+            padding: 1px 1px 4px 1px;
+            font-size: 7.5pt;
+          }
+          .meta-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 4px;
+          }
+          .linea-badge {
+            font-weight: 900;
+            font-size: 7.5pt;
+          }
+          .venc-badge {
+            font-weight: 900;
+            font-size: 8pt;
+          }
+          .lote-badge {
+            font-weight: bold;
+            font-size: 7.5pt;
+          }
+          th.cod { width: 35%; }
+          td.cod {
+            width: 35%;
+            font-size: 7.2pt;
+            white-space: nowrap;
+            padding-right: 2px;
+          }
+          td.desc, th.desc { width: 49%; word-break: break-word; padding-right: 2px; }
+          th.cant { text-align: right; width: 16%; white-space: nowrap; }
+          td.cant {
+            text-align: right;
+            width: 16%;
+            font-size: 12pt;
+            font-weight: 900;
+            white-space: nowrap;
+          }
+
+          .btn-print {
+            background-color: #000;
+            color: #fff;
+            border: none;
+            padding: 8px;
+            font-size: 9pt;
+            width: 100%;
+            cursor: pointer;
+            margin-bottom: 10px;
+            font-weight: bold;
+          }
+
+          table.tabla-pedidosya {
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 8pt;
+            font-weight: bold;
+            table-layout: fixed;
+            width: 100%;
+          }
+          table.tabla-pedidosya th {
+            font-size: 7.5pt;
+            font-weight: 900;
+            border-bottom: 1.5px solid #000;
+            padding: 4px 1px;
+          }
+          table.tabla-pedidosya td {
+            padding: 4px 1px;
+            vertical-align: top;
+            border-bottom: 1px dashed #000;
+            line-height: 1.2;
+          }
+          th.py-sku, td.py-sku { width: 22%; word-break: break-all; padding-right: 2px; }
+          th.py-desc, td.py-desc { width: 39%; word-break: break-word; padding-right: 2px; }
+          th.py-cant, td.py-cant { width: 9%; text-align: right; white-space: nowrap; }
+          th.py-monto, td.py-monto { width: 15%; text-align: right; white-space: nowrap; }
+          th.py-tot, td.py-tot { width: 15%; text-align: right; white-space: nowrap; }
+          .shopper-box { margin-top: 8px; padding-top: 6px; text-align: center; font-size: 9pt; font-family: Arial, Helvetica, sans-serif; }
+          .shopper-code { font-size: 14pt; font-weight: 900; letter-spacing: 1px; margin-top: 4px; padding: 5px; border: 1.5px solid #000; }
+        </style>
+      </head>
+      <body>
+        <div class="no-print">
+          <button class="btn-print" onclick="window.print()">🖨️ IMPRIMIR EN POS (80mm)</button>
+        </div>
+        <div class="header-pos">
+          <h2>${tituloDocumento}</h2>
+        </div>
+        <div class="info-block">${datosProcesados.encabezadoHtml}</div>
+        <div class="table-container">${datosProcesados.tablaHtml}</div>
+        ${datosProcesados.extraHtml || ""}
+        <script>
+          window.onload = function() { setTimeout(function() { window.print(); }, 400); };
+        </script>
+      </body>
+    </html>
+  `;
+
+  return HtmlService.createHtmlOutput(htmlOutput).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * Parsea el cuerpo del correo según el tipo seleccionado
+ */
+function procesarDocumento(htmlBody, tipo, subject) {
+  let encabezadoHtml = "";
+  let tablaHtml = "";
+  let extraHtml = "";
+
+  if (tipo === "pedidosya") {
+    const textoPlano = decodificarHtml(htmlBody);
+
+    const localMatch = subject ? subject.match(/\(([^)]+)\)/) : null;
+    const localTexto = localMatch ? localMatch[1] : "Retiro en Tienda";
+    const totalBoleta = extraerCampo(textoPlano, /Total\s*Boleta\s*:\s*(\$?\s*[0-9.,]+)/i);
+
+    let codigoShopper = extraerCampo(textoPlano, /shopper debe entregarle el siguiente c[oó]digo\s*:\s*([0-9A-Za-z-]+)/i);
+    if (codigoShopper === "N/A") {
+      codigoShopper = extraerCampo(textoPlano, /siguiente c[oó]digo\s*:\s*([0-9A-Za-z-]+)/i);
+    }
+
+    encabezadoHtml = `
+      <div><strong>Modalidad:</strong> Retiro en Tienda</div>
+      <div><strong>Detalle:</strong> ${localTexto}</div>
+      <div><strong>Total Boleta:</strong> ${totalBoleta}</div>
+    `;
+
+    const filasInternas = htmlBody.match(/<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?<\/tr>/gi) || [];
+    let filasProcesadas = [];
+
+    filasInternas.forEach((trHtml) => {
+      const celdasMatches = trHtml.match(/<(td|th)\b[^>]*>(?:(?!<(?:td|th)\b)[\s\S])*?<\/\1>/gi) || [];
+
+      if (celdasMatches.length >= 6) {
+        const c0 = limpiarTextoCelda(celdasMatches[0]);
+        const c1 = limpiarTextoCelda(celdasMatches[1]);
+        const c2 = limpiarTextoCelda(celdasMatches[2]);
+        const c3 = limpiarTextoCelda(celdasMatches[3]);
+        const c5 = limpiarTextoCelda(celdasMatches[5]);
+
+        const esEncabezado =
+          filasProcesadas.length === 0 ||
+          /^sku$/i.test(c0) ||
+          /^descripci[oó]n$/i.test(c1);
+
+        if (esEncabezado) {
+          filasProcesadas.push(`
+            <tr>
+              <th class="py-sku">SKU</th>
+              <th class="py-desc">Descripción</th>
+              <th class="py-cant">Cant</th>
+              <th class="py-monto">Monto</th>
+              <th class="py-tot">Total</th>
+            </tr>
+          `);
+        } else {
+          filasProcesadas.push(`
+            <tr>
+              <td class="py-sku">${c0}</td>
+              <td class="py-desc">${c1}</td>
+              <td class="py-cant">${c2}</td>
+              <td class="py-monto">${c3}</td>
+              <td class="py-tot">${c5}</td>
+            </tr>
+          `);
+        }
+      }
+    });
+
+    if (filasProcesadas.length > 0) {
+      tablaHtml = `<table class="tabla-pedidosya">${filasProcesadas.join('')}</table>`;
+    } else {
+      tablaHtml = "<p>No se encontró tabla de productos.</p>";
+    }
+
+    extraHtml = `
+      <div class="shopper-box">
+        <div><strong>CÓDIGO ENTREGA SHOPPER:</strong></div>
+        <div class="shopper-code">${codigoShopper}</div>
+      </div>
+    `;
+
+    return { encabezadoHtml, tablaHtml, extraHtml };
+  }
+
+  const textoPlano = decodificarHtml(htmlBody);
+
+  if (tipo === "guia") {
+    const nroGuia = extraerCampo(textoPlano, /N[uú]mero\s*de\s*Gu[ií]a\s*:\s*([0-9]+)/i);
+    const docBase = extraerCampo(textoPlano, /Documento\s*Base\s*:\s*([0-9]+)/i);
+    const fecha = extraerCampo(textoPlano, /Fecha\s*:\s*([0-9]{2}-[0-9]{2}-[0-9]{4})/i);
+    const operador = extraerCampo(textoPlano, /Operador\s*Bodega\s*:\s*([A-Z0-9_-]+)/i);
+
+    encabezadoHtml = `
+      <div><strong>N° Guía:</strong> ${nroGuia}</div>
+      <div><strong>Doc. Base:</strong> ${docBase}</div>
+      <div><strong>Fecha:</strong> ${fecha}</div>
+      <div><strong>Op. Bodega:</strong> ${operador}</div>
+    `;
+  } else {
+    const folio = extraerCampo(textoPlano, /N[uú]mero\s*Folio\s*:\s*([0-9]+)/i) || extraerCampo(textoPlano, /Factura\s*:\s*([A-Z0-9-]+)/i);
+    const fecha = extraerCampo(textoPlano, /Fecha\s*:\s*([0-9]{2}-[0-9]{2}-[0-9]{4})/i);
+
+    encabezadoHtml = `
+      <div><strong>N° Folio:</strong> ${folio}</div>
+      <div><strong>Fecha:</strong> ${fecha}</div>
+    `;
+  }
+
+  const filasInternas = htmlBody.match(/<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?<\/tr>/gi) || [];
+  let filasProcesadas = [];
+
+  filasInternas.forEach((trHtml) => {
+    const celdasMatches = trHtml.match(/<(td|th)\b[^>]*>(?:(?!<(?:td|th)\b)[\s\S])*?<\/\1>/gi) || [];
+
+    if (celdasMatches.length >= 4) {
+      const colLinea = limpiarTextoCelda(celdasMatches[0]);
+      const colCodigo = limpiarTextoCelda(celdasMatches[1]);
+      const colDescripcion = limpiarTextoCelda(celdasMatches[2]);
+      const colCantidad = limpiarTextoCelda(celdasMatches[3]);
+
+      const tieneLoteVenc = tipo === "guia" && celdasMatches.length >= 7;
+      const colLote = tieneLoteVenc ? limpiarTextoCelda(celdasMatches[5]) : "";
+      const colVenc = tieneLoteVenc ? limpiarTextoCelda(celdasMatches[6]) : "";
+
+      const esEncabezado =
+        filasProcesadas.length === 0 ||
+        /^l[ií]nea$/i.test(colLinea) ||
+        /^c[oó]digo$/i.test(colCodigo) ||
+        trHtml.toLowerCase().includes('<th');
+
+      if (esEncabezado) {
+        filasProcesadas.push(`
+          <tr>
+            <th class="cod">Código</th>
+            <th class="desc">Descripción</th>
+            <th class="cant">Cant</th>
+          </tr>
+        `);
+      } else if (tieneLoteVenc) {
+        filasProcesadas.push(`
+          <tr class="fila-item">
+            <td class="cod">${colCodigo}</td>
+            <td class="desc">${colDescripcion}</td>
+            <td class="cant">${colCantidad}</td>
+          </tr>
+          <tr class="fila-extra">
+            <td colspan="3">
+              <div class="meta-row">
+                <span class="linea-badge">L:${colLinea}</span>
+                <span class="venc-badge">VENC: ${colVenc}</span>
+                <span class="lote-badge">Lote: ${colLote}</span>
+              </div>
+            </td>
+          </tr>
+        `);
+      } else {
+        filasProcesadas.push(`
+          <tr>
+            <td class="cod">${colCodigo}</td>
+            <td class="desc">${colDescripcion}</td>
+            <td class="cant">${colCantidad}</td>
+          </tr>
+        `);
+      }
+    }
+  });
+
+  if (filasProcesadas.length > 0) {
+    tablaHtml = `<table>${filasProcesadas.join('')}</table>`;
+  } else {
+    tablaHtml = "<p>No se encontró tabla de productos.</p>";
+  }
+
+  return { encabezadoHtml, tablaHtml, extraHtml };
+}
+
+function extraerCampo(html, regex) {
+  const match = html.match(regex);
+  return match ? match[1].trim() : "N/A";
+}
+
+function limpiarTextoCelda(htmlCelda) {
+  return decodificarHtml(htmlCelda);
+}
+
+function decodificarHtml(html) {
+  return html
+    .replace(/&#8203;|&zwnj;|&zwj;|[\u200B-\u200D\uFEFF]/gi, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&oacute;|&#243;/gi, 'ó')
+    .replace(/&aacute;|&#225;/gi, 'á')
+    .replace(/&eacute;|&#233;/gi, 'é')
+    .replace(/&iacute;|&#237;/gi, 'í')
+    .replace(/&uacute;|&#250;/gi, 'ú')
+    .replace(/&ntilde;|&#241;/gi, 'ñ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

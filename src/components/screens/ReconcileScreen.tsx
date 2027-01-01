@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   Archive,
   CheckCircle2,
@@ -33,6 +33,10 @@ import { SkuReviewModal } from '../SkuReviewModal';
 import { ProductPicker } from '../ProductPicker';
 import { useConfirm } from '../ui/Confirm';
 import { useApp, store } from '../../store/appStore';
+
+const ThermalCountTicketModal = lazy(() =>
+  import('../ThermalCountTicketModal').then((m) => ({ default: m.ThermalCountTicketModal })),
+);
 import type { CatalogProduct, CountSession, ReconciliationRow, ReconStatus } from '../../types';
 import { buildReconciliation, filterReconciliation, formatDelta } from '../../lib/aggregation';
 import { downloadFile, formatDateTime, formatNumber, formatSigned, percent, safeFilename, toCsv } from '../../lib/format';
@@ -71,6 +75,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
   const [busy, setBusy] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [recounting, setRecounting] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
 
   const sessionEvents = useMemo(
     () => state.events.filter((event) => event.sessionId === session.id),
@@ -449,12 +454,21 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             </Button>
             <Button
               size="sm"
+              variant={session.status === 'closed' ? 'primary' : 'secondary'}
+              onClick={() => setTicketOpen(true)}
+              icon={<Printer className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+            >
+              Ticket 80 mm
+            </Button>
+            <Button
+              size="sm"
               variant="secondary"
               onClick={() => window.print()}
               icon={<Printer className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
               className="hidden sm:inline-flex"
+              title="Imprimir reporte en hoja A4 / Carta"
             >
-              Imprimir
+              Imprimir A4
             </Button>
             {!readOnly && session.hasTheoretical && recountableCount > 0 ? (
               <Button
@@ -1071,6 +1085,16 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             );
         }}
       />
+      {ticketOpen ? (
+        <Suspense fallback={null}>
+          <ThermalCountTicketModal
+            open={ticketOpen}
+            onClose={() => setTicketOpen(false)}
+            session={session}
+            rows={rows}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
