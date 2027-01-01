@@ -35,6 +35,10 @@ import { useApp, store } from '../../store/appStore';
 import type { CatalogProduct, CountEvent, CountSession } from '../../types';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../../lib/barcode';
 import { aggregateEvents, buildReconciliation, formatDelta } from '../../lib/aggregation';
+import {
+  allocateCountAcrossGuides,
+  formatGuideAllocationHint,
+} from '../../lib/thermalCountTicket';
 
 const ThermalCountTicketModal = lazy(() =>
   import('../ThermalCountTicketModal').then((m) => ({ default: m.ThermalCountTicketModal })),
@@ -109,15 +113,37 @@ export function CountScreen({ session }: { session: CountSession }) {
 
   const lastEvent = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
 
-  const ticketRows = useMemo(() => {
-    if (!ticketOpen) return [];
+  const multiGuideSnapshot = useMemo(() => {
+    const snap = state.sessionTransferMeta[session.id];
+    return snap?.guides && snap.guides.length > 1 ? snap : null;
+  }, [session.id, state.sessionTransferMeta]);
+
+  const reconRows = useMemo(() => {
+    if (!ticketOpen && !multiGuideSnapshot) return [];
     return buildReconciliation({
       session,
       products,
       events: sessionEvents,
       movements: sessionMovements,
     }).rows;
-  }, [products, session, sessionEvents, sessionMovements, ticketOpen]);
+  }, [multiGuideSnapshot, products, session, sessionEvents, sessionMovements, ticketOpen]);
+
+  const ticketRows = reconRows;
+
+  const multiGuideAlloc = useMemo(() => {
+    if (!multiGuideSnapshot) return null;
+    return allocateCountAcrossGuides(multiGuideSnapshot, reconRows);
+  }, [multiGuideSnapshot, reconRows]);
+
+  const guideHintForSku = useCallback(
+    (sku: string): string => {
+      if (!multiGuideAlloc) return '';
+      const refs = multiGuideAlloc.bySku.get(sku);
+      if (!refs || refs.length === 0) return 'Sin guía';
+      return formatGuideAllocationHint(refs);
+    },
+    [multiGuideAlloc],
+  );
 
   const progress =
     session.hasTheoretical && session.expectedTotal > 0
@@ -297,21 +323,42 @@ export function CountScreen({ session }: { session: CountSession }) {
         notify('warn', `Quitado · ${meta.name}`);
       } else {
         setActiveSku(meta.sku);
+        let guideSuffix = '';
+        if (multiGuideSnapshot && !blind) {
+          const fakeRow = {
+            sku: meta.sku,
+            name: meta.name,
+            barcode: barcode || meta.barcode,
+            expected: expected ?? 0,
+            movements: 0,
+            effectiveExpected: expected ?? 0,
+            counted: total,
+            diff: total - (expected ?? 0),
+            status: 'ok' as const,
+            inSnapshot: true,
+            events: 1,
+            contributors: [],
+            lastAt: Date.now(),
+          };
+          const simRefs = allocateCountAcrossGuides(multiGuideSnapshot, [fakeRow]).bySku.get(meta.sku);
+          const hint = simRefs ? formatGuideAllocationHint(simRefs) : 'Sin guía';
+          if (hint) guideSuffix = ` → ${hint}`;
+        }
         const alreadyTag = prevQty > 0 && delta > 0 ? `antes ${formatNumber(prevQty)} → ${formatNumber(total)}` : formatNumber(total);
         if (expected !== undefined && expected > 0 && total === expected) {
           notify(
             'match',
-            `¡Cuadra! ${meta.name} (${formatNumber(total)}/${formatNumber(expected)})`,
+            `¡Cuadra! ${meta.name} (${formatNumber(total)}/${formatNumber(expected)})${guideSuffix}`,
           );
         } else if (expected !== undefined && total > expected && delta > 0) {
           notify(
             'over',
-            `Sobre teórico (${formatNumber(total)}/${formatNumber(expected)}) · ${meta.name}`,
+            `Sobre teórico (${formatNumber(total)}/${formatNumber(expected)}) · ${meta.name}${guideSuffix}`,
           );
         } else {
           notify(
             delta > 0 ? 'ok' : 'warn',
-            `${formatDelta(delta)} · ${meta.name} (${alreadyTag})`,
+            `${formatDelta(delta)} · ${meta.name} (${alreadyTag})${guideSuffix}`,
           );
         }
       }
@@ -763,7 +810,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                     setMoreOpen(false);
                     setTicketOpen(true);
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
+                  className="hidden w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2 md:flex"
                 >
                   <Printer className="h-4 w-4 text-brand" />
                   <span>Imprimir ticket (80 mm)</span>
@@ -929,6 +976,11 @@ export function CountScreen({ session }: { session: CountSession }) {
                   {activeRow.location ? ` · ${activeRow.location}` : ''}
                   {activeRow.unit ? ` · ${activeRow.unit}` : ''}
                 </p>
+                {multiGuideAlloc && !blind ? (
+                  <p className="mt-0.5 truncate text-[11px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
+                    {guideHintForSku(activeRow.sku)}
+                  </p>
+                ) : null}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5 lg:gap-2.5">
@@ -1037,6 +1089,11 @@ export function CountScreen({ session }: { session: CountSession }) {
                         ) : null}
                       </p>
                       <p className="truncate text-[11px] uppercase text-muted lg:text-sm">{row.name}</p>
+                      {multiGuideAlloc && !blind ? (
+                        <p className="mt-0.5 truncate text-[10px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
+                          {guideHintForSku(row.sku)}
+                        </p>
+                      ) : null}
                     </button>
                     <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
                       <button
@@ -1127,6 +1184,11 @@ export function CountScreen({ session }: { session: CountSession }) {
                         </span>
                       </p>
                       <p className="truncate text-[11px] uppercase text-muted lg:text-sm">{row.name}</p>
+                      {multiGuideAlloc && !blind ? (
+                        <p className="mt-0.5 truncate text-[10px] font-semibold text-muted lg:text-xs">
+                          {guideHintForSku(row.sku)}
+                        </p>
+                      ) : null}
                     </div>
                     <button
                       type="button"

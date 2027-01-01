@@ -39,6 +39,11 @@ const ThermalCountTicketModal = lazy(() =>
 );
 import type { CatalogProduct, CountSession, ReconciliationRow, ReconStatus } from '../../types';
 import { buildReconciliation, filterReconciliation, formatDelta } from '../../lib/aggregation';
+import {
+  allocateCountAcrossGuides,
+  formatGuideAllocationHint,
+  resolveSessionTransferSnapshot,
+} from '../../lib/thermalCountTicket';
 import { downloadFile, formatDateTime, formatNumber, formatSigned, percent, safeFilename, toCsv } from '../../lib/format';
 import { exportReconciliationXlsx } from '../../lib/reports';
 import { go } from '../../lib/router';
@@ -76,6 +81,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [recounting, setRecounting] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
+  const [selectedGuideScope, setSelectedGuideScope] = useState<'all' | 'unassigned' | string>('all');
 
   const sessionEvents = useMemo(
     () => state.events.filter((event) => event.sessionId === session.id),
@@ -97,7 +103,52 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
     [session, state.products, sessionEvents, sessionMovements],
   );
 
-  const { rows, summary } = reconciliation;
+  const { rows: allRows, summary: allSummary } = reconciliation;
+  const transferSnapshot = useMemo(
+    () =>
+      resolveSessionTransferSnapshot(
+        session,
+        state.sessionTransferMeta,
+        state.preloadedTransfers,
+      ),
+    [session, state.preloadedTransfers, state.sessionTransferMeta],
+  );
+  const multiGuideAlloc = useMemo(() => {
+    if (!transferSnapshot?.guides || transferSnapshot.guides.length < 2) return null;
+    return allocateCountAcrossGuides(transferSnapshot, allRows);
+  }, [allRows, transferSnapshot]);
+
+  const activeGuideSummary = useMemo(() => {
+    if (!multiGuideAlloc) return null;
+    if (selectedGuideScope === 'all' || selectedGuideScope === 'unassigned') return null;
+    return multiGuideAlloc.guides.find((g) => g.guide.id === selectedGuideScope) ?? null;
+  }, [multiGuideAlloc, selectedGuideScope]);
+
+  const rows = useMemo(() => {
+    if (!multiGuideAlloc) return allRows;
+    if (selectedGuideScope === 'unassigned') return multiGuideAlloc.unassignedRows;
+    if (activeGuideSummary) return activeGuideSummary.rows;
+    return allRows;
+  }, [activeGuideSummary, allRows, multiGuideAlloc, selectedGuideScope]);
+
+  const summary = useMemo(() => {
+    if (!activeGuideSummary) return allSummary;
+    return {
+      ...allSummary,
+      countedUnits: activeGuideSummary.countedUnits,
+      expectedUnits: activeGuideSummary.expectedUnits,
+      diffUnits: activeGuideSummary.diffUnits,
+      expectedSkus: activeGuideSummary.expectedSkus,
+      countedSkus: activeGuideSummary.expectedSkus - activeGuideSummary.pendienteCount,
+      ok: activeGuideSummary.okCount,
+      faltante: activeGuideSummary.faltanteCount,
+      sobrante: activeGuideSummary.sobranteCount,
+      pendiente: activeGuideSummary.pendienteCount,
+      hallazgo: 0,
+      coverage: activeGuideSummary.coverage,
+    };
+  }, [activeGuideSummary, allSummary]);
+
   const productBySku = useMemo(
     () => new Map(state.products.map((product) => [product.sku, product])),
     [state.products],
@@ -457,6 +508,7 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
               variant={session.status === 'closed' ? 'primary' : 'secondary'}
               onClick={() => setTicketOpen(true)}
               icon={<Printer className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
+              className="hidden md:inline-flex"
             >
               Ticket 80 mm
             </Button>
@@ -571,6 +623,84 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
       </Card>
 
       <div className="space-y-2 lg:space-y-3">
+        {multiGuideAlloc ? (
+          <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 lg:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedGuideScope('all');
+                setLimit(60);
+              }}
+              className={cn(
+                'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition',
+                selectedGuideScope === 'all'
+                  ? 'border-brand/60 bg-brand-soft text-brand-strong dark:text-brand'
+                  : 'border-line bg-surface text-muted hover:text-ink',
+              )}
+            >
+              Todas ({multiGuideAlloc.guides.length} guías)
+              <span className="tabular text-[11px] opacity-80">
+                {formatNumber(allSummary.countedUnits)}/{formatNumber(allSummary.expectedUnits)}
+              </span>
+            </button>
+            {multiGuideAlloc.guides.map((g) => {
+              const active = selectedGuideScope === g.guide.id;
+              const label = g.guide.guideNumber
+                ? `Guía ${g.guide.guideNumber}`
+                : g.guide.baseDocument
+                  ? `Doc. ${g.guide.baseDocument}`
+                  : 'Guía';
+              return (
+                <button
+                  key={g.guide.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedGuideScope(g.guide.id);
+                    setLimit(60);
+                  }}
+                  className={cn(
+                    'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition',
+                    active
+                      ? 'border-brand/60 bg-brand-soft text-brand-strong dark:text-brand'
+                      : 'border-line bg-surface text-muted hover:text-ink',
+                  )}
+                >
+                  <span>{label}</span>
+                  <span
+                    className={cn(
+                      'tabular text-[11px]',
+                      g.diffUnits === 0 && g.expectedUnits > 0
+                        ? 'text-success'
+                        : g.diffUnits > 0
+                          ? 'text-warning'
+                          : 'opacity-80',
+                    )}
+                  >
+                    {formatNumber(g.countedUnits)}/{formatNumber(g.expectedUnits)}
+                  </span>
+                </button>
+              );
+            })}
+            {multiGuideAlloc.unassignedRows.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGuideScope('unassigned');
+                  setLimit(60);
+                }}
+                className={cn(
+                  'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition',
+                  selectedGuideScope === 'unassigned'
+                    ? 'border-info/60 bg-info-soft text-info'
+                    : 'border-line bg-surface text-muted hover:text-ink',
+                )}
+              >
+                Sin guía ({multiGuideAlloc.unassignedRows.length})
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 lg:gap-2">
           {(
             [
@@ -722,6 +852,11 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                             {row.barcode ? ` · ${row.barcode}` : ''}
                             {row.provider ? ` · ${row.provider}` : ''}
                           </p>
+                          {multiGuideAlloc && selectedGuideScope === 'all' ? (
+                            <p className="mt-0.5 truncate text-[11px] font-semibold text-brand-strong dark:text-brand">
+                              {formatGuideAllocationHint(multiGuideAlloc.bySku.get(row.sku)) || 'Sin guía'}
+                            </p>
+                          ) : null}
                           {review?.note ? (
                             <p className="mt-1 truncate text-xs italic text-brand-strong dark:text-brand">
                               Nota: {review.note}
@@ -837,6 +972,11 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
                           {row.barcode ? ` · ${row.barcode}` : ''}
                           {row.provider ? ` · ${row.provider}` : ''}
                         </p>
+                        {multiGuideAlloc && selectedGuideScope === 'all' ? (
+                          <p className="mt-0.5 truncate text-[10px] font-semibold text-brand-strong dark:text-brand">
+                            {formatGuideAllocationHint(multiGuideAlloc.bySku.get(row.sku)) || 'Sin guía'}
+                          </p>
+                        ) : null}
                         {review?.note ? (
                           <p className="mt-0.5 truncate text-[11px] italic text-brand-strong dark:text-brand">
                             Nota: {review.note}
@@ -1091,7 +1231,12 @@ export function ReconcileScreen({ session }: { session: CountSession }) {
             open={ticketOpen}
             onClose={() => setTicketOpen(false)}
             session={session}
-            rows={rows}
+            rows={allRows}
+            initialGuideId={
+              selectedGuideScope !== 'all' && selectedGuideScope !== 'unassigned'
+                ? selectedGuideScope
+                : undefined
+            }
           />
         </Suspense>
       ) : null}

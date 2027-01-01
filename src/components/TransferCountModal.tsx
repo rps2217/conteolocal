@@ -66,6 +66,7 @@ export function TransferCountModal({
   const [gmailTransfers, setGmailTransfers] = useState<ParsedStockTransfer[]>([]);
   const [fromPreload, setFromPreload] = useState(false);
   const [selectedTransferIdx, setSelectedTransferIdx] = useState(0);
+  const [combineAll, setCombineAll] = useState(true);
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -98,6 +99,7 @@ export function TransferCountModal({
     setGmailTransfers([]);
     setFromPreload(false);
     setSelectedTransferIdx(0);
+    setCombineAll(true);
     setPasteOpen(false);
     setPasteText('');
     setMode('guided');
@@ -117,17 +119,77 @@ export function TransferCountModal({
     [pasteText],
   );
 
-  const selectedTransfer: ParsedStockTransfer | null =
-    gmailTransfers[selectedTransferIdx] ?? pastedTransfer ?? null;
+  const usingCombined = Boolean(
+    gmailTransfers.length > 1 && combineAll && !(pasteOpen && pastedTransfer),
+  );
+
+  const activeTransfers = useMemo<ParsedStockTransfer[]>(() => {
+    if (pasteOpen && pastedTransfer) return [pastedTransfer];
+    if (gmailTransfers.length > 1 && combineAll) return gmailTransfers;
+    const single = gmailTransfers[selectedTransferIdx] ?? pastedTransfer;
+    return single ? [single] : [];
+  }, [combineAll, gmailTransfers, pasteOpen, pastedTransfer, selectedTransferIdx]);
+
+  const selectedTransfer: ParsedStockTransfer | null = activeTransfers[0] ?? null;
+
+  const previewItems = useMemo(() => {
+    const byCode = new Map<
+      string,
+      {
+        code: string;
+        description: string;
+        quantity: number;
+        lots: ParsedStockTransfer['items'][number]['lots'];
+        guideTags: string[];
+      }
+    >();
+
+    for (const guide of activeTransfers) {
+      const gTag = guide.guideNumber
+        ? `G. ${guide.guideNumber}`
+        : guide.baseDocument
+          ? `Doc. ${guide.baseDocument}`
+          : 'Guía';
+      for (const item of guide.items) {
+        const cleanCode = normalizeCode(item.code).replace(/\s+/g, '');
+        if (!cleanCode) continue;
+        const existing = byCode.get(cleanCode);
+        if (existing) {
+          existing.quantity += item.quantity;
+          existing.lots = [...existing.lots, ...item.lots];
+          if (!existing.guideTags.includes(gTag)) existing.guideTags.push(gTag);
+        } else {
+          byCode.set(cleanCode, {
+            code: cleanCode,
+            description: item.description,
+            quantity: item.quantity,
+            lots: [...item.lots],
+            guideTags: [gTag],
+          });
+        }
+      }
+    }
+
+    return [...byCode.values()];
+  }, [activeTransfers]);
+
+  const combinedTotalUnits = useMemo(
+    () => activeTransfers.reduce((sum, g) => sum + g.totalUnits, 0),
+    [activeTransfers],
+  );
+
+  const sharedSkuCount = useMemo(
+    () => (usingCombined ? previewItems.filter((item) => item.guideTags.length > 1).length : 0),
+    [previewItems, usingCombined],
+  );
 
   const newCatalogCount = useMemo(() => {
-    if (!selectedTransfer) return 0;
     let missing = 0;
-    for (const item of selectedTransfer.items) {
+    for (const item of previewItems) {
       if (!findProductByCode(catalogIndex, item.code)) missing += 1;
     }
     return missing;
-  }, [catalogIndex, selectedTransfer]);
+  }, [catalogIndex, previewItems]);
 
   const runGmailSearch = useCallback(
     async (tokens: string[]) => {
@@ -168,6 +230,8 @@ export function TransferCountModal({
           .map((item: GmailMessageItem) => parseStockTransferMessage(item))
           .filter((item): item is ParsedStockTransfer => item !== null);
         setGmailTransfers(parsed);
+        setSelectedTransferIdx(0);
+        setCombineAll(parsed.length > 1);
         setFromPreload(false);
         if (parsed.length > 0) {
           void store.savePreloadedTransfers(parsed, tokens);
@@ -211,6 +275,7 @@ export function TransferCountModal({
         if (cached.length > 0) {
           setGmailTransfers(cached);
           setSelectedTransferIdx(0);
+          setCombineAll(cached.length > 1);
           setFromPreload(true);
           return;
         }
@@ -240,20 +305,21 @@ export function TransferCountModal({
   };
 
   const handleCreateSession = async () => {
-    if (!selectedTransfer) return;
+    if (activeTransfers.length === 0) return;
     setCreateError(null);
     setCreating(true);
     try {
       const session = await store.createTransferSession({
-        transfer: selectedTransfer,
+        transfer: activeTransfers[0],
+        transfers: activeTransfers,
         mode,
         shipment: lookup.shipment,
         reference: lookup.referenceRaw,
         manifestNumber: lookup.manifest?.manifestNumber,
       });
       toast.success(
-        'Conteo de guía listo',
-        `${formatNumber(selectedTransfer.items.length)} productos · ${formatNumber(selectedTransfer.totalUnits)} un.`,
+        usingCombined ? `Conteo multi-guía listo (${activeTransfers.length})` : 'Conteo de guía listo',
+        `${formatNumber(previewItems.length)} productos · ${formatNumber(combinedTotalUnits)} un.`,
       );
       onClose();
       onCreated(session);
@@ -279,13 +345,15 @@ export function TransferCountModal({
           </Button>
           <Button
             loading={creating}
-            disabled={!selectedTransfer || creating}
+            disabled={activeTransfers.length === 0 || creating}
             onClick={() => void handleCreateSession()}
             icon={<Sparkles className="h-4 w-4" />}
           >
-            {selectedTransfer
-              ? `Crear y contar (${formatNumber(selectedTransfer.totalUnits)} un.)`
-              : 'Crear y contar'}
+            {activeTransfers.length === 0
+              ? 'Crear y contar'
+              : usingCombined
+                ? `Crear y contar (${activeTransfers.length} guías · ${formatNumber(combinedTotalUnits)} un.)`
+                : `Crear y contar (${formatNumber(combinedTotalUnits)} un.)`}
           </Button>
         </div>
       }
@@ -475,20 +543,56 @@ export function TransferCountModal({
           </div>
         ) : null}
 
-        {/* Selector cuando Gmail devolvió más de una guía */}
+        {/* Selector cuando el envío o referencia tiene más de una guía */}
         {gmailTransfers.length > 1 ? (
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
-              Guías encontradas en Gmail ({gmailTransfers.length})
-            </p>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
+                Guías encontradas ({gmailTransfers.length})
+              </p>
+              <span className="text-[11px] text-muted">
+                El sistema asigna cada producto a su guía al contar
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCombineAll(true);
+                setPasteOpen(false);
+              }}
+              className={cn(
+                'flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition',
+                usingCombined
+                  ? 'border-brand/60 bg-brand-soft/65 ring-1 ring-brand/25'
+                  : 'border-line bg-surface hover:bg-surface-2',
+              )}
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">
+                  Todas juntas ({gmailTransfers.length} guías en un solo conteo)
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Ideal si el bulto viene mezclado · llena cada guía en orden hasta su esperado
+                </p>
+              </div>
+              <span className="tabular shrink-0 text-xs font-bold text-brand-strong dark:text-brand">
+                {formatNumber(gmailTransfers.reduce((sum, g) => sum + g.totalUnits, 0))} un.
+              </span>
+            </button>
+
             <div className="grid gap-2 sm:grid-cols-2">
               {gmailTransfers.map((item, idx) => {
-                const active = idx === selectedTransferIdx;
+                const active = !usingCombined && idx === selectedTransferIdx;
                 return (
                   <button
                     key={`${item.messageId ?? idx}-${item.guideNumber}-${item.baseDocument}`}
                     type="button"
-                    onClick={() => setSelectedTransferIdx(idx)}
+                    onClick={() => {
+                      setCombineAll(false);
+                      setSelectedTransferIdx(idx);
+                      setPasteOpen(false);
+                    }}
                     className={cn(
                       'rounded-xl border p-2.5 text-left transition',
                       active
@@ -497,8 +601,8 @@ export function TransferCountModal({
                     )}
                   >
                     <p className="text-xs font-bold text-ink">
-                      {item.guideNumber ? `Guía ${item.guideNumber}` : 'Transferencia'}{' '}
-                      {item.baseDocument ? `· Doc. ${item.baseDocument}` : ''}
+                      {item.guideNumber ? `Solo Guía ${item.guideNumber}` : 'Solo esta guía'}
+                      {item.baseDocument ? ` · Doc. ${item.baseDocument}` : ''}
                     </p>
                     <p className="tabular mt-0.5 text-[11px] text-muted">
                       {formatNumber(item.items.length)} SKU · {formatNumber(item.totalUnits)} un.
@@ -542,7 +646,7 @@ export function TransferCountModal({
           ) : null}
         </div>
 
-        {/* Vista previa de la guía lista para contar */}
+        {/* Vista previa de la(s) guía(s) lista(s) para contar */}
         {selectedTransfer ? (
           <div className="space-y-3 rounded-2xl border border-brand/35 bg-surface p-3.5 shadow-2xs">
             <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-2.5">
@@ -550,28 +654,45 @@ export function TransferCountModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                   <h3 className="text-sm font-bold text-ink">
-                    {selectedTransfer.guideNumber
-                      ? `Guía ${selectedTransfer.guideNumber}`
-                      : 'Transferencia de Stock'}
-                    {selectedTransfer.baseDocument
+                    {usingCombined
+                      ? `${activeTransfers.length} Guías combinadas · ${activeTransfers
+                          .map((g) => g.guideNumber)
+                          .filter(Boolean)
+                          .join(' + ')}`
+                      : selectedTransfer.guideNumber
+                        ? `Guía ${selectedTransfer.guideNumber}`
+                        : 'Transferencia de Stock'}
+                    {!usingCombined && selectedTransfer.baseDocument
                       ? ` · Doc. Base ${selectedTransfer.baseDocument}`
                       : ''}
                   </h3>
                 </div>
                 <p className="mt-1 text-xs text-muted">
-                  {[
-                    selectedTransfer.transferDate ? `Fecha: ${selectedTransfer.transferDate}` : '',
-                    selectedTransfer.originWarehouse
-                      ? `Origen ${selectedTransfer.originWarehouse}`
-                      : '',
-                    selectedTransfer.destinationStore
-                      ? `Local ${selectedTransfer.destinationStore}`
-                      : '',
-                    selectedTransfer.operator ? `Op. ${selectedTransfer.operator}` : '',
-                    selectedTransfer.status || '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || 'Productos listos para recepción'}
+                  {usingCombined
+                    ? activeTransfers
+                        .map((g) =>
+                          [
+                            g.guideNumber ? `G. ${g.guideNumber}` : 'Guía',
+                            g.baseDocument ? `Doc. ${g.baseDocument}` : '',
+                            `${formatNumber(g.totalUnits)} un.`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+                        )
+                        .join('  |  ')
+                    : [
+                        selectedTransfer.transferDate ? `Fecha: ${selectedTransfer.transferDate}` : '',
+                        selectedTransfer.originWarehouse
+                          ? `Origen ${selectedTransfer.originWarehouse}`
+                          : '',
+                        selectedTransfer.destinationStore
+                          ? `Local ${selectedTransfer.destinationStore}`
+                          : '',
+                        selectedTransfer.operator ? `Op. ${selectedTransfer.operator}` : '',
+                        selectedTransfer.status || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Productos listos para recepción'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -579,11 +700,19 @@ export function TransferCountModal({
                   <Badge tone="success">Precargada</Badge>
                 ) : null}
                 <Badge tone="brand">
-                  {formatNumber(selectedTransfer.items.length)} SKU ·{' '}
-                  {formatNumber(selectedTransfer.totalUnits)} un.
+                  {formatNumber(previewItems.length)} SKU ·{' '}
+                  {formatNumber(combinedTotalUnits)} un.
                 </Badge>
               </div>
             </div>
+
+            {sharedSkuCount > 0 ? (
+              <p className="rounded-xl bg-brand-soft/60 px-3 py-2 text-[11px] text-brand-strong dark:text-brand">
+                {sharedSkuCount} producto{sharedSkuCount === 1 ? '' : 's'} se repite
+                {sharedSkuCount === 1 ? '' : 'n'} en más de una guía: al escanear se completa
+                primero la primera guía hasta su cantidad esperada y el resto pasa a la siguiente.
+              </p>
+            ) : null}
 
             {newCatalogCount > 0 ? (
               <p className="flex items-center gap-1.5 rounded-xl bg-info-soft px-3 py-2 text-[11px] text-info">
@@ -643,13 +772,18 @@ export function TransferCountModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {selectedTransfer.items.map((item) => (
+                  {previewItems.map((item) => (
                     <tr key={item.code} className="bg-surface">
                       <td className="whitespace-nowrap px-2.5 py-2 font-mono text-[11px] font-semibold text-ink">
                         {item.code}
                       </td>
                       <td className="px-2.5 py-2 text-ink">
                         <p className="line-clamp-2 leading-snug">{item.description}</p>
+                        {usingCombined ? (
+                          <p className="mt-0.5 text-[10px] font-semibold text-brand-strong dark:text-brand">
+                            {item.guideTags.join(' + ')}
+                          </p>
+                        ) : null}
                         {item.lots.length > 0 ? (
                           <p className="mt-0.5 text-[10px] text-muted">
                             {item.lots

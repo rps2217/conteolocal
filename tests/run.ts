@@ -87,8 +87,11 @@ import {
   type ParsedStockTransfer,
 } from '../src/lib/stockTransferEmail';
 import {
+  allocateCountAcrossGuides,
   buildThermalCountTicketData,
+  createSnapshotFromTransfers,
   extractTransferHeaderFromSession,
+  formatGuideAllocationHint,
   resolveSessionTransferSnapshot,
 } from '../src/lib/thermalCountTicket';
 import {
@@ -2102,6 +2105,187 @@ async function runAsyncSuites(): Promise<void> {
     });
     assert.equal(regularTicket.title, 'CONTEO DE INVENTARIO');
     assert.equal(regularTicket.docType, 'inventario');
+  });
+
+  test('multi-guía: asigna SKUs únicos, llena en orden los compartidos, envía sobrante a la última guía y genera tickets 80mm separados', () => {
+    const g1 = {
+      guideNumber: '607672',
+      baseDocument: '606467',
+      transferDate: '29-12-2026',
+      originWarehouse: '080',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'En tránsito',
+      subject: 'Transferencia de Stock 606467',
+      messageId: 'm-1',
+      lines: [
+        { line: '0', code: '111111', description: 'SOLO GUIA 1', quantity: 4, lot: 'LA1', expiry: '30-12-2028' },
+        { line: '1', code: '222222', description: 'COMPARTIDO', quantity: 3, lot: 'LC1', expiry: '30-06-2029' },
+      ],
+      items: [
+        { code: '111111', description: 'SOLO GUIA 1', quantity: 4, lots: [] },
+        { code: '222222', description: 'COMPARTIDO', quantity: 3, lots: [] },
+      ],
+      totalUnits: 7,
+    };
+    const g2 = {
+      guideNumber: '607699',
+      baseDocument: '606490',
+      transferDate: '30-12-2026',
+      originWarehouse: '080',
+      destinationStore: '121',
+      operator: 'MPEREZ',
+      status: 'En tránsito',
+      subject: 'Transferencia de Stock 606490',
+      messageId: 'm-2',
+      lines: [
+        { line: '0', code: '222222', description: 'COMPARTIDO', quantity: 2, lot: 'LC2', expiry: '31-12-2029' },
+        { line: '1', code: '333333', description: 'SOLO GUIA 2', quantity: 5, lot: 'LB1', expiry: '30-09-2030' },
+      ],
+      items: [
+        { code: '222222', description: 'COMPARTIDO', quantity: 2, lots: [] },
+        { code: '333333', description: 'SOLO GUIA 2', quantity: 5, lots: [] },
+      ],
+      totalUnits: 7,
+    };
+
+    const snapshot = createSnapshotFromTransfers([g1, g2], {
+      shipment: '777003975508',
+      reference: '606467/606490',
+      codeToSku: { '111111': 'SKU-A' },
+    });
+    assert.equal(snapshot.guides?.length, 2);
+    assert.equal(snapshot.guides?.[0].expectedByCode['SKU-A'], 4);
+    assert.equal(snapshot.guides?.[1].guideNumber, '607699');
+
+    const rows: ReconciliationRow[] = [
+      {
+        sku: 'SKU-A',
+        name: 'SOLO GUIA 1',
+        barcode: '111111',
+        expected: 4,
+        movements: 0,
+        effectiveExpected: 4,
+        counted: 4,
+        diff: 0,
+        status: 'ok',
+        inSnapshot: true,
+        events: 1,
+        contributors: ['Ana'],
+        lastAt: 1000,
+      },
+      {
+        // Compartido: G1 espera 3, G2 espera 2 (total 5), pero se contaron 6 -> G1=3 (OK), G2=3 (+1 sobrante)
+        sku: '222222',
+        name: 'COMPARTIDO',
+        barcode: '222222',
+        expected: 5,
+        movements: 0,
+        effectiveExpected: 5,
+        counted: 6,
+        diff: 1,
+        status: 'sobrante',
+        inSnapshot: true,
+        events: 2,
+        contributors: ['Ana'],
+        lastAt: 1100,
+      },
+      {
+        sku: '333333',
+        name: 'SOLO GUIA 2',
+        barcode: '333333',
+        expected: 5,
+        movements: 0,
+        effectiveExpected: 5,
+        counted: 0,
+        diff: -5,
+        status: 'pendiente',
+        inSnapshot: true,
+        events: 0,
+        contributors: [],
+        lastAt: 0,
+      },
+      {
+        sku: 'NC-999',
+        name: 'HALLAZGO EXTRA',
+        barcode: '999999',
+        expected: 0,
+        movements: 0,
+        effectiveExpected: 0,
+        counted: 1,
+        diff: 1,
+        status: 'hallazgo',
+        inSnapshot: false,
+        events: 1,
+        contributors: ['Ana'],
+        lastAt: 1200,
+      },
+    ];
+
+    const alloc = allocateCountAcrossGuides(snapshot, rows);
+    assert.equal(alloc.guides.length, 2);
+    assert.equal(alloc.unassignedRows.length, 1);
+    assert.equal(alloc.unassignedRows[0].sku, 'NC-999');
+
+    // Guía 1: SKU-A (4/4 OK) + 222222 (3/3 OK) => 7/7
+    assert.equal(alloc.guides[0].expectedUnits, 7);
+    assert.equal(alloc.guides[0].countedUnits, 7);
+    assert.equal(alloc.guides[0].diffUnits, 0);
+    assert.equal(alloc.guides[0].okCount, 2);
+
+    // Guía 2: 222222 (3/2 sobrante +1) + 333333 (0/5 pendiente) => 3/7
+    assert.equal(alloc.guides[1].expectedUnits, 7);
+    assert.equal(alloc.guides[1].countedUnits, 3);
+    assert.equal(alloc.guides[1].diffUnits, -4);
+    assert.equal(alloc.guides[1].sobranteCount, 1);
+    assert.equal(alloc.guides[1].pendienteCount, 1);
+
+    // Suma asignada (7 + 3 = 10) == suma contada en guías (4 + 6 + 0 = 10)
+    assert.equal(alloc.guides[0].countedUnits + alloc.guides[1].countedUnits, 10);
+
+    // Etiqueta inline legible para SKU compartido
+    assert.equal(
+      formatGuideAllocationHint(alloc.bySku.get('222222')),
+      'G. 607672 OK · G. 607699 (3/2, +1)',
+    );
+
+    // Tickets 80mm individuales por guía
+    const multiSession: CountSession = {
+      ...session(),
+      id: 'ses-multi',
+      name: '2 Guías · 607672 + 607699',
+      status: 'closed',
+    };
+    const t1 = buildThermalCountTicketData({
+      session: multiSession,
+      rows,
+      snapshot,
+      selectedGuideId: snapshot.guides![0].id,
+      qtyMode: 'counted',
+    });
+    assert.equal(t1.headerLines[0].value, '607672');
+    assert.equal(t1.headerLines[1].value, '606467');
+    assert.equal(t1.headerLines[3].value, 'JCANSINO');
+    assert.equal(t1.items.length, 2);
+    assert.equal(t1.totalCounted, 7);
+    assert.equal(t1.items.find((i) => i.code === '222222')?.quantity, 3);
+    assert.equal(t1.items.find((i) => i.code === '222222')?.lot, 'LC1');
+
+    const t2 = buildThermalCountTicketData({
+      session: multiSession,
+      rows,
+      snapshot,
+      selectedGuideId: snapshot.guides![1].id,
+      qtyMode: 'counted',
+    });
+    assert.equal(t2.headerLines[0].value, '607699');
+    assert.equal(t2.headerLines[1].value, '606490');
+    assert.equal(t2.headerLines[3].value, 'MPEREZ');
+    assert.equal(t2.items.length, 2);
+    assert.equal(t2.totalCounted, 3);
+    assert.equal(t2.items.find((i) => i.code === '222222')?.quantity, 3);
+    assert.equal(t2.items.find((i) => i.code === '222222')?.diff, 1);
+    assert.equal(t2.items.find((i) => i.code === '222222')?.lot, 'LC2');
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

@@ -7,6 +7,7 @@ import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
 import {
   THERMAL_POS_80MM_CSS,
+  allocateCountAcrossGuides,
   buildThermalCountTicketData,
   detectThermalDocType,
   resolveSessionTransferSnapshot,
@@ -22,6 +23,7 @@ interface ThermalCountTicketModalProps {
   onClose: () => void;
   session: CountSession;
   rows: ReconciliationRow[];
+  initialGuideId?: string;
 }
 
 function diffBadgeText(status: string, expected: number, diff: number): string {
@@ -181,6 +183,7 @@ export function ThermalCountTicketModal({
   onClose,
   session,
   rows,
+  initialGuideId,
 }: ThermalCountTicketModalProps) {
   const state = useApp();
 
@@ -194,13 +197,18 @@ export function ThermalCountTicketModal({
     [session, state.preloadedTransfers, state.sessionTransferMeta],
   );
 
+  const isMultiGuide = Boolean(snapshot?.guides && snapshot.guides.length > 1);
+  const multiGuideAlloc = useMemo(() => {
+    if (!isMultiGuide || !snapshot) return null;
+    return allocateCountAcrossGuides(snapshot, rows);
+  }, [isMultiGuide, rows, snapshot]);
+
   const detectedType = useMemo(
     () => detectThermalDocType(session, snapshot),
     [session, snapshot],
   );
 
-  const hasGuideLines = Boolean(snapshot && snapshot.lines.length > 0);
-
+  const [selectedGuideId, setSelectedGuideId] = useState<string>('');
   const [docType, setDocType] = useState<ThermalTicketDocType>(detectedType);
   const [qtyMode, setQtyMode] = useState<ThermalTicketQtyMode>('counted');
   const [onlyDifferences, setOnlyDifferences] = useState(false);
@@ -216,7 +224,25 @@ export function ThermalCountTicketModal({
     setShowLotMeta(true);
     setShowCountSummary(true);
     setShowSignature(false);
-  }, [detectedType, open, session.id]);
+    if (snapshot?.guides && snapshot.guides.length > 1) {
+      const validInitial =
+        initialGuideId && snapshot.guides.some((g) => g.id === initialGuideId)
+          ? initialGuideId
+          : snapshot.guides[0].id;
+      setSelectedGuideId(validInitial);
+    } else {
+      setSelectedGuideId('');
+    }
+  }, [detectedType, initialGuideId, open, session.id, snapshot]);
+
+  const activeGuide = useMemo(() => {
+    if (!isMultiGuide || !snapshot?.guides) return null;
+    return snapshot.guides.find((g) => g.id === selectedGuideId) ?? snapshot.guides[0];
+  }, [isMultiGuide, selectedGuideId, snapshot]);
+
+  const hasGuideLines = Boolean(
+    activeGuide ? activeGuide.lines.length > 0 : snapshot && snapshot.lines.length > 0,
+  );
 
   const ticketData = useMemo(
     () =>
@@ -224,11 +250,12 @@ export function ThermalCountTicketModal({
         session,
         rows,
         snapshot,
+        selectedGuideId: isMultiGuide ? activeGuide?.id : undefined,
         docType,
         qtyMode,
         onlyDifferences,
       }),
-    [docType, onlyDifferences, qtyMode, rows, session, snapshot],
+    [activeGuide?.id, docType, isMultiGuide, onlyDifferences, qtyMode, rows, session, snapshot],
   );
 
   // Inyecta exactamente el @page y @media print de 80mm del script POS mientras este modal está abierto.
@@ -322,6 +349,43 @@ export function ThermalCountTicketModal({
         <div className="grid gap-4 lg:grid-cols-[minmax(0,250px)_1fr]">
           {/* Opciones compactas */}
           <div className="space-y-3.5">
+            {isMultiGuide && multiGuideAlloc ? (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
+                  Guía a imprimir
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {multiGuideAlloc.guides.map((item) => {
+                    const active = item.guide.id === activeGuide?.id;
+                    return (
+                      <button
+                        key={item.guide.id}
+                        type="button"
+                        onClick={() => setSelectedGuideId(item.guide.id)}
+                        className={cn(
+                          'rounded-xl border px-3 py-2 text-left transition',
+                          active
+                            ? 'border-brand/50 bg-brand-soft text-brand-strong dark:text-brand'
+                            : 'border-line bg-surface text-ink hover:bg-surface-2',
+                        )}
+                      >
+                        <p className="text-xs font-bold">
+                          {item.guide.guideNumber ? `Guía ${item.guide.guideNumber}` : 'Guía'}
+                          {item.guide.baseDocument ? ` · Doc. ${item.guide.baseDocument}` : ''}
+                        </p>
+                        <p className="tabular mt-0.5 text-[11px] opacity-80">
+                          {formatNumber(item.countedUnits)} / {formatNumber(item.expectedUnits)} un.
+                          {item.diffUnits === 0 && item.expectedUnits > 0
+                            ? ' · Cuadra'
+                            : ` · Dif. ${item.diffUnits > 0 ? `+${item.diffUnits}` : item.diffUnits}`}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
               <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
                 Encabezado del ticket

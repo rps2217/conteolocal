@@ -53,7 +53,7 @@ import {
   type ParsedStockTransfer,
 } from '../lib/stockTransferEmail';
 import {
-  createSnapshotFromTransfer,
+  createSnapshotFromTransfers,
   type SessionTransferSnapshot,
 } from '../lib/thermalCountTicket';
 import { buildDemoDataset } from '../lib/demo';
@@ -145,6 +145,8 @@ export interface CreateSessionInput {
 
 export interface CreateTransferSessionInput {
   transfer: ParsedStockTransfer;
+  /** Cuando se envían 2+ guías, se combinan en una sola sesión multi-guía. */
+  transfers?: ParsedStockTransfer[];
   mode: SessionMode;
   shipment?: string;
   reference?: string;
@@ -693,33 +695,41 @@ class AppStore {
 
   async createTransferSession(input: CreateTransferSessionInput): Promise<CountSession> {
     const { config, products, sessions } = this.state;
-    const { transfer } = input;
-    if (!transfer.items || transfer.items.length === 0) {
+    const guideList = (input.transfers && input.transfers.length > 0
+      ? input.transfers
+      : [input.transfer]
+    ).filter((g) => g.items && g.items.length > 0);
+
+    if (guideList.length === 0) {
       throw new Error('La transferencia no contiene productos válidos para contar.');
     }
 
     const index = buildCatalogIndex(products);
     const addedBySku = new Map<string, CatalogProduct>();
+    const codeToSku: Record<string, string> = {};
     const expected: Record<string, number> = {};
     let expectedTotal = 0;
 
-    for (const item of transfer.items) {
-      const cleanCode = normalizeCode(item.code).replace(/\s+/g, '');
-      if (!cleanCode || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
-      const found = findProductByCode(index, cleanCode);
-      const sku = found?.sku ?? cleanCode;
-      if (!found && !addedBySku.has(sku)) {
-        addedBySku.set(sku, {
-          sku,
-          name: item.description || `Producto ${sku}`,
-          barcodes: [cleanCode],
-          expectedQty: 0,
-          hasStock: false,
-          category: 'Transferencia de Stock',
-        });
+    for (const guide of guideList) {
+      for (const item of guide.items) {
+        const cleanCode = normalizeCode(item.code).replace(/\s+/g, '');
+        if (!cleanCode || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+        const found = findProductByCode(index, cleanCode);
+        const sku = found?.sku ?? cleanCode;
+        codeToSku[cleanCode] = sku;
+        if (!found && !addedBySku.has(sku)) {
+          addedBySku.set(sku, {
+            sku,
+            name: item.description || `Producto ${sku}`,
+            barcodes: [cleanCode],
+            expectedQty: 0,
+            hasStock: false,
+            category: 'Transferencia de Stock',
+          });
+        }
+        expected[sku] = (expected[sku] ?? 0) + item.quantity;
+        expectedTotal += item.quantity;
       }
-      expected[sku] = (expected[sku] ?? 0) + item.quantity;
-      expectedTotal += item.quantity;
     }
 
     if (expectedTotal <= 0 || Object.keys(expected).length === 0) {
@@ -732,22 +742,42 @@ class AppStore {
       this.set({ products: [...this.state.products, ...newProducts] });
     }
 
-    const guideTag = transfer.guideNumber ? `Guía ${transfer.guideNumber}` : '';
-    const docTag = transfer.baseDocument ? `Doc. ${transfer.baseDocument}` : '';
+    const first = guideList[0];
+    const isMulti = guideList.length > 1;
+    const guideNumbers = guideList.map((g) => g.guideNumber).filter(Boolean);
+    const docNumbers = guideList.map((g) => g.baseDocument).filter(Boolean);
+    const guideTag = guideNumbers.length > 0
+      ? isMulti
+        ? `Guías ${guideNumbers.join(' + ')}`
+        : `Guía ${guideNumbers[0]}`
+      : '';
+    const docTag = docNumbers.length > 0
+      ? isMulti
+        ? `Docs. ${docNumbers.join(' + ')}`
+        : `Doc. ${docNumbers[0]}`
+      : '';
     const refTag = input.reference?.trim() ? `Ref. ${input.reference.trim()}` : '';
     const shipTag = input.shipment?.trim() ? `Envío ${input.shipment.trim()}` : '';
 
     const now = Date.now();
-    const defaultName =
-      guideTag && docTag
+    const defaultName = isMulti
+      ? guideNumbers.length > 0
+        ? `${guideList.length} Guías · ${guideNumbers.join(' + ')}`
+        : `${guideList.length} Guías · ${shipTag || refTag || new Date(now).toLocaleDateString('es-CL')}`
+      : guideTag && docTag
         ? `${guideTag} · ${docTag}`
         : guideTag || docTag || refTag || shipTag || `Transferencia ${new Date(now).toLocaleDateString('es-CL')}`;
 
     const autoNotes = [
-      transfer.originWarehouse ? `Origen bodega: ${transfer.originWarehouse}` : '',
-      transfer.destinationStore ? `Destino: Local ${transfer.destinationStore}` : '',
-      transfer.transferDate ? `Fecha guía: ${transfer.transferDate}` : '',
-      transfer.operator ? `Operador bodega: ${transfer.operator}` : '',
+      isMulti
+        ? `Multi-guía (${guideList.length}): ${guideList
+            .map((g) => [g.guideNumber ? `G.${g.guideNumber}` : '', g.baseDocument ? `D.${g.baseDocument}` : ''].filter(Boolean).join('/') || 'Guía')
+            .join(', ')}`
+        : '',
+      first.originWarehouse ? `Origen bodega: ${first.originWarehouse}` : '',
+      first.destinationStore ? `Destino: Local ${first.destinationStore}` : '',
+      first.transferDate ? `Fecha guía: ${first.transferDate}` : '',
+      first.operator ? `Operador bodega: ${first.operator}` : '',
       shipTag,
       refTag,
       input.manifestNumber?.trim() ? `Manifiesto: ${input.manifestNumber.trim()}` : '',
@@ -766,7 +796,7 @@ class AppStore {
       status: 'open',
       location:
         input.location?.trim() ||
-        (transfer.destinationStore ? `Local ${transfer.destinationStore}` : ''),
+        (first.destinationStore ? `Local ${first.destinationStore}` : ''),
       notes: autoNotes.slice(0, 260),
       createdAt: now,
       createdBy: config.userName.trim() || 'Operador',
@@ -779,10 +809,11 @@ class AppStore {
 
     await this.persistSession(session);
 
-    const snapshot = createSnapshotFromTransfer(transfer, {
+    const snapshot = createSnapshotFromTransfers(guideList, {
       shipment: input.shipment?.trim() || undefined,
       reference: input.reference?.trim() || undefined,
       manifestNumber: input.manifestNumber?.trim() || undefined,
+      codeToSku,
     });
     const nextMetaEntries = Object.entries({
       ...this.state.sessionTransferMeta,

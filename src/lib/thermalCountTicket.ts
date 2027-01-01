@@ -6,6 +6,21 @@ import {
   type StockTransferLine,
 } from './stockTransferEmail';
 
+export interface SessionTransferGuide {
+  id: string;
+  guideNumber: string;
+  baseDocument: string;
+  transferDate: string;
+  originWarehouse: string;
+  destinationStore: string;
+  operator: string;
+  status: string;
+  lines: StockTransferLine[];
+  /** Cantidad esperada por SKU / código normalizado dentro de esta guía. */
+  expectedByCode: Record<string, number>;
+  expectedTotal: number;
+}
+
 export interface SessionTransferSnapshot {
   guideNumber: string;
   baseDocument: string;
@@ -18,7 +33,39 @@ export interface SessionTransferSnapshot {
   reference?: string;
   manifestNumber?: string;
   lines: StockTransferLine[];
+  /** Presente cuando la sesión agrupa 1 o más guías de transferencia (multi-guía si length >= 2). */
+  guides?: SessionTransferGuide[];
   savedAt: number;
+}
+
+export interface GuideAllocationRef {
+  guideId: string;
+  guideNumber: string;
+  baseDocument: string;
+  expected: number;
+  allocated: number;
+  diff: number;
+  status: ReconStatus;
+}
+
+export interface GuideAllocationSummary {
+  guide: SessionTransferGuide;
+  rows: ReconciliationRow[];
+  expectedUnits: number;
+  countedUnits: number;
+  diffUnits: number;
+  expectedSkus: number;
+  okCount: number;
+  faltanteCount: number;
+  sobranteCount: number;
+  pendienteCount: number;
+  coverage: number;
+}
+
+export interface MultiGuideAllocationResult {
+  guides: GuideAllocationSummary[];
+  bySku: Map<string, GuideAllocationRef[]>;
+  unassignedRows: ReconciliationRow[];
 }
 
 export type ThermalTicketDocType = 'guia' | 'factura' | 'inventario';
@@ -229,11 +276,34 @@ export const THERMAL_POS_80MM_CSS = `
   }
 `;
 
-export function createSnapshotFromTransfer(
+function normalizeLookupKey(raw: string | undefined): string {
+  return normalizeCode(raw ?? '').replace(/\s+/g, '');
+}
+
+function buildTransferGuideRecord(
   transfer: ParsedStockTransfer,
-  extras?: { shipment?: string; reference?: string; manifestNumber?: string },
-): SessionTransferSnapshot {
+  idx: number,
+  codeToSku?: Record<string, string>,
+): SessionTransferGuide {
+  const expectedByCode: Record<string, number> = {};
+  let expectedTotal = 0;
+
+  for (const item of transfer.items ?? []) {
+    const cleanCode = normalizeLookupKey(item.code);
+    if (!cleanCode || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+    const mapped = codeToSku?.[cleanCode];
+    const key = mapped ? normalizeLookupKey(mapped) : cleanCode;
+    expectedByCode[key] = (expectedByCode[key] ?? 0) + item.quantity;
+    expectedTotal += item.quantity;
+  }
+
+  const baseId =
+    [transfer.guideNumber, transfer.baseDocument].filter(Boolean).join('-') ||
+    transfer.messageId ||
+    `guide-${idx + 1}`;
+
   return {
+    id: `${baseId}-${idx}`,
     guideNumber: transfer.guideNumber || '',
     baseDocument: transfer.baseDocument || '',
     transferDate: transfer.transferDate || '',
@@ -241,12 +311,192 @@ export function createSnapshotFromTransfer(
     destinationStore: transfer.destinationStore || '',
     operator: transfer.operator || '',
     status: transfer.status || '',
+    lines: (transfer.lines ?? []).map((line) => ({ ...line })),
+    expectedByCode,
+    expectedTotal,
+  };
+}
+
+export function createSnapshotFromTransfers(
+  transfers: ParsedStockTransfer[],
+  extras?: {
+    shipment?: string;
+    reference?: string;
+    manifestNumber?: string;
+    codeToSku?: Record<string, string>;
+  },
+): SessionTransferSnapshot {
+  const list = transfers.length > 0 ? transfers : [];
+  const first = list[0];
+  const guides = list.map((transfer, idx) =>
+    buildTransferGuideRecord(transfer, idx, extras?.codeToSku),
+  );
+  const isMulti = guides.length > 1;
+
+  return {
+    guideNumber: isMulti
+      ? guides.map((g) => g.guideNumber).filter(Boolean).join(' + ')
+      : first?.guideNumber || '',
+    baseDocument: isMulti
+      ? guides.map((g) => g.baseDocument).filter(Boolean).join(' + ')
+      : first?.baseDocument || '',
+    transferDate: first?.transferDate || '',
+    originWarehouse: first?.originWarehouse || '',
+    destinationStore: first?.destinationStore || '',
+    operator: first?.operator || '',
+    status: first?.status || '',
     ...(extras?.shipment ? { shipment: extras.shipment } : {}),
     ...(extras?.reference ? { reference: extras.reference } : {}),
     ...(extras?.manifestNumber ? { manifestNumber: extras.manifestNumber } : {}),
-    lines: (transfer.lines ?? []).map((line) => ({ ...line })),
+    lines: list.flatMap((t) => (t.lines ?? []).map((line) => ({ ...line }))),
+    guides,
     savedAt: Date.now(),
   };
+}
+
+export function createSnapshotFromTransfer(
+  transfer: ParsedStockTransfer,
+  extras?: {
+    shipment?: string;
+    reference?: string;
+    manifestNumber?: string;
+    codeToSku?: Record<string, string>;
+  },
+): SessionTransferSnapshot {
+  return createSnapshotFromTransfers([transfer], extras);
+}
+
+/**
+ * Reparte de forma determinista y exacta lo contado entre 2+ guías de una misma sesión.
+ * - SKU exclusivo de 1 guía: 100 % va a esa guía.
+ * - SKU compartido entre varias guías: llena cada guía en orden hasta su esperado
+ *   (fill-to-expected) y el sobrante (si existe) se asigna a la última guía que lo contiene,
+ *   de modo que la suma repartida siempre coincide con el conteo físico exacto.
+ * - SKU que no pertenece a ninguna guía: va a `unassignedRows` (hallazgos).
+ */
+export function allocateCountAcrossGuides(
+  snapshot: SessionTransferSnapshot,
+  rows: ReconciliationRow[],
+): MultiGuideAllocationResult {
+  const guideList = snapshot.guides ?? [];
+  const rowsByGuide = new Map<string, ReconciliationRow[]>(guideList.map((g) => [g.id, []]));
+  const bySku = new Map<string, GuideAllocationRef[]>();
+  const unassignedRows: ReconciliationRow[] = [];
+
+  for (const row of rows) {
+    const skuKey = normalizeLookupKey(row.sku);
+    const barcodeKey = normalizeLookupKey(row.barcode);
+
+    const matches: Array<{ guide: SessionTransferGuide; expected: number }> = [];
+    for (const guide of guideList) {
+      const exp =
+        (skuKey ? guide.expectedByCode[skuKey] : undefined) ??
+        (barcodeKey && barcodeKey !== skuKey ? guide.expectedByCode[barcodeKey] : undefined) ??
+        0;
+      if (exp > 0) {
+        matches.push({ guide, expected: exp });
+      }
+    }
+
+    if (matches.length === 0) {
+      unassignedRows.push(row);
+      continue;
+    }
+
+    let remaining = Math.max(0, row.counted);
+    const refs: GuideAllocationRef[] = [];
+
+    for (let i = 0; i < matches.length; i += 1) {
+      const { guide, expected } = matches[i];
+      const isLast = i === matches.length - 1;
+      const allocated = isLast ? remaining : Math.min(remaining, expected);
+      remaining -= allocated;
+
+      const diff = allocated - expected;
+      const status: ReconStatus =
+        allocated === 0 && expected > 0
+          ? 'pendiente'
+          : diff === 0
+            ? 'ok'
+            : diff < 0
+              ? 'faltante'
+              : 'sobrante';
+
+      const scopedRow: ReconciliationRow = {
+        ...row,
+        expected,
+        movements: 0,
+        effectiveExpected: expected,
+        counted: allocated,
+        diff,
+        status,
+        inSnapshot: true,
+      };
+
+      rowsByGuide.get(guide.id)!.push(scopedRow);
+      refs.push({
+        guideId: guide.id,
+        guideNumber: guide.guideNumber,
+        baseDocument: guide.baseDocument,
+        expected,
+        allocated,
+        diff,
+        status,
+      });
+    }
+
+    bySku.set(row.sku, refs);
+  }
+
+  const guides: GuideAllocationSummary[] = guideList.map((guide) => {
+    const guideRows = rowsByGuide.get(guide.id) ?? [];
+    let expectedUnits = 0;
+    let countedUnits = 0;
+    let okCount = 0;
+    let faltanteCount = 0;
+    let sobranteCount = 0;
+    let pendienteCount = 0;
+
+    for (const r of guideRows) {
+      expectedUnits += r.effectiveExpected;
+      countedUnits += r.counted;
+      if (r.status === 'ok') okCount += 1;
+      else if (r.status === 'faltante') faltanteCount += 1;
+      else if (r.status === 'sobrante') sobranteCount += 1;
+      else if (r.status === 'pendiente') pendienteCount += 1;
+    }
+
+    const expectedSkus = guideRows.length;
+    const coverage = expectedSkus > 0 ? (expectedSkus - pendienteCount) / expectedSkus : 0;
+
+    return {
+      guide,
+      rows: guideRows,
+      expectedUnits,
+      countedUnits,
+      diffUnits: countedUnits - expectedUnits,
+      expectedSkus,
+      okCount,
+      faltanteCount,
+      sobranteCount,
+      pendienteCount,
+      coverage,
+    };
+  });
+
+  return { guides, bySku, unassignedRows };
+}
+
+export function formatGuideAllocationHint(refs: GuideAllocationRef[] | undefined): string {
+  if (!refs || refs.length === 0) return '';
+  return refs
+    .map((ref) => {
+      const tag = ref.guideNumber ? `G. ${ref.guideNumber}` : ref.baseDocument ? `Doc. ${ref.baseDocument}` : 'Guía';
+      if (ref.status === 'ok') return `${tag} OK`;
+      if (ref.status === 'sobrante') return `${tag} (${ref.allocated}/${ref.expected}, +${ref.diff})`;
+      return `${tag} (${ref.allocated}/${ref.expected})`;
+    })
+    .join(' · ');
 }
 
 function pickMatch(text: string, regex: RegExp): string {
@@ -354,13 +604,30 @@ export function buildThermalCountTicketData(options: {
   session: CountSession;
   rows: ReconciliationRow[];
   snapshot: SessionTransferSnapshot | null;
+  selectedGuideId?: string;
   docType?: ThermalTicketDocType;
   qtyMode?: ThermalTicketQtyMode;
   onlyDifferences?: boolean;
 }): ThermalTicketData {
-  const { session, rows, snapshot } = options;
+  const { session, snapshot } = options;
+  const isMultiGuide = Boolean(snapshot?.guides && snapshot.guides.length > 1);
+  const selectedGuide =
+    isMultiGuide && snapshot?.guides
+      ? snapshot.guides.find((g) => g.id === options.selectedGuideId) ?? snapshot.guides[0]
+      : null;
+
+  const effectiveRows =
+    selectedGuide && snapshot
+      ? allocateCountAcrossGuides(snapshot, options.rows).guides.find(
+          (g) => g.guide.id === selectedGuide.id,
+        )?.rows ?? []
+      : options.rows;
+
+  const activeHeader = selectedGuide ?? snapshot;
+  const activeLines = selectedGuide ? selectedGuide.lines : snapshot?.lines ?? [];
+
   const docType = options.docType ?? detectThermalDocType(session, snapshot);
-  const hasGuideLines = Boolean(snapshot && snapshot.lines.length > 0);
+  const hasGuideLines = activeLines.length > 0;
   const qtyMode: ThermalTicketQtyMode =
     options.qtyMode === 'guide' && hasGuideLines ? 'guide' : 'counted';
 
@@ -376,18 +643,18 @@ export function buildThermalCountTicketData(options: {
 
   if (docType === 'guia') {
     headerLines.push(
-      { label: 'N° Guía', value: snapshot?.guideNumber || 'N/A' },
-      { label: 'Doc. Base', value: snapshot?.baseDocument || 'N/A' },
-      { label: 'Fecha', value: snapshot?.transferDate || dateFallback },
-      { label: 'Op. Bodega', value: snapshot?.operator || 'N/A' },
+      { label: 'N° Guía', value: activeHeader?.guideNumber || 'N/A' },
+      { label: 'Doc. Base', value: activeHeader?.baseDocument || 'N/A' },
+      { label: 'Fecha', value: activeHeader?.transferDate || dateFallback },
+      { label: 'Op. Bodega', value: activeHeader?.operator || 'N/A' },
     );
   } else if (docType === 'factura') {
     headerLines.push(
       {
         label: 'N° Folio',
-        value: snapshot?.guideNumber || snapshot?.baseDocument || session.code || 'N/A',
+        value: activeHeader?.guideNumber || activeHeader?.baseDocument || session.code || 'N/A',
       },
-      { label: 'Fecha', value: snapshot?.transferDate || dateFallback },
+      { label: 'Fecha', value: activeHeader?.transferDate || dateFallback },
     );
   } else {
     headerLines.push(
@@ -406,25 +673,23 @@ export function buildThermalCountTicketData(options: {
   // Índice rápido de líneas originales de la guía por código normalizado
   const linesByCode = new Map<string, StockTransferLine[]>();
   const lineOrderByCode = new Map<string, number>();
-  if (snapshot?.lines) {
-    snapshot.lines.forEach((line, idx) => {
-      const code = normalizeCode(line.code).replace(/\s+/g, '');
-      if (!code) return;
-      const list = linesByCode.get(code);
-      if (list) list.push(line);
-      else {
-        linesByCode.set(code, [line]);
-        lineOrderByCode.set(code, idx);
-      }
-    });
-  }
+  activeLines.forEach((line, idx) => {
+    const code = normalizeCode(line.code).replace(/\s+/g, '');
+    if (!code) return;
+    const list = linesByCode.get(code);
+    if (list) list.push(line);
+    else {
+      linesByCode.set(code, [line]);
+      lineOrderByCode.set(code, idx);
+    }
+  });
 
   const items: ThermalTicketItem[] = [];
   let totalExpected = 0;
   let totalCounted = 0;
 
-  if (qtyMode === 'guide' && snapshot && snapshot.lines.length > 0) {
-    snapshot.lines.forEach((line, idx) => {
+  if (qtyMode === 'guide' && activeLines.length > 0) {
+    activeLines.forEach((line, idx) => {
       const code = normalizeCode(line.code).replace(/\s+/g, '');
       totalExpected += line.quantity;
       totalCounted += line.quantity;
@@ -444,7 +709,7 @@ export function buildThermalCountTicketData(options: {
       });
     });
   } else {
-    const orderedRows = [...rows].sort((a, b) => {
+    const orderedRows = [...effectiveRows].sort((a, b) => {
       const keyA = normalizeCode(a.barcode || a.sku).replace(/\s+/g, '');
       const keyB = normalizeCode(b.barcode || b.sku).replace(/\s+/g, '');
       const skuA = normalizeCode(a.sku).replace(/\s+/g, '');
