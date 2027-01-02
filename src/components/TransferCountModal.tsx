@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
@@ -406,14 +407,31 @@ export function TransferCountModal({
               <Barcode className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brand" />
               <input
                 ref={inputRef}
+                type="text"
+                inputMode="numeric"
+                enterKeyHint="search"
                 value={scanInput}
                 onChange={(event) => setScanInput(event.target.value)}
                 placeholder="Etiqueta Correos (26 dígitos), envío o referencia…"
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                className="h-11 w-full rounded-xl border border-line bg-surface pl-9 pr-3 font-mono text-sm text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-[#525260] dark:bg-[#101013]"
+                className="h-11 w-full rounded-xl border border-line bg-surface pl-9 pr-9 font-mono text-sm text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-[#525260] dark:bg-[#101013]"
               />
+              {scanInput ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanInput('');
+                    inputRef.current?.focus();
+                  }}
+                  aria-label="Limpiar código ingresado"
+                  title="Limpiar"
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : null}
             </div>
             <Button
               type="button"
