@@ -12,11 +12,11 @@
  *
  * Hojas que crea automáticamente:
  *   CONTEO_SESIONES, CONTEO_LECTURAS, CONTEO_MOVIMIENTOS,
- *   CONTEO_RESULTADOS y _CONTEOPRO_META
+ *   CONTEO_RESULTADOS, CONTEO_BULTOS y _CONTEOPRO_META
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.2.0';
+var APP_VERSION = '1.6.3';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -25,6 +25,8 @@ var SHEETS = {
   events: 'CONTEO_LECTURAS',
   movements: 'CONTEO_MOVIMIENTOS',
   results: 'CONTEO_RESULTADOS',
+  packages: 'CONTEO_BULTOS',
+  manifests: 'CONTEO_MANIFIESTOS',
   meta: '_CONTEOPRO_META',
 };
 
@@ -47,6 +49,16 @@ var HEADERS = {
     'archivedAt', 'sessionId', 'code', 'sessionName', 'location', 'closedAt',
     'sku', 'name', 'barcode', 'expected', 'movements', 'effectiveExpected',
     'counted', 'diff', 'status', 'contributors',
+  ],
+  packages: [
+    'id', 'timestamp', 'fecha', 'dia', 'hora', 'codigo', 'deletedAt', 'rev',
+    'encaminamiento', 'envio', 'bulto', 'contenedor', 'orden',
+  ],
+  manifests: [
+    'id', 'manifestNumber', 'manifestDate', 'account', 'communeOrigin',
+    'rowNumber', 'product', 'recipient', 'commune', 'reference',
+    'shipment', 'expectedPackages', 'source', 'gmailMessageId',
+    'importedAt', 'deletedAt', 'rev',
   ],
   meta: ['key', 'value'],
 };
@@ -200,6 +212,8 @@ function handle_(action, params, body) {
           serverTime: Date.now(),
           tokenRequired: tokenRequired,
           supportsCatalogUpload: true,
+          supportsPackages: true,
+          supportsManifests: true,
         });
 
       case 'sheets':
@@ -629,7 +643,7 @@ function parseBarcodeList_(raw) {
 
 function pull_(spreadsheet, sinceRev) {
   var since = Number(sinceRev) || 0;
-  var sessions = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt', 'transferMeta'])
+  var sessions = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt'])
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(sessionFromRow_);
   var events = readTable_(spreadsheet, SHEETS.events, [])
@@ -638,20 +652,33 @@ function pull_(spreadsheet, sinceRev) {
   var movements = readTable_(spreadsheet, SHEETS.movements, [])
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(movementFromRow_);
+  var packages = readTable_(spreadsheet, SHEETS.packages, [])
+    .filter(function (row) { return toNumber_(row.rev) > since; })
+    .map(packageFromRow_);
+  var manifests = readTable_(spreadsheet, SHEETS.manifests, [])
+    .filter(function (row) { return toNumber_(row.rev) > since; })
+    .map(manifestFromRow_);
 
-  return {
+  var manifestSenders = parseManifestSendersMeta_(getMeta_(spreadsheet, 'manifestSenders'));
+  var payload = {
     ok: true,
     rev: getRev_(),
     sessions: sessions,
     events: events,
     movements: movements,
+    packages: packages,
+    manifests: manifests,
   };
+  if (manifestSenders.length) {
+    payload.manifestSenders = manifestSenders;
+  }
+  return payload;
 }
 
 function findSessionByCode_(spreadsheet, code) {
   var wanted = String(code || '').trim().toUpperCase();
   if (!wanted) return null;
-  var rows = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt', 'transferMeta']);
+  var rows = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt']);
   for (var i = 0; i < rows.length; i += 1) {
     if (String(rows[i].code || '').trim().toUpperCase() === wanted) {
       return sessionFromRow_(rows[i]);
@@ -667,16 +694,30 @@ function push_(spreadsheet, body) {
     var sessions = Array.isArray(body.sessions) ? body.sessions : [];
     var counts = Array.isArray(body.counts) ? body.counts : [];
     var movements = Array.isArray(body.movements) ? body.movements : [];
+    var packages = Array.isArray(body.packages) ? body.packages : [];
+    var manifests = Array.isArray(body.manifests) ? body.manifests : [];
 
-    var acked = { sessions: [], counts: [], movements: [] };
+    var acked = { sessions: [], counts: [], movements: [], packages: [], manifests: [] };
     var rev = getRev_();
     var sessionsSheet = ensureSheet_(spreadsheet, SHEETS.sessions, HEADERS.sessions);
     var eventsSheet = ensureSheet_(spreadsheet, SHEETS.events, HEADERS.events);
     var movementsSheet = ensureSheet_(spreadsheet, SHEETS.movements, HEADERS.movements);
+    var packagesSheet = packages.length
+      ? ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages)
+      : spreadsheet.getSheetByName(SHEETS.packages);
+    var manifestsSheet = manifests.length
+      ? ensureSheet_(spreadsheet, SHEETS.manifests, HEADERS.manifests)
+      : spreadsheet.getSheetByName(SHEETS.manifests);
 
     var existingSessions = indexRows_(readTable_(spreadsheet, SHEETS.sessions, []), 'id');
     var existingEvents = indexRows_(readTable_(spreadsheet, SHEETS.events, []), 'id');
     var existingMovements = indexRows_(readTable_(spreadsheet, SHEETS.movements, []), 'id');
+    var existingPackages = packages.length
+      ? indexRows_(readTable_(spreadsheet, SHEETS.packages, []), 'id')
+      : {};
+    var existingManifests = manifests.length
+      ? indexRows_(readTable_(spreadsheet, SHEETS.manifests, []), 'id')
+      : {};
 
     for (var s = 0; s < sessions.length; s += 1) {
       var session = sessions[s];
@@ -690,7 +731,7 @@ function push_(spreadsheet, body) {
         continue;
       }
       rev += 1;
-      var sessionRow = sessionToRow_(session, rev, current ? current.transferMeta : '');
+      var sessionRow = sessionToRow_(session, rev);
       writeRow_(sessionsSheet, HEADERS.sessions, current ? toNumber_(current.__row) : 0, sessionRow);
       acked.sessions.push(sessionId);
     }
@@ -719,6 +760,134 @@ function push_(spreadsheet, body) {
       writeRow_(movementsSheet, HEADERS.movements, 0, movementToRow_(movement, rev));
       existingMovements[movementId] = true;
       acked.movements.push(movementId);
+    }
+
+    var tz = spreadsheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'UTC';
+    var newPackageRows = [];
+    for (var p = 0; p < packages.length; p += 1) {
+      var pkg = packages[p];
+      var pkgId = String(pkg.id || '').trim();
+      if (!pkgId) continue;
+      var currentPkg = existingPackages[pkgId];
+      var incomingDeletedAt = pkg.deletedAt ? toNumber_(pkg.deletedAt) : 0;
+      var existingDeletedAt = currentPkg && currentPkg.deletedAt ? toNumber_(currentPkg.deletedAt) : 0;
+      var parsedIncoming = parsePackageBarcode_(pkg.barcode);
+      var incomingCodigo = String(parsedIncoming.formatted || pkg.barcode || '').trim();
+      var incomingContenedor = normalizeContainerCode_(
+        pkg.containerCode || pkg.contenedor || parsedIncoming.containerCode || '',
+      );
+      var incomingOrden = normalizeOrderNumber_(
+        pkg.orderNumber || pkg.orden || parsedIncoming.orderNumber || '',
+      );
+      var existingCodigo = currentPkg ? String(currentPkg.codigo || currentPkg.barcode || '').trim() : '';
+      var existingContenedor = currentPkg
+        ? normalizeContainerCode_(currentPkg.contenedor || currentPkg.containerCode || '')
+        : '';
+      var existingOrden = currentPkg
+        ? normalizeOrderNumber_(currentPkg.orden || currentPkg.orderNumber || '')
+        : '';
+      var metadataChanged = Boolean(
+        currentPkg &&
+          (existingContenedor !== incomingContenedor ||
+            existingOrden !== incomingOrden ||
+            existingCodigo !== incomingCodigo),
+      );
+      if (
+        currentPkg &&
+        (!incomingDeletedAt || existingDeletedAt >= incomingDeletedAt) &&
+        !metadataChanged
+      ) {
+        acked.packages.push(pkgId);
+        continue;
+      }
+      rev += 1;
+      var pkgRow = packageToRow_(pkg, rev, tz);
+      if (currentPkg) {
+        writeRow_(packagesSheet, HEADERS.packages, toNumber_(currentPkg.__row), pkgRow);
+        existingPackages[pkgId] = {
+          __row: currentPkg.__row,
+          deletedAt: incomingDeletedAt,
+          codigo: incomingCodigo,
+          contenedor: incomingContenedor,
+          orden: incomingOrden,
+        };
+      } else {
+        newPackageRows.push(pkgRow);
+        existingPackages[pkgId] = {
+          __row: 0,
+          deletedAt: incomingDeletedAt,
+          codigo: incomingCodigo,
+          contenedor: incomingContenedor,
+          orden: incomingOrden,
+        };
+      }
+      acked.packages.push(pkgId);
+    }
+    if (newPackageRows.length) {
+      appendRows_(packagesSheet, HEADERS.packages, newPackageRows);
+    }
+
+    var newManifestRows = [];
+    for (var mf = 0; mf < manifests.length; mf += 1) {
+      var manifest = manifests[mf];
+      var mfId = String(manifest.id || '').trim();
+      if (!mfId) continue;
+      var currentMf = existingManifests[mfId];
+      var mfDeletedAt = manifest.deletedAt ? toNumber_(manifest.deletedAt) : 0;
+      var existingMfDeletedAt = currentMf && currentMf.deletedAt ? toNumber_(currentMf.deletedAt) : 0;
+      var mfChanged = Boolean(
+        currentMf &&
+          ((existingMfDeletedAt > 0 && !mfDeletedAt) ||
+            toNumber_(currentMf.expectedPackages) !== toNumber_(manifest.expectedPackages) ||
+            String(currentMf.recipient || '') !== String(manifest.recipient || '') ||
+            String(currentMf.reference || '') !== String(manifest.reference || '')),
+      );
+      if (
+        currentMf &&
+        (!mfDeletedAt || existingMfDeletedAt >= mfDeletedAt) &&
+        !mfChanged
+      ) {
+        acked.manifests.push(mfId);
+        continue;
+      }
+      rev += 1;
+      var mfRow = manifestToRow_(manifest, rev);
+      if (currentMf) {
+        writeRow_(manifestsSheet, HEADERS.manifests, toNumber_(currentMf.__row), mfRow);
+        existingManifests[mfId] = {
+          __row: currentMf.__row,
+          deletedAt: mfDeletedAt,
+          expectedPackages: manifest.expectedPackages,
+          recipient: manifest.recipient,
+          reference: manifest.reference,
+        };
+      } else {
+        newManifestRows.push(mfRow);
+        existingManifests[mfId] = {
+          __row: 0,
+          deletedAt: mfDeletedAt,
+          expectedPackages: manifest.expectedPackages,
+          recipient: manifest.recipient,
+          reference: manifest.reference,
+        };
+      }
+      acked.manifests.push(mfId);
+    }
+    if (newManifestRows.length) {
+      appendRows_(manifestsSheet, HEADERS.manifests, newManifestRows);
+    }
+
+    if (Array.isArray(body.manifestSenders)) {
+      var incomingSenders = parseManifestSendersMeta_(body.manifestSenders);
+      var existingSendersJson = JSON.stringify(
+        parseManifestSendersMeta_(getMeta_(spreadsheet, 'manifestSenders')),
+      );
+      var nextSendersJson = JSON.stringify(incomingSenders);
+      if (incomingSenders.length && existingSendersJson !== nextSendersJson) {
+        setMeta_(spreadsheet, 'manifestSenders', nextSendersJson);
+        rev += 1;
+      }
+      acked.manifestSenders = true;
     }
 
     setRev_(rev);
@@ -766,6 +935,8 @@ function ensureAllSheets_(spreadsheet) {
   ensureSheet_(spreadsheet, SHEETS.events, HEADERS.events);
   ensureSheet_(spreadsheet, SHEETS.movements, HEADERS.movements);
   ensureSheet_(spreadsheet, SHEETS.results, HEADERS.results);
+  ensureSheet_(spreadsheet, SHEETS.packages, HEADERS.packages);
+  ensureSheet_(spreadsheet, SHEETS.manifests, HEADERS.manifests);
   ensureSheet_(spreadsheet, SHEETS.meta, HEADERS.meta);
 }
 
@@ -837,26 +1008,18 @@ function appendRows_(sheet, headers, rows) {
 /* Conversión de filas                                                 */
 /* ------------------------------------------------------------------ */
 
-function serializeTransferMeta_(value, fallbackRaw) {
-  var fallback = typeof fallbackRaw === 'string' && fallbackRaw.trim() ? fallbackRaw.trim() : '';
-  var serialized = '';
-  if (value && typeof value === 'object') {
-    try { serialized = JSON.stringify(value); } catch (ignored) { serialized = ''; }
-  } else if (typeof value === 'string' && value.trim()) {
+function sessionToRow_(session, rev) {
+  var rawMeta = '';
+  if (session.transferMeta) {
     try {
-      var parsed = JSON.parse(value);
-      if (parsed && typeof parsed === 'object') serialized = JSON.stringify(parsed);
+      rawMeta = typeof session.transferMeta === 'string'
+        ? session.transferMeta
+        : JSON.stringify(session.transferMeta);
+      if (rawMeta.length > 45000) rawMeta = '';
     } catch (ignored) {
-      serialized = '';
+      rawMeta = '';
     }
   }
-  // Google Sheets limita cada celda a 50.000 caracteres.
-  if (serialized && serialized.length <= 49000) return serialized;
-  if (fallback && fallback.length <= 49000) return fallback;
-  return '';
-}
-
-function sessionToRow_(session, rev, existingTransferMeta) {
   return [
     sanitizeCell_(session.id),
     sanitizeCell_(session.code),
@@ -875,7 +1038,7 @@ function sessionToRow_(session, rev, existingTransferMeta) {
     session.hasTheoretical ? 'true' : 'false',
     sanitizeCell_(session.scopeLabel),
     rev,
-    serializeTransferMeta_(session.transferMeta, existingTransferMeta),
+    rawMeta ? sanitizeCell_(rawMeta) : '',
   ];
 }
 
@@ -892,11 +1055,13 @@ function sessionFromRow_(row) {
   if (typeof rawMeta === 'string' && rawMeta.trim()) {
     try {
       var parsedMeta = JSON.parse(rawMeta);
-      if (parsedMeta && typeof parsedMeta === 'object') transferMeta = parsedMeta;
+      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+        transferMeta = parsedMeta;
+      }
     } catch (ignored) {
       transferMeta = undefined;
     }
-  } else if (rawMeta && typeof rawMeta === 'object') {
+  } else if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
     transferMeta = rawMeta;
   }
   var expectedTotal = toNumber_(row.expectedTotal);
@@ -994,6 +1159,222 @@ function movementFromRow_(row) {
   };
 }
 
+var WEEKDAYS_ES_ = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+function isValidSscc18_(digits) {
+  if (!/^\d{18}$/.test(digits)) return false;
+  var sum = 0;
+  for (var i = 0; i < 17; i += 1) {
+    var d = Number(digits.charAt(16 - i));
+    sum += d * (i % 2 === 0 ? 3 : 1);
+  }
+  var check = (10 - (sum % 10)) % 10;
+  return check === Number(digits.charAt(17));
+}
+
+function normalizeContainerCode_(raw) {
+  var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
+  if (!clean) return '';
+  var gs1 = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (gs1) return '00' + gs1[1];
+  if (isValidSscc18_(clean)) return '00' + clean;
+  return '';
+}
+
+function normalizeOrderNumber_(raw) {
+  var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
+  if (/^\d{5,7}$/.test(clean)) return clean;
+  return '';
+}
+
+function parsePackageBarcode_(raw) {
+  var clean = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.indexOf(']C1') === 0) clean = clean.slice(3).trim();
+  var seg = clean.match(/^(\d{11})[\s+\-/]+(\d{12})[\s+\-/]+(\d{3})$/);
+  if (seg) {
+    return {
+      formatted: seg[1] + ' + ' + seg[2] + ' + ' + seg[3],
+      routing: seg[1],
+      shipment: seg[2],
+      packageNumber: seg[3],
+      containerCode: '',
+      orderNumber: '',
+    };
+  }
+  var compact = clean.match(/^(\d{11})(\d{12})(\d{3})$/);
+  if (compact) {
+    return {
+      formatted: compact[1] + ' + ' + compact[2] + ' + ' + compact[3],
+      routing: compact[1],
+      shipment: compact[2],
+      packageNumber: compact[3],
+      containerCode: '',
+      orderNumber: '',
+    };
+  }
+  var gs1 = clean.match(/^\(?00\)?[\s-]*(\d{18})$/);
+  if (gs1) {
+    return {
+      formatted: '(00) ' + gs1[1],
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '00' + gs1[1],
+      orderNumber: '',
+    };
+  }
+  if (isValidSscc18_(clean)) {
+    return {
+      formatted: '(00) ' + clean,
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '00' + clean,
+      orderNumber: '',
+    };
+  }
+  if (/^\d{5,7}$/.test(clean)) {
+    return {
+      formatted: clean,
+      routing: '',
+      shipment: '',
+      packageNumber: '',
+      containerCode: '',
+      orderNumber: clean,
+    };
+  }
+  return {
+    formatted: clean,
+    routing: '',
+    shipment: '',
+    packageNumber: '',
+    containerCode: '',
+    orderNumber: '',
+  };
+}
+
+function packageToRow_(pkg, rev, tz) {
+  var ts = toNumber_(pkg.createdAt) || Date.now();
+  var dateObj = new Date(ts);
+  var fecha = String(pkg.dateLabel || '').trim() || Utilities.formatDate(dateObj, tz, 'yyyy-MM-dd');
+  var hora = String(pkg.timeLabel || '').trim() || Utilities.formatDate(dateObj, tz, 'HH:mm:ss');
+  var dia = String(pkg.dayLabel || '').trim();
+  if (!dia) {
+    var dow = Number(Utilities.formatDate(dateObj, tz, 'u')) % 7;
+    dia = WEEKDAYS_ES_[dow] || 'Día';
+  }
+  var parsed = parsePackageBarcode_(pkg.barcode);
+  var routing = String(pkg.routing || parsed.routing || '').trim();
+  var shipment = String(pkg.shipment || parsed.shipment || '').trim();
+  var packageNumber = String(pkg.packageNumber || parsed.packageNumber || '').trim();
+  var contenedor = normalizeContainerCode_(
+    pkg.containerCode || pkg.contenedor || parsed.containerCode || '',
+  );
+  var orden = normalizeOrderNumber_(
+    pkg.orderNumber || pkg.orden || parsed.orderNumber || '',
+  );
+  var codigo = parsed.formatted || String(pkg.barcode || '').trim();
+  return [
+    sanitizeCell_(pkg.id),
+    dateObj.toISOString(),
+    sanitizeCell_(fecha),
+    sanitizeCell_(dia),
+    sanitizeCell_(hora),
+    sanitizeCell_(codigo),
+    pkg.deletedAt ? toNumber_(pkg.deletedAt) : '',
+    rev,
+    sanitizeCell_(routing),
+    sanitizeCell_(shipment),
+    sanitizeCell_(packageNumber),
+    sanitizeCell_(contenedor),
+    sanitizeCell_(orden),
+  ];
+}
+
+function packageFromRow_(row) {
+  var rawTs = row.timestamp;
+  var parsedTs = 0;
+  if (typeof rawTs === 'number' && isFinite(rawTs)) {
+    parsedTs = rawTs;
+  } else if (rawTs !== null && rawTs !== undefined && String(rawTs).trim() !== '') {
+    var isoMs = Date.parse(String(rawTs).trim());
+    parsedTs = isFinite(isoMs) ? isoMs : toNumber_(rawTs);
+  }
+  var createdAt = parsedTs || Date.now();
+  var rawCodigo = String(row.codigo || row.barcode || '').trim();
+  var parsed = parsePackageBarcode_(rawCodigo);
+  var routing = String(row.encaminamiento || row.routing || parsed.routing || '').trim() || undefined;
+  var shipment = String(row.envio || row.shipment || parsed.shipment || '').trim() || undefined;
+  var packageNumber = String(row.bulto || row.packageNumber || parsed.packageNumber || '').trim() || undefined;
+  var containerCode =
+    normalizeContainerCode_(row.contenedor || row.containerCode || parsed.containerCode || '') ||
+    undefined;
+  var orderNumber =
+    normalizeOrderNumber_(row.orden || row.orderNumber || parsed.orderNumber || '') ||
+    undefined;
+  return {
+    id: String(row.id || '').trim(),
+    barcode: parsed.formatted || rawCodigo,
+    routing: routing,
+    shipment: shipment,
+    packageNumber: packageNumber,
+    containerCode: containerCode,
+    orderNumber: orderNumber,
+    createdAt: createdAt,
+    dateLabel: String(row.fecha || row.dateLabel || '').trim(),
+    dayLabel: String(row.dia || row.dayLabel || '').trim(),
+    timeLabel: String(row.hora || row.timeLabel || '').trim(),
+    deletedAt: row.deletedAt ? toNumber_(row.deletedAt) : undefined,
+    rev: toNumber_(row.rev),
+  };
+}
+
+function manifestToRow_(manifest, rev) {
+  return [
+    sanitizeCell_(manifest.id),
+    sanitizeCell_(manifest.manifestNumber),
+    sanitizeCell_(manifest.manifestDate),
+    sanitizeCell_(manifest.account),
+    sanitizeCell_(manifest.communeOrigin),
+    manifest.rowNumber ? toNumber_(manifest.rowNumber) : '',
+    sanitizeCell_(manifest.product),
+    sanitizeCell_(manifest.recipient),
+    sanitizeCell_(manifest.commune),
+    sanitizeCell_(manifest.reference),
+    sanitizeCell_(manifest.shipment),
+    Math.max(1, toNumber_(manifest.expectedPackages) || 1),
+    sanitizeCell_(manifest.source || 'pdf'),
+    sanitizeCell_(manifest.gmailMessageId),
+    toNumber_(manifest.importedAt) || Date.now(),
+    manifest.deletedAt ? toNumber_(manifest.deletedAt) : '',
+    rev,
+  ];
+}
+
+function manifestFromRow_(row) {
+  return {
+    id: String(row.id || '').trim(),
+    manifestNumber: String(row.manifestNumber || '').trim(),
+    manifestDate: String(row.manifestDate || '').trim(),
+    account: String(row.account || '').trim() || undefined,
+    communeOrigin: String(row.communeOrigin || '').trim() || undefined,
+    rowNumber: row.rowNumber ? toNumber_(row.rowNumber) : undefined,
+    product: String(row.product || '').trim() || undefined,
+    recipient: String(row.recipient || '').trim(),
+    commune: String(row.commune || '').trim() || undefined,
+    reference: String(row.reference || '').trim() || undefined,
+    shipment: String(row.shipment || '').trim(),
+    expectedPackages: Math.max(1, toNumber_(row.expectedPackages) || 1),
+    source: row.source === 'gmail' || row.source === 'manual' ? row.source : 'pdf',
+    gmailMessageId: String(row.gmailMessageId || '').trim() || undefined,
+    importedAt: toNumber_(row.importedAt) || Date.now(),
+    deletedAt: row.deletedAt ? toNumber_(row.deletedAt) : undefined,
+    rev: toNumber_(row.rev),
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Utilidades                                                          */
 /* ------------------------------------------------------------------ */
@@ -1028,6 +1409,25 @@ function setMeta_(spreadsheet, key, value) {
     }
   }
   sheet.appendRow([key, value === null || value === undefined ? '' : String(value)]);
+}
+
+function parseManifestSendersMeta_(raw) {
+  if (!raw) return [];
+  try {
+    var list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    var result = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var email = String(list[i] || '').trim().toLowerCase();
+      if (!email || email.indexOf('@') === -1 || seen[email]) continue;
+      seen[email] = true;
+      result.push(email);
+    }
+    return result;
+  } catch (ignored) {
+    return [];
+  }
 }
 
 function getMeta_(spreadsheet, key) {

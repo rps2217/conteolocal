@@ -3054,8 +3054,8 @@ async function runAsyncSuites(): Promise<void> {
     },
   );
 
-  test('appsscript/Code.gs: persiste y recupera transferMeta en CONTEO_SESIONES preservando respaldo', () => {
-    const code = readFileSync('appsscript/Code.gs', 'utf8');
+  test('public/Code.gs (v1.6.3): persiste y recupera transferMeta en CONTEO_SESIONES junto a bultos y manifiestos', () => {
+    const code = readFileSync('public/Code.gs', 'utf8');
     const context = vm.createContext({
       console,
       Date,
@@ -3069,7 +3069,11 @@ async function runAsyncSuites(): Promise<void> {
       RegExp,
       parseInt,
     });
-    vm.runInContext(code, context, { filename: 'appsscript/Code.gs' });
+    vm.runInContext(code, context, { filename: 'public/Code.gs' });
+
+    assert.equal(context.APP_VERSION, '1.6.3');
+    assert.equal(context.SHEETS.packages, 'CONTEO_BULTOS');
+    assert.equal(context.SHEETS.manifests, 'CONTEO_MANIFIESTOS');
 
     const headers = Array.from(context.HEADERS.sessions as string[]);
     assert.equal(headers[headers.length - 1], 'transferMeta');
@@ -3106,7 +3110,6 @@ async function runAsyncSuites(): Promise<void> {
           transferMeta: meta,
         },
         7,
-        '',
       ) as unknown[],
     );
     assert.equal(row.length, headers.length);
@@ -3119,26 +3122,8 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(parsed.transferMeta.guideNumber, '607672');
     assert.equal(parsed.transferMeta.lines[0].expiry, '31-10-2027');
 
-    // Si una actualización llega sin transferMeta o con JSON > 49.000 chars, conserva el existente
-    const fallbackRow = Array.from(
-      context.sessionToRow_(
-        {
-          id: 'ses_g1',
-          code: 'AB12CD',
-          name: 'Guía 607672',
-          mode: 'guided',
-          status: 'open',
-          expected: { '780111': 5 },
-          expectedTotal: 5,
-          hasTheoretical: true,
-        },
-        8,
-        JSON.stringify(meta),
-      ) as unknown[],
-    );
-    assert.equal(JSON.parse(String(fallbackRow[headers.length - 1])).guideNumber, '607672');
-
-    const oversized = { ...meta, filler: 'x'.repeat(50_000) };
+    // Si transferMeta supera el límite de 45.000 chars, se descarta para no romper Sheets
+    const oversized = { ...meta, filler: 'x'.repeat(46_000) };
     const oversizedRow = Array.from(
       context.sessionToRow_(
         {
@@ -3153,10 +3138,9 @@ async function runAsyncSuites(): Promise<void> {
           transferMeta: oversized,
         },
         9,
-        JSON.stringify(meta),
       ) as unknown[],
     );
-    assert.equal(JSON.parse(String(oversizedRow[headers.length - 1])).guideNumber, '607672');
+    assert.equal(oversizedRow[headers.length - 1], '');
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
