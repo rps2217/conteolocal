@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -20,7 +20,7 @@ import { aggregateEvents } from '../lib/aggregation';
 import { cn } from '../lib/cn';
 import { copyText, formatNumber } from '../lib/format';
 import { toast } from '../lib/toast';
-import { useApp } from '../store/appStore';
+import { useAppSelector } from '../store/appStore';
 
 const TABS: Array<{ id: SessionTab; label: string; icon: typeof ScanLine }> = [
   { id: 'count', label: 'Conteo', icon: ScanLine },
@@ -38,11 +38,14 @@ export function SessionShell({
   active: SessionTab;
   children: ReactNode;
 }) {
-  const state = useApp();
-  const events = state.events.filter((event) => event.sessionId === session.id);
-  const totals = aggregateEvents(events);
-  const units = [...totals.values()].reduce((sum, item) => sum + item.qty, 0);
-  const skuCount = totals.size;
+  const allEvents = useAppSelector((s) => s.events);
+  const { units, skuCount } = useMemo(() => {
+    const own = allEvents.filter((event) => event.sessionId === session.id);
+    const totals = aggregateEvents(own);
+    let totalUnits = 0;
+    for (const item of totals.values()) totalUnits += item.qty;
+    return { units: totalUnits, skuCount: totals.size };
+  }, [allEvents, session.id]);
 
   const copyCode = async () => {
     const ok = await copyText(session.code);

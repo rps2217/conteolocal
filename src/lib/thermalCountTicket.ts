@@ -582,6 +582,212 @@ export function resolveSessionTransferSnapshot(
   };
 }
 
+export const MAX_TRANSFER_META_CHARS = 40_000;
+
+function trimString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeTransferLine(raw: unknown): StockTransferLine | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const code = trimString(rec.code);
+  const quantity = Number(rec.quantity);
+  if (!code || !Number.isFinite(quantity) || quantity <= 0) return null;
+  const lineVal = trimString(rec.line);
+  const origin = trimString(rec.origin);
+  const lot = trimString(rec.lot);
+  const expiry = trimString(rec.expiry);
+  const line: StockTransferLine = {
+    code,
+    description: trimString(rec.description),
+    quantity,
+    ...(lineVal ? { line: lineVal } : {}),
+    ...(origin ? { origin } : {}),
+    ...(lot ? { lot } : {}),
+    ...(expiry ? { expiry } : {}),
+  };
+  return line;
+}
+
+function normalizeTransferGuide(raw: unknown, idx: number): SessionTransferGuide | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const expectedByCode: Record<string, number> = {};
+  let expectedTotal = 0;
+  if (rec.expectedByCode && typeof rec.expectedByCode === 'object') {
+    for (const [k, v] of Object.entries(rec.expectedByCode as Record<string, unknown>)) {
+      const key = normalizeLookupKey(k);
+      const qty = Number(v);
+      if (!key || !Number.isFinite(qty) || qty <= 0) continue;
+      expectedByCode[key] = qty;
+      expectedTotal += qty;
+    }
+  }
+  const lines = Array.isArray(rec.lines)
+    ? rec.lines
+        .map((line) => normalizeTransferLine(line))
+        .filter((line): line is StockTransferLine => line !== null)
+    : [];
+  const guideNumber = trimString(rec.guideNumber);
+  const baseDocument = trimString(rec.baseDocument);
+  const id = trimString(rec.id) || [guideNumber, baseDocument].filter(Boolean).join('-') || `guide-${idx + 1}`;
+  if (!id && !guideNumber && !baseDocument && Object.keys(expectedByCode).length === 0) return null;
+  const rawTotal = Number(rec.expectedTotal);
+  return {
+    id,
+    guideNumber,
+    baseDocument,
+    transferDate: trimString(rec.transferDate),
+    originWarehouse: trimString(rec.originWarehouse),
+    destinationStore: trimString(rec.destinationStore),
+    operator: trimString(rec.operator),
+    status: trimString(rec.status),
+    lines,
+    expectedByCode,
+    expectedTotal: Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : expectedTotal,
+  };
+}
+
+/** Parsea de forma segura un SessionTransferSnapshot desde JSON o un objeto plano. */
+export function parseSessionTransferSnapshot(raw: unknown): SessionTransferSnapshot | null {
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const rec = obj as Record<string, unknown>;
+  const lines = Array.isArray(rec.lines)
+    ? rec.lines
+        .map((line) => normalizeTransferLine(line))
+        .filter((line): line is StockTransferLine => line !== null)
+    : [];
+  const guides = Array.isArray(rec.guides)
+    ? rec.guides
+        .map((guide, idx) => normalizeTransferGuide(guide, idx))
+        .filter((guide): guide is SessionTransferGuide => guide !== null)
+    : undefined;
+  const guideNumber = trimString(rec.guideNumber);
+  const baseDocument = trimString(rec.baseDocument);
+  const shipment = trimString(rec.shipment);
+  const reference = trimString(rec.reference);
+  const manifestNumber = trimString(rec.manifestNumber);
+  if (
+    !guideNumber &&
+    !baseDocument &&
+    !shipment &&
+    lines.length === 0 &&
+    (!guides || guides.length === 0)
+  ) {
+    return null;
+  }
+  const savedAtNum = Number(rec.savedAt);
+  return {
+    guideNumber,
+    baseDocument,
+    transferDate: trimString(rec.transferDate),
+    originWarehouse: trimString(rec.originWarehouse),
+    destinationStore: trimString(rec.destinationStore),
+    operator: trimString(rec.operator),
+    status: trimString(rec.status),
+    ...(shipment ? { shipment } : {}),
+    ...(reference ? { reference } : {}),
+    ...(manifestNumber ? { manifestNumber } : {}),
+    lines,
+    ...(guides && guides.length > 0 ? { guides } : {}),
+    savedAt: Number.isFinite(savedAtNum) && savedAtNum > 0 ? savedAtNum : 0,
+  };
+}
+
+/**
+ * Compacta un snapshot de transferencia para sincronizarlo de forma segura en una celda de Google Sheets
+ * (muy por debajo del límite de 50.000 caracteres). Prioriza preservar `guides` + `expectedByCode`
+ * antes de recortar `lines` en guías excepcionalmente grandes.
+ */
+export function compactSessionTransferSnapshot(
+  snapshot: SessionTransferSnapshot | null | undefined,
+  maxChars = MAX_TRANSFER_META_CHARS,
+): SessionTransferSnapshot | null {
+  if (!snapshot) return null;
+  const parsed = parseSessionTransferSnapshot(snapshot);
+  if (!parsed) return null;
+
+  const fits = (candidate: SessionTransferSnapshot) => JSON.stringify(candidate).length <= maxChars;
+  if (fits(parsed)) return parsed;
+
+  // Paso 1: si es multi-guía, las líneas ya viven dentro de `guides`, no duplicarlas en la raíz.
+  const withoutRootDupLines: SessionTransferSnapshot =
+    parsed.guides && parsed.guides.length > 0 ? { ...parsed, lines: [] } : parsed;
+  if (fits(withoutRootDupLines)) return withoutRootDupLines;
+
+  // Paso 2: recortar descripciones largas en líneas conservando código, cantidad, L:, VENC: y Lote:.
+  const shortenLine = (line: StockTransferLine): StockTransferLine => ({
+    ...line,
+    description: line.description.slice(0, 48),
+  });
+  const shortened: SessionTransferSnapshot = {
+    ...withoutRootDupLines,
+    lines: withoutRootDupLines.lines.map(shortenLine),
+    ...(withoutRootDupLines.guides
+      ? {
+          guides: withoutRootDupLines.guides.map((g) => ({
+            ...g,
+            lines: g.lines.map(shortenLine),
+          })),
+        }
+      : {}),
+  };
+  if (fits(shortened)) return shortened;
+
+  // Paso 3: último recurso — conservar cabecera y mapa de asignación por guía sin detalle de líneas.
+  const headerOnly: SessionTransferSnapshot = {
+    ...shortened,
+    lines: [],
+    ...(shortened.guides
+      ? {
+          guides: shortened.guides.map((g) => ({
+            ...g,
+            lines: [],
+          })),
+        }
+      : {}),
+  };
+  return fits(headerOnly) ? headerOnly : null;
+}
+
+function snapshotLineCount(snapshot: SessionTransferSnapshot): number {
+  const rootCount = snapshot.lines?.length ?? 0;
+  const guideCount = (snapshot.guides ?? []).reduce((sum, g) => sum + (g.lines?.length ?? 0), 0);
+  return Math.max(rootCount, guideCount);
+}
+
+/**
+ * Fusiona un snapshot entrante con el existente local sin perder líneas de lote/vencimiento
+ * ni la estructura multi-guía cuando una versión remota viene compactada.
+ */
+export function mergeSessionTransferSnapshot(
+  local: SessionTransferSnapshot | undefined,
+  incoming: SessionTransferSnapshot,
+): SessionTransferSnapshot {
+  if (!local) return incoming;
+  const localLines = snapshotLineCount(local);
+  const incomingLines = snapshotLineCount(incoming);
+  const localGuides = local.guides?.length ?? 0;
+  const incomingGuides = incoming.guides?.length ?? 0;
+
+  if (incomingGuides > localGuides) return incoming;
+  if (localGuides > incomingGuides) return local;
+  if (incomingLines > localLines) return incoming;
+  if (localLines > incomingLines) return local;
+  return (incoming.savedAt ?? 0) >= (local.savedAt ?? 0) ? incoming : local;
+}
+
 export function formatShortDateCL(ts: number): string {
   const d = new Date(ts);
   const dd = String(d.getDate()).padStart(2, '0');

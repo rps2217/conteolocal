@@ -28,14 +28,17 @@ import { formatNumber } from '../lib/format';
 import { buildGmailSearchUrl } from '../lib/packages';
 import {
   buildTransferGmailQuery,
+  dedupeTransfers,
+  findMissingTransferTokens,
   findPreloadedTransfersForTokens,
+  matchTransferToTokens,
   parsePastedStockTransfer,
   parseStockTransferMessage,
   resolveShipmentTransferLookup,
   type ParsedStockTransfer,
 } from '../lib/stockTransferEmail';
 import { toast } from '../lib/toast';
-import { store, useApp } from '../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../store/appStore';
 import type { CountSession, SessionMode } from '../types';
 
 export function TransferCountModal({
@@ -51,7 +54,18 @@ export function TransferCountModal({
   onCreated: (session: CountSession) => void;
   onOpenExisting: (session: CountSession) => void;
 }) {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({
+      config: s.config,
+      manifests: s.manifests,
+      packages: s.packages,
+      preloadedTransfers: s.preloadedTransfers,
+      products: s.products,
+      sessions: s.sessions,
+      online: s.online,
+    }),
+    shallowEqual,
+  );
   const { config, manifests, packages, preloadedTransfers, products, sessions } = state;
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -192,20 +206,23 @@ export function TransferCountModal({
   }, [catalogIndex, previewItems]);
 
   const runGmailSearch = useCallback(
-    async (tokens: string[]) => {
+    async (tokens: string[], options?: { existing?: ParsedStockTransfer[] }) => {
+      const existing = options?.existing ?? [];
       const q = buildTransferGmailQuery(tokens);
       if (!q) return;
       if (!config.gmailManifestsEnabled || !(config.gmailBridgeUrl ?? '').trim()) {
-        setPasteOpen(true);
+        if (existing.length === 0) setPasteOpen(true);
         return;
       }
       if (config.demo || !state.online) {
-        setGmailError(
-          config.demo
-            ? 'En modo demo no se consulta Gmail en vivo. Puedes pegar la tabla del correo abajo.'
-            : 'Sin conexión a internet. Puedes pegar la tabla del correo abajo.',
-        );
-        setPasteOpen(true);
+        if (existing.length === 0) {
+          setGmailError(
+            config.demo
+              ? 'En modo demo no se consulta Gmail en vivo. Puedes pegar la tabla del correo abajo.'
+              : 'Sin conexión a internet. Puedes pegar la tabla del correo abajo.',
+          );
+          setPasteOpen(true);
+        }
         return;
       }
 
@@ -213,9 +230,11 @@ export function TransferCountModal({
       setGmailError(null);
       setNeedsBridgeUpgrade(false);
       setGmailRawCount(null);
-      setGmailTransfers([]);
-      setFromPreload(false);
-      setSelectedTransferIdx(0);
+      if (existing.length === 0) {
+        setGmailTransfers([]);
+        setFromPreload(false);
+        setSelectedTransferIdx(0);
+      }
 
       try {
         const res = await searchGmailMessages(
@@ -223,19 +242,23 @@ export function TransferCountModal({
             url: (config.gmailBridgeUrl ?? '').trim(),
             token: (config.gmailBridgeToken ?? '').trim(),
           },
-          { q, days: 90, limit: 8 },
+          { q, days: 90, limit: Math.min(16, Math.max(8, tokens.length * 3)) },
         );
         setGmailRawCount(res.items.length);
         const parsed = res.items
           .map((item: GmailMessageItem) => parseStockTransferMessage(item))
           .filter((item): item is ParsedStockTransfer => item !== null);
-        setGmailTransfers(parsed);
+        const mergedList = dedupeTransfers([...existing, ...parsed]);
+        setGmailTransfers(mergedList);
         setSelectedTransferIdx(0);
-        setCombineAll(parsed.length > 1);
-        setFromPreload(false);
+        setCombineAll(mergedList.length > 1);
+        setFromPreload(existing.length > 0 && parsed.length === 0);
         if (parsed.length > 0) {
-          void store.savePreloadedTransfers(parsed, tokens);
-        } else {
+          for (const transfer of parsed) {
+            const matched = matchTransferToTokens(transfer, tokens);
+            await store.savePreloadedTransfers([transfer], matched);
+          }
+        } else if (mergedList.length === 0) {
           setPasteOpen(true);
         }
       } catch (caught) {
@@ -248,7 +271,7 @@ export function TransferCountModal({
         } else {
           setGmailError(message);
         }
-        setPasteOpen(true);
+        if (existing.length === 0) setPasteOpen(true);
       } finally {
         setSearchingGmail(false);
       }
@@ -272,11 +295,16 @@ export function TransferCountModal({
       const resolved = resolveShipmentTransferLookup(clean, manifests, packages, sessions);
       if (resolved.searchTokens.length > 0) {
         const cached = findPreloadedTransfersForTokens(preloadedTransfers, resolved.searchTokens);
+        const missingTokens = findMissingTransferTokens(cached, resolved.searchTokens);
         if (cached.length > 0) {
           setGmailTransfers(cached);
           setSelectedTransferIdx(0);
           setCombineAll(cached.length > 1);
           setFromPreload(true);
+          // Si el envío tiene 2+ referencias y solo parte está precargada, buscar únicamente las faltantes.
+          if (missingTokens.length > 0) {
+            void runGmailSearch(missingTokens, { existing: cached });
+          }
           return;
         }
         setGmailTransfers([]);

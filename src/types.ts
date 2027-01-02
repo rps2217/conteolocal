@@ -39,6 +39,8 @@ export interface CountSession {
   /** false cuando la hoja de catálogo no trae una columna de stock teórico. */
   hasTheoretical: boolean;
   scopeLabel?: string;
+  /** Metadatos compactos de guía/multi-guía usados solo al sincronizar con otro dispositivo. */
+  transferMeta?: SessionTransferSnapshot;
   rev?: number;
 }
 
@@ -289,5 +291,6 @@ export interface BackupFile {
   packages?: PackageScan[];
   manifests?: ManifestShipment[];
   skuReviews?: Record<string, Record<string, SkuReview>>;
+  sessionTransferMeta?: Record<string, SessionTransferSnapshot>;
   meta?: { remoteRev?: number; catalogAt?: number | null };
 }

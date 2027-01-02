@@ -28,7 +28,7 @@ import { Input, Select } from './ui/Input';
 import { Badge } from './ui/Badge';
 import { fetchCatalog, listSheets, ping } from '../lib/api';
 import { go } from '../lib/router';
-import { store, useApp } from '../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../store/appStore';
 import { toast } from '../lib/toast';
 import { lockDevice } from '../lib/authLock';
 
@@ -65,10 +65,18 @@ const FEATURES = [
 ];
 
 export function SetupScreen() {
-  const state = useApp();
-  const [url] = useState(state.config.apiUrl);
-  const [token, setToken] = useState(state.config.token);
-  const [userName, setUserName] = useState(state.config.userName);
+  const config = useAppSelector(
+    (state) => ({
+      apiUrl: state.config.apiUrl,
+      token: state.config.token,
+      userName: state.config.userName,
+      role: state.config.role,
+    }),
+    shallowEqual,
+  );
+  const [url] = useState(config.apiUrl);
+  const [token, setToken] = useState(config.token);
+  const [userName, setUserName] = useState(config.userName);
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -286,7 +294,7 @@ export function SetupScreen() {
                 </div>
               </div>
 
-              {state.config.role === 'operator' ? (
+              {config.role === 'operator' ? (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
                   <span>
                     Ingresaste como <strong>Operador</strong>. Para conectar la planilla inicial cambia al PIN de Administrador.

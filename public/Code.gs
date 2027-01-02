@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.6.2';
+var APP_VERSION = '1.6.3';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -35,6 +35,7 @@ var HEADERS = {
     'id', 'code', 'name', 'mode', 'status', 'location', 'notes',
     'createdAt', 'createdBy', 'updatedAt', 'closedAt', 'deletedAt',
     'expected', 'expectedTotal', 'hasTheoretical', 'scopeLabel', 'rev',
+    'transferMeta',
   ],
   events: [
     'id', 'sessionId', 'sku', 'skuName', 'barcode', 'delta', 'kind',
@@ -1008,6 +1009,17 @@ function appendRows_(sheet, headers, rows) {
 /* ------------------------------------------------------------------ */
 
 function sessionToRow_(session, rev) {
+  var rawMeta = '';
+  if (session.transferMeta) {
+    try {
+      rawMeta = typeof session.transferMeta === 'string'
+        ? session.transferMeta
+        : JSON.stringify(session.transferMeta);
+      if (rawMeta.length > 45000) rawMeta = '';
+    } catch (ignored) {
+      rawMeta = '';
+    }
+  }
   return [
     sanitizeCell_(session.id),
     sanitizeCell_(session.code),
@@ -1026,6 +1038,7 @@ function sessionToRow_(session, rev) {
     session.hasTheoretical ? 'true' : 'false',
     sanitizeCell_(session.scopeLabel),
     rev,
+    rawMeta ? sanitizeCell_(rawMeta) : '',
   ];
 }
 
@@ -1037,11 +1050,25 @@ function sessionFromRow_(row) {
   } else if (raw && typeof raw === 'object') {
     expected = raw;
   }
+  var transferMeta = undefined;
+  var rawMeta = row.transferMeta;
+  if (typeof rawMeta === 'string' && rawMeta.trim()) {
+    try {
+      var parsedMeta = JSON.parse(rawMeta);
+      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+        transferMeta = parsedMeta;
+      }
+    } catch (ignored) {
+      transferMeta = undefined;
+    }
+  } else if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
+    transferMeta = rawMeta;
+  }
   var expectedTotal = toNumber_(row.expectedTotal);
   if (!expectedTotal) {
     for (var key in expected) expectedTotal += toNumber_(expected[key]);
   }
-  return {
+  var result = {
     id: String(row.id || '').trim(),
     code: String(row.code || '').trim().toUpperCase(),
     name: String(row.name || 'Conteo').trim() || 'Conteo',
@@ -1060,6 +1087,8 @@ function sessionFromRow_(row) {
     scopeLabel: String(row.scopeLabel || '').trim() || undefined,
     rev: toNumber_(row.rev),
   };
+  if (transferMeta) result.transferMeta = transferMeta;
+  return result;
 }
 
 function eventToRow_(event, rev) {

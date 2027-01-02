@@ -20,7 +20,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { Segmented } from '../ui/Segmented';
 import { EmptyState } from '../ui/EmptyState';
 import { useConfirm } from '../ui/Confirm';
-import { useApp, store } from '../../store/appStore';
+import { store, useAppSelector } from '../../store/appStore';
 import type { CountEvent, CountSession } from '../../types';
 import { aggregateEvents, formatDelta } from '../../lib/aggregation';
 import { formatDateTime, formatNumber, safeFilename, toCsv, downloadFile } from '../../lib/format';
@@ -37,7 +37,7 @@ const KIND_LABEL: Record<CountEvent['kind'], string> = {
 };
 
 export function ReadingsScreen({ session }: { session: CountSession }) {
-  const state = useApp();
+  const allEvents = useAppSelector((s) => s.events);
   const confirm = useConfirm();
   const [filter, setFilter] = useState<Filter>('todos');
   const [query, setQuery] = useState('');
@@ -45,10 +45,10 @@ export function ReadingsScreen({ session }: { session: CountSession }) {
 
   const events = useMemo(
     () =>
-      state.events
+      allEvents
         .filter((event) => event.sessionId === session.id)
         .sort((a, b) => b.createdAt - a.createdAt),
-    [state.events, session.id],
+    [allEvents, session.id],
   );
 
   const totals = useMemo(() => aggregateEvents(events), [events]);

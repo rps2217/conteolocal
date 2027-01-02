@@ -1,0 +1,251 @@
+import { useState } from 'react';
+import { ChevronDown, Minus, Plus, Trash2 } from 'lucide-react';
+import { SwipeToDelete } from '../ui/SwipeToDelete';
+import type { ActiveCountRow } from './ActiveProductCard';
+import { cn } from '../../lib/cn';
+import { formatNumber } from '../../lib/format';
+
+const RECENT_PAGE_SIZE = 50;
+const PENDING_PAGE_SIZE = 60;
+
+export interface PendingExpectedRow {
+  sku: string;
+  name: string;
+  barcode: string;
+  unit?: string;
+  expected: number;
+}
+
+interface CountedRowsListProps {
+  otherRows: ActiveCountRow[];
+  pendingExpectedRows: PendingExpectedRow[];
+  blind: boolean;
+  openSwipeSku: string | null;
+  pendingOpen: boolean;
+  hasMultiGuide: boolean;
+  guideHintForSku: (sku: string) => string;
+  onOpenSwipeSkuChange: (sku: string | null) => void;
+  onSelectActiveSku: (sku: string) => void;
+  onGoToReconcile: () => void;
+  onRemoveRow: (row: ActiveCountRow) => void;
+  onDecrementRow: (row: ActiveCountRow) => void;
+  onIncrementRow: (row: ActiveCountRow) => void;
+  onEditRowQuantity: (row: ActiveCountRow) => void;
+  onTogglePendingOpen: () => void;
+  onStartPendingRow: (row: PendingExpectedRow) => void;
+}
+
+export function CountedRowsList({
+  otherRows,
+  pendingExpectedRows,
+  blind,
+  openSwipeSku,
+  pendingOpen,
+  hasMultiGuide,
+  guideHintForSku,
+  onOpenSwipeSkuChange,
+  onSelectActiveSku,
+  onGoToReconcile,
+  onRemoveRow,
+  onDecrementRow,
+  onIncrementRow,
+  onEditRowQuantity,
+  onTogglePendingOpen,
+  onStartPendingRow,
+}: CountedRowsListProps) {
+  const [recentLimit, setRecentLimit] = useState(RECENT_PAGE_SIZE);
+  const [pendingLimit, setPendingLimit] = useState(PENDING_PAGE_SIZE);
+
+  const visibleOtherRows =
+    otherRows.length > recentLimit ? otherRows.slice(0, recentLimit) : otherRows;
+  const remainingOther = otherRows.length - visibleOtherRows.length;
+
+  const visiblePendingRows =
+    pendingExpectedRows.length > pendingLimit
+      ? pendingExpectedRows.slice(0, pendingLimit)
+      : pendingExpectedRows;
+  const remainingPending = pendingExpectedRows.length - visiblePendingRows.length;
+
+  return (
+    <>
+      {/* Lista de productos recientes (del más reciente al más antiguo) */}
+      {otherRows.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 lg:px-5 lg:py-3">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-muted lg:text-xs">
+              Contados anteriormente ({formatNumber(otherRows.length)}) · desliza →
+            </span>
+            <button
+              type="button"
+              onClick={onGoToReconcile}
+              className="text-[11px] font-semibold text-brand hover:underline lg:text-sm"
+            >
+              Ver cuadratura
+            </button>
+          </div>
+          <ul className="thin-scrollbar max-h-[260px] divide-y divide-line overflow-y-auto lg:max-h-[380px]">
+            {visibleOtherRows.map((row) => (
+              <li key={row.sku}>
+                <SwipeToDelete
+                  open={openSwipeSku === row.sku}
+                  onOpenChange={(isOpen) => onOpenSwipeSkuChange(isOpen ? row.sku : null)}
+                  onDelete={() => onRemoveRow(row)}
+                >
+                  <div className="flex items-center gap-2 px-3 py-2 lg:gap-3 lg:px-5 lg:py-3">
+                    <button
+                      type="button"
+                      onClick={() => onSelectActiveSku(row.sku)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate font-mono text-[11px] font-bold text-ink lg:text-sm">
+                        {row.barcode || row.sku}
+                        {!blind && row.expected !== undefined ? (
+                          <span
+                            className={cn(
+                              'ml-2 font-sans text-xs font-semibold lg:text-base',
+                              row.expected > 0 && row.qty === row.expected
+                                ? 'text-success'
+                                : row.qty > row.expected
+                                  ? 'text-warning'
+                                  : 'text-muted',
+                            )}
+                          >
+                            · Teórico {formatNumber(row.expected)}
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="truncate text-[11px] uppercase text-muted lg:text-sm">
+                        {row.name}
+                      </p>
+                      {hasMultiGuide && !blind ? (
+                        <p className="mt-0.5 truncate text-[10px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
+                          {guideHintForSku(row.sku)}
+                        </p>
+                      ) : null}
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onDecrementRow(row)}
+                        disabled={row.qty <= 0}
+                        aria-label={`Restar una unidad a ${row.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-ink disabled:opacity-35 lg:h-10 lg:w-10"
+                      >
+                        <Minus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditRowQuantity(row)}
+                        className="tabular flex h-8 min-w-[2.5rem] items-center justify-center rounded-lg border border-line bg-surface px-1.5 text-sm font-bold text-ink lg:h-10 lg:min-w-[3.25rem] lg:px-2.5 lg:text-lg"
+                        aria-label={`Editar cantidad de ${row.name}`}
+                      >
+                        {formatNumber(row.qty)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onIncrementRow(row)}
+                        aria-label={`Sumar una unidad a ${row.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand/30 bg-brand-soft text-brand-strong dark:text-brand lg:h-10 lg:w-10"
+                      >
+                        <Plus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveRow(row)}
+                        aria-label={`Quitar ${row.name} del conteo`}
+                        title="Quitar del conteo"
+                        className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex lg:h-10 lg:w-10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                      </button>
+                    </div>
+                  </div>
+                </SwipeToDelete>
+              </li>
+            ))}
+            {remainingOther > 0 ? (
+              <li className="bg-surface-2/40 px-3.5 py-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => setRecentLimit((prev) => prev + RECENT_PAGE_SIZE)}
+                  className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  Mostrar {formatNumber(Math.min(RECENT_PAGE_SIZE, remainingOther))} más (quedan{' '}
+                  {formatNumber(remainingOther)})
+                </button>
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      ) : null}
+
+      {/* Productos esperados aún en 0 (ej. guía de transferencia) */}
+      {pendingExpectedRows.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <button
+            type="button"
+            onClick={onTogglePendingOpen}
+            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-surface-2/60 lg:px-5 lg:py-3"
+          >
+            <span className="text-[11px] font-bold uppercase tracking-wide text-muted lg:text-xs">
+              Por contar ({formatNumber(pendingExpectedRows.length)})
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand lg:text-sm">
+              {pendingOpen ? 'Ocultar' : 'Ver lista'}
+              <ChevronDown
+                className={cn('h-3.5 w-3.5 transition-transform', pendingOpen && 'rotate-180')}
+              />
+            </span>
+          </button>
+          {pendingOpen ? (
+            <ul className="thin-scrollbar max-h-[240px] divide-y divide-line overflow-y-auto border-t border-line lg:max-h-[320px]">
+              {visiblePendingRows.map((row) => (
+                <li key={row.sku}>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 lg:gap-3 lg:px-5 lg:py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-[11px] font-bold text-ink lg:text-sm">
+                        {row.barcode || row.sku}
+                        <span className="tabular ml-2 font-sans text-xs font-semibold text-brand-strong dark:text-brand lg:text-sm">
+                          · Esperado {formatNumber(row.expected)}
+                        </span>
+                      </p>
+                      <p className="truncate text-[11px] uppercase text-muted lg:text-sm">
+                        {row.name}
+                      </p>
+                      {hasMultiGuide && !blind ? (
+                        <p className="mt-0.5 truncate text-[10px] font-semibold text-muted lg:text-xs">
+                          {guideHintForSku(row.sku)}
+                        </p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onStartPendingRow(row)}
+                      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:border-brand/45 hover:text-brand-strong dark:hover:text-brand lg:h-9 lg:px-3"
+                    >
+                      Contar
+                    </button>
+                  </div>
+                </li>
+              ))}
+              {remainingPending > 0 ? (
+                <li className="bg-surface-2/40 px-3.5 py-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setPendingLimit((prev) => prev + PENDING_PAGE_SIZE)}
+                    className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    Mostrar {formatNumber(Math.min(PENDING_PAGE_SIZE, remainingPending))} más (quedan{' '}
+                    {formatNumber(remainingPending)})
+                  </button>
+                </li>
+              ) : null}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}

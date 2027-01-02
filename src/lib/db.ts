@@ -9,6 +9,7 @@ import type {
   SkuReview,
   StockMovement,
 } from '../types';
+import type { SessionTransferSnapshot } from './thermalCountTicket';
 
 const DB_NAME = 'conteopro';
 const DB_VERSION = 3;
@@ -202,6 +203,7 @@ export interface LocalSnapshot {
   lastSyncAt: number | null;
   catalogInfo: CatalogSyncInfo | null;
   skuReviews: Record<string, Record<string, SkuReview>>;
+  sessionTransferMeta: Record<string, SessionTransferSnapshot>;
 }
 
 export async function readSnapshot(): Promise<LocalSnapshot> {
@@ -218,6 +220,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     lastSyncAt,
     catalogInfo,
     skuReviews,
+    sessionTransferMeta,
   ] = await Promise.all([
     dbGetAll<CatalogProduct>('products'),
     dbGetAll<CountSession>('sessions'),
@@ -231,6 +234,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     metaGet<number | null>('lastSyncAt', null),
     metaGet<CatalogSyncInfo | null>('catalogInfo', null),
     metaGet<Record<string, Record<string, SkuReview>>>('skuReviews', {}),
+    metaGet<Record<string, SessionTransferSnapshot>>('sessionTransferMeta', {}),
   ]);
   return {
     products,
@@ -245,6 +249,7 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     lastSyncAt,
     catalogInfo,
     skuReviews,
+    sessionTransferMeta: sessionTransferMeta ?? {},
   };
 }
 

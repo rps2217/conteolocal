@@ -76,9 +76,26 @@ import {
 } from '../src/lib/analyzedAttachments';
 import { buildLabelManifestEntry } from '../src/lib/labelOcr';
 import {
+  canCloseSession,
+  canDeleteSession,
+  canEditReconciliation,
+  canEditSession,
+  canManageConnection,
+  canPublishCatalog,
+} from '../src/lib/permissions';
+import { normalizeJoinCode, sessionCode, uid } from '../src/lib/ids';
+import {
+  buildEmailAnalysisState,
+  cleanSenderName,
+  formatFileSize,
+} from '../src/components/manifest/manifestAnalysis';
+import {
   buildTransferGmailQuery,
   collectPendingTransferTokens,
+  dedupeTransfers,
+  findMissingTransferTokens,
   findPreloadedTransfersForTokens,
+  matchTransferToTokens,
   mergePreloadedTransfers,
   parsePastedStockTransfer,
   parseStockTransferMessage,
@@ -89,9 +106,12 @@ import {
 import {
   allocateCountAcrossGuides,
   buildThermalCountTicketData,
+  compactSessionTransferSnapshot,
   createSnapshotFromTransfers,
   extractTransferHeaderFromSession,
   formatGuideAllocationHint,
+  mergeSessionTransferSnapshot,
+  parseSessionTransferSnapshot,
   resolveSessionTransferSnapshot,
 } from '../src/lib/thermalCountTicket';
 import {
@@ -1988,6 +2008,41 @@ async function runAsyncSuites(): Promise<void> {
     assert.deepEqual(skipKnownSessions, ['554409']);
   });
 
+  test('matchTransferToTokens, findMissingTransferTokens y dedupeTransfers soportan lotes OR y caché parcial', () => {
+    const tA: ParsedStockTransfer = {
+      guideNumber: '607672',
+      baseDocument: '606467',
+      transferDate: '29-12-2026',
+      originWarehouse: '080',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'En tránsito',
+      subject: 'Transferencia de Stock 606467',
+      messageId: 'msg-a',
+      dateMs: 2000,
+      lines: [],
+      items: [{ code: '111111', description: 'A', quantity: 2, lots: [] }],
+      totalUnits: 2,
+    };
+    const tB: ParsedStockTransfer = {
+      ...tA,
+      guideNumber: '607699',
+      baseDocument: '606490',
+      subject: 'Transferencia de Stock 606490',
+      messageId: 'msg-b',
+      dateMs: 3000,
+    };
+
+    assert.deepEqual(matchTransferToTokens(tA, ['606467', '606490', '999999']), ['606467']);
+    assert.deepEqual(findMissingTransferTokens([tA], ['606467', '606490']), ['606490']);
+    assert.deepEqual(findMissingTransferTokens([tA, tB], ['606467', '606490']), []);
+
+    const merged = dedupeTransfers([tA, tB, { ...tA }]);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].messageId, 'msg-b');
+    assert.equal(merged[1].messageId, 'msg-a');
+  });
+
   test('thermalCountTicket: reconstruye encabezado, cruza líneas precargadas y arma ticket POS 80mm', () => {
     const transferSession: CountSession = {
       ...session(),
@@ -2286,6 +2341,184 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(t2.items.find((i) => i.code === '222222')?.quantity, 3);
     assert.equal(t2.items.find((i) => i.code === '222222')?.diff, 1);
     assert.equal(t2.items.find((i) => i.code === '222222')?.lot, 'LC2');
+  });
+
+  test('sessionTransferMeta: compacta, parsea, fusiona sin perder lotes y viaja en normalizeSession', () => {
+    const bigLines = Array.from({ length: 120 }, (_, i) => ({
+      line: String(i + 1),
+      code: `1000${i}`,
+      description: `Producto muy largo de farmacia para probar recorte seguro #${i} `.repeat(3),
+      quantity: 2,
+      expiry: '31-12-2027',
+      lot: `L${i}`,
+    }));
+    const fullSnap = {
+      guideNumber: '607672',
+      baseDocument: '606467',
+      transferDate: '21-12-2026',
+      originWarehouse: 'BODEGA CENTRAL',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'EN TRANSITO',
+      shipment: '777004001952',
+      lines: bigLines,
+      guides: [
+        {
+          id: '607672-606467-0',
+          guideNumber: '607672',
+          baseDocument: '606467',
+          transferDate: '21-12-2026',
+          originWarehouse: 'BODEGA CENTRAL',
+          destinationStore: '121',
+          operator: 'JCANSINO',
+          status: 'EN TRANSITO',
+          lines: bigLines,
+          expectedByCode: { '10000': 2 },
+          expectedTotal: 2,
+        },
+      ],
+      savedAt: 2000,
+    };
+
+    const compacted = compactSessionTransferSnapshot(fullSnap, 4000);
+    assert.ok(compacted);
+    assert.ok(JSON.stringify(compacted).length <= 4000);
+    assert.equal(compacted!.guideNumber, '607672');
+    assert.equal(compacted!.guides?.length, 1);
+    assert.equal(compacted!.guides![0].expectedByCode['10000'], 2);
+
+    // parseSessionTransferSnapshot tolera JSON inválido o vacío
+    assert.equal(parseSessionTransferSnapshot(''), null);
+    assert.equal(parseSessionTransferSnapshot('{corrupto'), null);
+    const roundTrip = parseSessionTransferSnapshot(JSON.stringify(compacted));
+    assert.ok(roundTrip);
+    assert.equal(roundTrip!.baseDocument, '606467');
+
+    // Fusionar conserva el snapshot local con líneas completas frente a uno remoto compactado
+    const mergedKeepRich = mergeSessionTransferSnapshot(fullSnap, compacted!);
+    assert.equal(mergedKeepRich.guides![0].lines.length, 120);
+
+    // normalizeSession preserva transferMeta cuando viene como string JSON desde Google Sheets
+    const normalized = normalizeSession({
+      id: 'ses_sync_1',
+      code: 'ABC123',
+      name: 'Guía 607672',
+      mode: 'guided',
+      status: 'open',
+      location: 'Local 121',
+      notes: '',
+      createdAt: 1000,
+      createdBy: 'Ana',
+      updatedAt: 2000,
+      expected: { '10000': 2 },
+      expectedTotal: 2,
+      hasTheoretical: true,
+      transferMeta: JSON.stringify(compacted),
+    });
+    assert.ok(normalized);
+    assert.ok(normalized!.transferMeta);
+    assert.equal(normalized!.transferMeta!.guideNumber, '607672');
+    assert.equal(normalized!.transferMeta!.shipment, '777004001952');
+  });
+
+  section('Permisos, identificadores y análisis UI de manifiestos');
+
+  test('permissions: distingue privilegios entre admin, supervisor y operador', () => {
+    assert.equal(canPublishCatalog('admin'), true);
+    assert.equal(canPublishCatalog('supervisor'), true);
+    assert.equal(canPublishCatalog('operator'), false);
+
+    assert.equal(canManageConnection('admin'), true);
+    assert.equal(canManageConnection('supervisor'), true);
+    assert.equal(canManageConnection('operator'), false);
+
+    assert.equal(canCloseSession('supervisor'), true);
+    assert.equal(canCloseSession('operator'), false);
+    assert.equal(canEditReconciliation('supervisor'), true);
+    assert.equal(canEditReconciliation('operator'), false);
+    assert.equal(canEditSession('supervisor'), true);
+    assert.equal(canEditSession('operator'), false);
+
+    assert.equal(canDeleteSession('admin'), true);
+    assert.equal(canDeleteSession('supervisor'), false);
+    assert.equal(canDeleteSession('operator'), false);
+  });
+
+  test('ids: uid, sessionCode sin colisiones y normalizeJoinCode', () => {
+    assert.ok(uid('ses_').startsWith('ses_'));
+    assert.equal(normalizeJoinCode(' ab-12_cd99xx '), 'AB12CD99');
+
+    const first = sessionCode();
+    assert.equal(first.length, 6);
+    assert.ok(/^[A-Z0-9]{6}$/.test(first));
+    const second = sessionCode([first]);
+    assert.notEqual(second, first);
+  });
+
+  test('manifestAnalysis: formatFileSize, cleanSenderName y buildEmailAnalysisState', () => {
+    assert.equal(formatFileSize(0), '');
+    assert.equal(formatFileSize(512), '512 B');
+    assert.equal(formatFileSize(2048), '2 KB');
+    assert.equal(formatFileSize(2 * 1024 * 1024), '2.0 MB');
+
+    assert.equal(
+      cleanSenderName('Bodega Central <bodegamaquilas@farmaciasknop.cl>'),
+      'bodegamaquilas@farmaciasknop.cl',
+    );
+    assert.equal(cleanSenderName('noreply@knop.cl'), 'noreply@knop.cl');
+
+    const emailItem = {
+      messageId: 'msg-x',
+      attachmentIndex: 0,
+      filename: 'Manifiesto_101.pdf',
+      mimeType: 'application/pdf',
+      size: 12000,
+      date: '2026-12-29',
+      from: 'bodega@knop.cl',
+      subject: 'Manifiesto 101',
+    };
+
+    const okState = buildEmailAnalysisState(
+      {
+        ok: true,
+        entriesAdded: 2,
+        alreadyLoaded: 0,
+        rowsDetected: 5,
+        hasTargetCommuneInText: true,
+        isLikelyScanned: false,
+        pageTextSample: '',
+        communeOnlyMatches: [],
+        warnings: [],
+        importedShipments: [{ shipment: '777001', reference: '600001' }],
+        usedDriveOcr: true,
+      },
+      emailItem,
+      { activeCommuneFilter: 'ANTOFAGASTA', activeRecipientFilter: 'LOCAL 121' },
+    );
+    assert.equal(okState.status, 'loaded');
+    assert.equal(okState.tone, 'success');
+    assert.equal(okState.label, 'Drive OCR: Cargados 2');
+    assert.ok(okState.summary.includes('Se importaron 2 envío(s)'));
+
+    const errState = buildEmailAnalysisState(
+      {
+        ok: false,
+        entriesAdded: 0,
+        alreadyLoaded: 0,
+        rowsDetected: 0,
+        hasTargetCommuneInText: false,
+        isLikelyScanned: false,
+        pageTextSample: '',
+        communeOnlyMatches: [],
+        warnings: [],
+        message: 'Timeout Drive',
+      },
+      emailItem,
+      { activeCommuneFilter: 'ANTOFAGASTA', activeRecipientFilter: 'LOCAL 121' },
+    );
+    assert.equal(errState.status, 'error');
+    assert.equal(errState.tone, 'danger');
+    assert.equal(errState.summary, 'Timeout Drive');
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

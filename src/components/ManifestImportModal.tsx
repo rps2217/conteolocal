@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Download,
   FileText,
   FileUp,
   List,
@@ -16,12 +12,18 @@ import {
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
-import { Input, Select } from './ui/Input';
 import { useConfirm } from './ui/Confirm';
-import { ReferenceGmailLinks } from './ReferenceGmailLinks';
 import { KnopDispatchTable } from './manifest/KnopDispatchTable';
 import { ManifestBatchList, type ManifestGroup } from './manifest/ManifestBatchList';
-import { useApp, store } from '../store/appStore';
+import { ManifestGmailFilterPanel } from './manifest/ManifestGmailFilterPanel';
+import { ManifestGmailCandidates } from './manifest/ManifestGmailCandidates';
+import {
+  buildEmailAnalysisState,
+  emailItemKey,
+  persistedToEmailAnalysisState,
+  type EmailAnalysisState,
+} from './manifest/manifestAnalysis';
+import { shallowEqual, store, useAppSelector } from '../store/appStore';
 import { dbGetAll } from '../lib/db';
 import {
   compareManifestGroupsByDate,
@@ -29,7 +31,6 @@ import {
   matchesManifestTarget,
 } from '../lib/manifestText';
 import {
-  buildGmailAttachmentKey,
   buildImportedManifestIndex,
   loadAnalyzedAttachments,
   resolveAttachmentAnalysis,
@@ -51,7 +52,7 @@ import {
 } from '../lib/packages';
 import { canDeleteSession } from '../lib/permissions';
 import { cn } from '../lib/cn';
-import { formatDateTime, formatNumber } from '../lib/format';
+import { formatNumber } from '../lib/format';
 import { toast } from '../lib/toast';
 import type { GmailManifestEmailItem } from '../lib/api';
 import type { ManifestShipment, OutboxItem } from '../types';
@@ -63,68 +64,23 @@ interface ManifestImportModalProps {
   onSelectShipment?: (shipment: string) => void;
 }
 
-interface EmailAnalysisState {
-  status:
-    | 'loaded'
-    | 'already_loaded'
-    | 'has_commune_only'
-    | 'has_commune_unparsed'
-    | 'other_stores'
-    | 'no_commune'
-    | 'scanned'
-    | 'unrecognized'
-    | 'error';
-  label: string;
-  tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral';
-  summary: string;
-  rowsDetected: number;
-  entriesAdded: number;
-  alreadyLoaded: number;
-  hasTargetCommuneInText: boolean;
-  isLikelyScanned: boolean;
-  pageTextSample: string;
-  communeOnlyMatches: Array<{ rowNumber?: number; recipient: string; commune: string; reference?: string; shipment?: string }>;
-  warnings: string[];
-  pdfBlobUrl?: string;
-  usedDriveOcr?: boolean;
-  manifestNumber?: string;
-  manifestDate?: string;
-  ocrMatchedLines?: string[];
-  ocrTableRowCount?: number;
-  ocrTableSource?: 'html' | 'doc' | 'none';
-  ocrMatchedRowCells?: string[][];
-  ocrCandidateTrackingNumbers?: string[];
-  ocrCandidateReferences?: string[];
-  importedShipments?: Array<{ shipment: string; reference?: string; expectedPackages?: number }>;
-  decodedBarcodesCount?: number;
-  unreadableTrackingCount?: number;
-}
-
-function emailItemKey(item: GmailManifestEmailItem): string {
-  return buildGmailAttachmentKey(item);
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function cleanSenderName(from: string): string {
-  const angle = from.match(/<([^>]+)>/);
-  return angle ? angle[1].trim() : from.trim();
-}
-
 export function ManifestImportModal({
   open,
   onClose,
   scannedShipments,
   onSelectShipment,
 }: ManifestImportModalProps) {
-  const state = useApp();
+  const { config, manifests, packages, outboxCount, online } = useAppSelector(
+    (state) => ({
+      config: state.config,
+      manifests: state.manifests,
+      packages: state.packages,
+      outboxCount: state.outboxCount,
+      online: state.online,
+    }),
+    shallowEqual,
+  );
   const confirm = useConfirm();
-  const { config } = state;
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const blobUrlsRef = useRef<string[]>([]);
 
@@ -166,8 +122,8 @@ export function ManifestImportModal({
   } | null>(null);
 
   const importedByMessageId = useMemo(
-    () => buildImportedManifestIndex(state.manifests),
-    [state.manifests],
+    () => buildImportedManifestIndex(manifests),
+    [manifests],
   );
 
   const persistAnalysisResult = (
@@ -209,26 +165,7 @@ export function ManifestImportModal({
     if (live) return live;
     const stored = resolveAttachmentAnalysis(item, persistedAnalyses, importedByMessageId);
     if (!stored) return undefined;
-    return {
-      status: stored.status,
-      label: stored.label,
-      tone: stored.tone,
-      summary: stored.summary,
-      rowsDetected: stored.rowsDetected,
-      entriesAdded: stored.entriesAdded,
-      alreadyLoaded: stored.alreadyLoaded,
-      hasTargetCommuneInText: stored.hasTargetCommuneInText,
-      isLikelyScanned: stored.isLikelyScanned,
-      pageTextSample: '',
-      communeOnlyMatches: [],
-      warnings: [],
-      usedDriveOcr: stored.usedDriveOcr,
-      manifestNumber: stored.manifestNumber,
-      manifestDate: stored.manifestDate,
-      importedShipments: stored.importedShipments,
-      decodedBarcodesCount: stored.decodedBarcodesCount,
-      unreadableTrackingCount: stored.unreadableTrackingCount,
-    };
+    return persistedToEmailAnalysisState(stored);
   };
 
   useEffect(() => {
@@ -263,27 +200,27 @@ export function ManifestImportModal({
     return () => {
       cancelled = true;
     };
-  }, [open, state.outboxCount, state.manifests.length]);
+  }, [open, outboxCount, manifests.length]);
 
   const canDelete = canDeleteSession(config.role);
   const gmailEnabled = Boolean(config.gmailManifestsEnabled);
   const hasBridgeUrl = Boolean((config.gmailBridgeUrl ?? '').trim());
-  const isGmailReady = gmailEnabled && hasBridgeUrl && !config.demo && state.online;
+  const isGmailReady = gmailEnabled && hasBridgeUrl && !config.demo && online;
 
   const activeRecipientFilter = (config.manifestFilterRecipient ?? '').trim();
   const activeCommuneFilter = (config.manifestFilterCommune ?? '').trim();
 
   const dispatchEntries = useMemo(
     () =>
-      state.manifests
+      manifests
         .filter((item) => !item.deletedAt && isOrderDispatchManifest(item))
         .sort((a, b) => b.importedAt - a.importedAt),
-    [state.manifests],
+    [manifests],
   );
 
   const linkedOrdersStats = useMemo(() => {
     const orderSet = new Set<string>();
-    for (const pkg of state.packages) {
+    for (const pkg of packages) {
       if (pkg.deletedAt) continue;
       const parts = resolvePackageParts(pkg);
       if (parts.orderNumber) {
@@ -291,14 +228,14 @@ export function ManifestImportModal({
         if (clean.length >= 4) orderSet.add(clean);
       }
     }
-    const dispatchByOrder = buildDispatchByOrderMap(state.manifests);
+    const dispatchByOrder = buildDispatchByOrderMap(manifests);
     const pending = [...orderSet].filter((ord) => !dispatchByOrder.get(ord)?.reference).length;
     return { total: orderSet.size, pending };
-  }, [state.packages, state.manifests]);
+  }, [packages, manifests]);
 
   const groupedManifests = useMemo<ManifestGroup[]>(() => {
     const byManifest = new Map<string, ManifestShipment[]>();
-    for (const item of state.manifests) {
+    for (const item of manifests) {
       if (item.deletedAt || isOrderDispatchManifest(item)) continue;
       if (
         !matchesManifestTarget(
@@ -348,7 +285,7 @@ export function ManifestImportModal({
 
     return groups.sort(compareManifestGroupsByDate);
   }, [
-    state.manifests,
+    manifests,
     scannedShipments,
     config.manifestFilterRecipient,
     config.manifestFilterCommune,
@@ -618,224 +555,13 @@ export function ManifestImportModal({
         }
       }
 
-      const communeWord = activeCommuneFilter || 'ANTOFAGASTA';
-      const ocrTag = res.usedDriveOcr ? 'Drive OCR: ' : '';
-      const barcodeCount = res.decodedBarcodes?.length ?? 0;
-      const barcodeNote =
-        barcodeCount > 0 ? ` (${barcodeCount} código(s) de barras leídos)` : '';
-      let nextState: EmailAnalysisState;
-
-      if (!res.ok) {
-        nextState = {
-          status: 'error',
-          label: 'Error',
-          tone: 'danger',
-          summary: res.message || 'No se pudo descargar o leer este PDF.',
-          rowsDetected: 0,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: false,
-          isLikelyScanned: false,
-          pageTextSample: '',
-          communeOnlyMatches: [],
-          warnings: [],
-          pdfBlobUrl,
-        };
-      } else if (res.entriesAdded > 0) {
-        nextState = {
-          status: 'loaded',
-          label: `${ocrTag}Cargados ${res.entriesAdded}`,
-          tone: 'success',
-          summary: `Se importaron ${res.entriesAdded} envío(s) del manifiesto ${res.manifestNumber || item.filename}${barcodeNote}${res.syncedToSheets ? ' y se respaldaron en Sheets' : ''}.`,
-          rowsDetected: res.rowsDetected,
-          entriesAdded: res.entriesAdded,
-          alreadyLoaded: res.alreadyLoaded,
-          hasTargetCommuneInText: res.hasTargetCommuneInText,
-          isLikelyScanned: res.isLikelyScanned,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: res.communeOnlyMatches,
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
+      const nextState = buildEmailAnalysisState(res, item, {
+        activeCommuneFilter,
+        activeRecipientFilter,
+        pdfBlobUrl,
+      });
+      if (res.ok && res.entriesAdded > 0) {
         toast.success('Envíos cargados', `${res.entriesAdded} envío(s) desde ${item.filename}`);
-      } else if (res.alreadyLoaded > 0) {
-        nextState = {
-          status: 'already_loaded',
-          label: `${ocrTag}Ya cargado`,
-          tone: 'info',
-          summary: `Se encontraron ${res.alreadyLoaded} envío(s) coincidentes (${res.manifestNumber || item.filename})${barcodeNote}, pero ya estaban cargados.`,
-          rowsDetected: res.rowsDetected,
-          entriesAdded: 0,
-          alreadyLoaded: res.alreadyLoaded,
-          hasTargetCommuneInText: res.hasTargetCommuneInText,
-          isLikelyScanned: res.isLikelyScanned,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: res.communeOnlyMatches,
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else if (res.communeOnlyMatches.length > 0) {
-        nextState = {
-          status: 'has_commune_only',
-          label: `Hay ${res.communeOnlyMatches.length} en ${communeWord}`,
-          tone: 'warning',
-          summary: `Se detectaron ${res.communeOnlyMatches.length} fila(s) con comuna ${communeWord}${barcodeNote}, pero el destinatario no coincidió exactamente con «${activeRecipientFilter}».`,
-          rowsDetected: res.rowsDetected,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: true,
-          isLikelyScanned: res.isLikelyScanned,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: res.communeOnlyMatches,
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else if (res.isLikelyScanned) {
-        nextState = {
-          status: 'scanned',
-          label: res.needsDriveOcrSetup ? 'Falta Drive API' : 'PDF escaneado',
-          tone: 'warning',
-          summary: res.needsDriveOcrSetup
-            ? 'Actualiza GmailBridge.gs a v1.2.0 y activa el servicio Drive API en Apps Script para leer fotos y escaneos con Google Drive.'
-            : 'Este PDF es una foto o escaneo sin texto seleccionable. Revisa la advertencia inferior o descárgalo para confirmarlo.',
-          rowsDetected: 0,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: false,
-          isLikelyScanned: true,
-          pageTextSample: '',
-          communeOnlyMatches: [],
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else if (res.rowsDetected === 0 && res.hasTargetCommuneInText) {
-        nextState = {
-          status: 'has_commune_unparsed',
-          label: `Menciona ${communeWord}`,
-          tone: 'warning',
-          summary: res.usedDriveOcr
-            ? `El OCR de Google Drive detectó «${communeWord}»${barcodeNote}, pero no se distinguió el número de seguimiento. Descarga el PDF para confirmarlo.`
-            : `El texto del PDF sí contiene «${communeWord}», pero el formato de tabla no coincide con el estándar de CorreosChile. Descárgalo para revisarlo.`,
-          rowsDetected: 0,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: true,
-          isLikelyScanned: false,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: [],
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else if (res.rowsDetected === 0) {
-        nextState = {
-          status: res.hasTargetCommuneInText ? 'has_commune_unparsed' : 'unrecognized',
-          label: res.hasTargetCommuneInText ? `Menciona ${communeWord}` : `Sin ${communeWord}`,
-          tone: 'neutral',
-          summary: res.usedDriveOcr
-            ? `Revisado con OCR de Google Drive${barcodeNote}: no se encontró «${communeWord}» en este documento.`
-            : `No es un manifiesto de CorreosChile o no menciona «${communeWord}».`,
-          rowsDetected: 0,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: res.hasTargetCommuneInText,
-          isLikelyScanned: false,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: [],
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else if (res.filteredOutRows > 0 && !res.hasTargetCommuneInText) {
-        const samples = res.sampleUnmatched
-          .slice(0, 3)
-          .map((s) => (s.commune ? `${s.recipient} (${s.commune})` : s.recipient))
-          .join(', ');
-        nextState = {
-          status: 'other_stores',
-          label: `Sin ${communeWord}`,
-          tone: 'neutral',
-          summary: `Se leyeron ${res.rowsDetected} fila(s), pero ninguna corresponde a ${communeWord}.${samples ? ` Ejemplos: ${samples}.` : ''}`,
-          rowsDetected: res.rowsDetected,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: false,
-          isLikelyScanned: false,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: [],
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      } else {
-        const warnText = res.warnings[0] ? ` ${res.warnings[0]}` : '';
-        nextState = {
-          status: res.hasTargetCommuneInText ? 'has_commune_unparsed' : 'no_commune',
-          label:
-            res.matchedRows > 0 || (res.unreadableTrackingCount ?? 0) > 0
-              ? 'Sin seguimiento legible'
-              : `Sin ${communeWord}`,
-          tone:
-            res.matchedRows > 0 || (res.unreadableTrackingCount ?? 0) > 0
-              ? 'warning'
-              : 'neutral',
-          summary:
-            res.matchedRows > 0 || (res.unreadableTrackingCount ?? 0) > 0
-              ? `Se detectó la fila de tu local/comuna${barcodeNote}, pero no se pudo leer el número de seguimiento.${warnText}`
-              : `No se encontraron filas coincidentes en las ${res.rowsDetected} filas leídas.${warnText}`,
-          rowsDetected: res.rowsDetected,
-          entriesAdded: 0,
-          alreadyLoaded: 0,
-          hasTargetCommuneInText: res.hasTargetCommuneInText,
-          isLikelyScanned: false,
-          pageTextSample: res.pageTextSample,
-          communeOnlyMatches: [],
-          warnings: res.warnings,
-          pdfBlobUrl,
-          usedDriveOcr: res.usedDriveOcr,
-          ocrMatchedLines: res.ocrMatchedLines,
-          decodedBarcodesCount: barcodeCount,
-          unreadableTrackingCount: res.unreadableTrackingCount,
-        };
-      }
-
-      if (res.ok) {
-        nextState = {
-          ...nextState,
-          manifestNumber: res.manifestNumber,
-          manifestDate: res.manifestDate,
-          ocrTableRowCount: res.ocrTableRowCount,
-          ocrTableSource: res.ocrTableSource,
-          ocrMatchedRowCells: res.ocrMatchedRowCells,
-          ocrCandidateTrackingNumbers: res.ocrCandidateTrackingNumbers,
-          ocrCandidateReferences: res.ocrCandidateReferences,
-          importedShipments: res.importedShipments,
-        };
       }
 
       setAnalysisByKey((prev) => ({ ...prev, [key]: nextState }));
@@ -902,7 +628,7 @@ export function ManifestImportModal({
       };
       const added = await store.importManifestEntries([entry]);
       let syncedToSheets = false;
-      if (added > 0 && config.apiUrl && !config.demo && state.online) {
+      if (added > 0 && config.apiUrl && !config.demo && online) {
         const cloud = await store.syncManifestsNow();
         syncedToSheets = cloud.syncedToSheets;
       }
@@ -1193,7 +919,7 @@ export function ManifestImportModal({
                       ? 'Sin configurar'
                       : config.demo
                         ? 'Modo demo'
-                        : state.online
+                        : online
                           ? 'Activo'
                           : 'Sin red'}
                 </Badge>
@@ -1259,98 +985,25 @@ export function ManifestImportModal({
                 </div>
 
                 {optionsOpen ? (
-                  <div className="space-y-3 rounded-xl border border-line bg-surface p-3">
-                    <div className="space-y-2.5">
-                      <Select
-                        label="Antigüedad"
-                        value={days}
-                        onChange={setDays}
-                        options={[
-                          { value: '30', label: 'Últimos 30 días' },
-                          { value: '60', label: 'Últimos 60 días' },
-                          { value: '90', label: 'Últimos 90 días' },
-                          { value: '180', label: 'Últimos 180 días' },
-                        ]}
-                      />
-                      <Input
-                        label="Correos de origen (separados por coma)"
-                        value={sendersDraft}
-                        onChange={(event) => setSendersDraft(event.target.value)}
-                        placeholder="bodegamaquilas@farmaciasknop.cl, recetario1@farmaciasknop.cl"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                      />
-                    </div>
-                    <div className="space-y-2 border-t border-line/70 pt-2.5">
-                      {activeRecipientFilter || activeCommuneFilter ? (
-                        <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
-                          <input
-                            type="checkbox"
-                            checked={filterLocalOnly}
-                            onChange={(event) => setFilterLocalOnly(event.target.checked)}
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
-                          />
-                          <span>
-                            Filtrar solo{' '}
-                            <strong>
-                              {[activeRecipientFilter, activeCommuneFilter].filter(Boolean).join(' · ')}
-                            </strong>{' '}
-                            <span className="text-muted">
-                              (desmarca para traer todos los locales)
-                            </span>
-                          </span>
-                        </label>
-                      ) : null}
-                      {filterLocalOnly && activeCommuneFilter ? (
-                        <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
-                          <input
-                            type="checkbox"
-                            checked={communeOnlyMode}
-                            onChange={(event) => setCommuneOnlyMode(event.target.checked)}
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
-                          />
-                          <span>
-                            Buscar solo por columna comuna{' '}
-                            <strong>{activeCommuneFilter}</strong>{' '}
-                            <span className="text-muted">
-                              (ignora diferencias en el nombre del destinatario)
-                            </span>
-                          </span>
-                        </label>
-                      ) : null}
-                      <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
-                        <input
-                          type="checkbox"
-                          checked={requireWordDraft}
-                          onChange={(event) => setRequireWordDraft(event.target.checked)}
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand"
-                        />
-                        <span>
-                          Exigir palabra «manifiesto» en asunto o texto{' '}
-                          <span className="text-muted">
-                            (desmarcado incluye adjuntos tipo Manifiesto_fecha.pdf)
-                          </span>
-                        </span>
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-muted">
-                        {sendersDirty
-                          ? `${parsedDraftSenders.length} correo(s) o regla listos para guardar`
-                          : `Guardado (${savedSenders.length} remitentes activos)`}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={savingSenders}
-                        disabled={!sendersDirty || parsedDraftSenders.length === 0}
-                        onClick={() => void saveSenders()}
-                      >
-                        Guardar filtro
-                      </Button>
-                    </div>
-                  </div>
+                  <ManifestGmailFilterPanel
+                    days={days}
+                    sendersDraft={sendersDraft}
+                    filterLocalOnly={filterLocalOnly}
+                    communeOnlyMode={communeOnlyMode}
+                    requireWordDraft={requireWordDraft}
+                    activeRecipientFilter={activeRecipientFilter}
+                    activeCommuneFilter={activeCommuneFilter}
+                    sendersDirty={sendersDirty}
+                    parsedDraftSendersCount={parsedDraftSenders.length}
+                    savedSendersCount={savedSenders.length}
+                    savingSenders={savingSenders}
+                    onDaysChange={setDays}
+                    onSendersDraftChange={setSendersDraft}
+                    onFilterLocalOnlyChange={setFilterLocalOnly}
+                    onCommuneOnlyModeChange={setCommuneOnlyMode}
+                    onRequireWordDraftChange={setRequireWordDraft}
+                    onSaveSenders={() => void saveSenders()}
+                  />
                 ) : null}
               </div>
             ) : null}
@@ -1404,421 +1057,37 @@ export function ManifestImportModal({
           </div>
         ) : null}
 
-        {/* Listado interactivo de correos detectados en Gmail (más reciente a más antiguo) */}
-        {candidateListOpen ? (() => {
-          const analyzedCount = candidateEmails.filter((item) =>
-            Boolean(getEffectiveAnalysis(item)),
-          ).length;
-          const visibleCandidateEmails = hideAnalyzedEmails
-            ? candidateEmails.filter((item) => !getEffectiveAnalysis(item))
-            : candidateEmails;
-
-          return (
-          <div className="space-y-2 rounded-2xl border border-brand/25 bg-surface-2/40 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink">
-                  <Mail className="h-3.5 w-3.5 text-brand" />
-                  Correos detectados ({formatNumber(candidateEmails.length)})
-                </h3>
-                <span className="text-[11px] text-muted">
-                  Más reciente primero · {formatNumber(analyzedCount)} analizados
-                  {candidateHasMore ? ' · Hay más correos antiguos' : ''}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {analyzedCount > 0 ? (
-                  <Button
-                    size="sm"
-                    variant={hideAnalyzedEmails ? 'secondary' : 'ghost'}
-                    onClick={() => setHideAnalyzedEmails((prev) => !prev)}
-                  >
-                    {hideAnalyzedEmails
-                      ? `Mostrar todos (${formatNumber(candidateEmails.length)})`
-                      : `Ocultar analizados (${formatNumber(analyzedCount)})`}
-                  </Button>
-                ) : null}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setCandidateListOpen(false)}
-                >
-                  Ocultar lista
-                </Button>
-              </div>
-            </div>
-
-            {candidateNotice ? (
-              <p className="rounded-xl border border-warning/30 bg-warning-soft/70 px-3 py-2 text-[11px] leading-relaxed text-warning">
-                {candidateNotice}
-              </p>
-            ) : null}
-
-            {candidateEmails.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted">
-                No hay correos con archivos PDF adjuntos en el rango seleccionado.
-              </p>
-            ) : visibleCandidateEmails.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted">
-                Todos los correos detectados ({formatNumber(candidateEmails.length)}) ya fueron analizados.
-              </p>
-            ) : (
-              <div className="max-h-[340px] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
-                {visibleCandidateEmails.map((item) => {
-                  const key = emailItemKey(item);
-                  const isAnalyzing = Boolean(analyzingKeys[key]);
-                  const analysis = getEffectiveAnalysis(item);
-                  const isExpanded = expandedEmailKey === key;
-                  const sizeLabel = formatFileSize(item.size);
-                  return (
-                    <div key={key} className="p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate font-mono text-xs font-bold text-ink">
-                              {item.filename}
-                            </span>
-                            {sizeLabel ? (
-                              <span className="text-[11px] text-muted">{sizeLabel}</span>
-                            ) : null}
-                            {analysis ? (
-                              <Badge tone={analysis.tone}>{analysis.label}</Badge>
-                            ) : (
-                              <Badge tone="neutral">Sin analizar</Badge>
-                            )}
-                          </div>
-                          <p className="truncate text-xs text-ink/90">
-                            {item.subject || '(Sin asunto)'}
-                          </p>
-                          <p className="text-[11px] text-muted">
-                            {formatDateTime(item.dateMs)} · {cleanSenderName(item.from)}
-                          </p>
-                        </div>
-
-                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            variant={analysis ? 'secondary' : 'primary'}
-                            loading={isAnalyzing}
-                            disabled={syncingGmail || parsingPdf}
-                            onClick={() => void handleAnalyzeEmail(item)}
-                            icon={<Search className="h-3.5 w-3.5" />}
-                          >
-                            {analysis ? 'Reanalizar' : 'Analizar'}
-                          </Button>
-                          {analysis?.pdfBlobUrl ? (
-                            <a
-                              href={analysis.pdfBlobUrl}
-                              download={item.filename}
-                              className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:bg-surface"
-                              title="Descargar este PDF para revisarlo"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span className="hidden sm:inline">PDF</span>
-                            </a>
-                          ) : null}
-                          {analysis ? (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedEmailKey(isExpanded ? null : key)}
-                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:text-ink"
-                              aria-label="Ver detalle del análisis"
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="h-4 w-4" />
-                              ) : (
-                                <ChevronDown className="h-4 w-4" />
-                              )}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      {analysis && isExpanded ? (
-                        <div className="mt-2.5 space-y-2 rounded-xl border border-line/80 bg-surface-2/60 p-2.5 text-[11px] leading-relaxed">
-                          <p className="font-medium text-ink">{analysis.summary}</p>
-                          <div className="flex flex-wrap gap-2 text-muted">
-                            <span>
-                              Filas tabla: <strong className="text-ink">{analysis.rowsDetected}</strong>
-                            </span>
-                            <span>
-                              ¿Contiene «{activeCommuneFilter || 'ANTOFAGASTA'}»?:{' '}
-                              <strong
-                                className={
-                                  analysis.hasTargetCommuneInText ? 'text-success' : 'text-muted'
-                                }
-                              >
-                                {analysis.hasTargetCommuneInText ? 'Sí' : 'No'}
-                              </strong>
-                            </span>
-                            {analysis.usedDriveOcr ? (
-                              <span>
-                                Lectura: <strong className="text-ink">OCR Google Drive</strong>
-                              </span>
-                            ) : null}
-                            {analysis.ocrTableRowCount && analysis.ocrTableRowCount > 0 ? (
-                              <span>
-                                {analysis.ocrTableSource === 'html' ? 'Tabla HTML' : 'Tabla Docs'}:{' '}
-                                <strong className="text-success">
-                                  {analysis.ocrTableRowCount} filas
-                                </strong>
-                              </span>
-                            ) : analysis.usedDriveOcr ? (
-                              <span>
-                                Tabla: <strong className="text-warning">no detectada</strong>
-                              </span>
-                            ) : null}
-                            {analysis.decodedBarcodesCount ? (
-                              <span>
-                                Códigos de barras leídos:{' '}
-                                <strong className="text-success">
-                                  {analysis.decodedBarcodesCount}
-                                </strong>
-                              </span>
-                            ) : null}
-                          </div>
-                          {analysis.ocrMatchedRowCells && analysis.ocrMatchedRowCells.length > 0 ? (
-                            <div className="space-y-1.5 rounded-lg border border-line bg-surface px-2.5 py-2">
-                              <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
-                                Celdas de la fila {activeCommuneFilter || 'ANTOFAGASTA'} (
-                                {analysis.ocrTableSource === 'html' ? 'HTML' : 'Docs'})
-                              </p>
-                              <div className="space-y-1">
-                                {analysis.ocrMatchedRowCells.slice(0, 5).map((cells, rIdx) => (
-                                  <div
-                                    key={`${key}-rowcells-${rIdx}`}
-                                    className="flex flex-wrap gap-1"
-                                  >
-                                    {cells.map((cell, cIdx) => (
-                                      <span
-                                        key={`${key}-rowcells-${rIdx}-${cIdx}`}
-                                        className="rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink"
-                                      >
-                                        {cell}
-                                      </span>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          ) : analysis.ocrMatchedLines && analysis.ocrMatchedLines.length > 0 ? (
-                            <div className="space-y-1 rounded-lg border border-line bg-surface px-2.5 py-2">
-                              <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
-                                Líneas con {activeCommuneFilter || 'ANTOFAGASTA'} detectadas
-                              </p>
-                              <ul className="space-y-0.5 font-mono text-[10px] text-ink">
-                                {analysis.ocrMatchedLines.slice(0, 5).map((line, idx) => (
-                                  <li key={`${key}-ocr-${idx}`} className="truncate">
-                                    {line}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          ) : null}
-                          {analysis.warnings.length > 0 ? (
-                            <p className="rounded-lg border border-warning/30 bg-warning-soft/60 px-2 py-1 text-warning">
-                              {analysis.warnings[0]}
-                            </p>
-                          ) : null}
-                          {analysis.communeOnlyMatches.length > 0 ? (
-                            <div className="space-y-1.5 rounded-lg border border-warning/30 bg-warning-soft/50 p-2">
-                              <p className="font-semibold text-warning">
-                                Filas encontradas en {activeCommuneFilter || 'ANTOFAGASTA'}:
-                              </p>
-                              <ul className="space-y-0.5 text-ink">
-                                {analysis.communeOnlyMatches.slice(0, 5).map((m, idx) => (
-                                  <li key={`${key}-cm-${idx}`}>
-                                    Fila {m.rowNumber ?? '?'}: <strong>{m.recipient}</strong>
-                                    {m.reference ? ` · Ref ${m.reference}` : ''}
-                                  </li>
-                                ))}
-                              </ul>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                loading={isAnalyzing}
-                                onClick={() =>
-                                  void handleAnalyzeEmail(item, {
-                                    ignoreTargetFilter: false,
-                                    communeOnly: true,
-                                  })
-                                }
-                              >
-                                Importar filas de {activeCommuneFilter || 'ANTOFAGASTA'}
-                              </Button>
-                            </div>
-                          ) : null}
-                          {analysis.importedShipments && analysis.importedShipments.length > 0 ? (
-                            <div className="space-y-1.5 rounded-lg border border-success/30 bg-success-soft/40 p-2.5">
-                              <p className="text-[10px] font-bold uppercase tracking-wide text-success">
-                                Envíos capturados (Seguimiento y Referencia)
-                              </p>
-                              <div className="space-y-1">
-                                {analysis.importedShipments.slice(0, 6).map((row) => (
-                                  <div
-                                    key={`${key}-imp-${row.shipment}`}
-                                    className="space-y-1.5 rounded-lg border border-line/70 bg-surface px-2.5 py-1.5"
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-                                        <span className="text-ink">
-                                          <span className="text-muted">Seg:</span>{' '}
-                                          <strong>{row.shipment}</strong>
-                                        </span>
-                                        <span className="text-ink">
-                                          <span className="text-muted">Ref:</span>{' '}
-                                          <strong>{row.reference || '—'}</strong>
-                                        </span>
-                                        <span className="text-ink">
-                                          <span className="text-muted">Bultos:</span>{' '}
-                                          <strong>{row.expectedPackages ?? 1}</strong>
-                                        </span>
-                                      </div>
-                                      {row.reference ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => void copyReferenceText(row.reference!)}
-                                          className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:border-brand/50 hover:text-brand"
-                                          title="Copiar referencia para buscar la guía en Gmail"
-                                        >
-                                          <Copy className="h-3 w-3" />
-                                          Copiar ref
-                                        </button>
-                                      ) : null}
-                                    </div>
-                                    {row.reference ? (
-                                      <ReferenceGmailLinks reference={row.reference} />
-                                    ) : null}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          ) : null}
-                          {analysis.hasTargetCommuneInText &&
-                          analysis.entriesAdded === 0 &&
-                          analysis.alreadyLoaded === 0 ? (
-                            <div className="space-y-2 rounded-lg border border-brand/25 bg-surface p-2.5">
-                              {analysis.ocrCandidateTrackingNumbers &&
-                              analysis.ocrCandidateTrackingNumbers.length > 0 ? (
-                                <div className="space-y-1">
-                                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
-                                    Posibles números de seguimiento leídos por Drive (toca para elegir)
-                                  </p>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {analysis.ocrCandidateTrackingNumbers.slice(0, 12).map((num) => (
-                                      <button
-                                        key={`${key}-cand-${num}`}
-                                        type="button"
-                                        onClick={() =>
-                                          setManualTrackingByKey((prev) => ({
-                                            ...prev,
-                                            [key]: num,
-                                          }))
-                                        }
-                                        className={cn(
-                                          'rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition',
-                                          manualTrackingByKey[key] === num
-                                            ? 'border-brand bg-brand-soft text-brand'
-                                            : 'border-line bg-surface-2 text-ink hover:border-brand/50',
-                                        )}
-                                      >
-                                        {num}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              ) : null}
-                              {analysis.ocrCandidateReferences &&
-                              analysis.ocrCandidateReferences.length > 0 ? (
-                                <div className="space-y-1">
-                                  <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
-                                    Posibles referencias leídas por Drive (toca para elegir)
-                                  </p>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {analysis.ocrCandidateReferences.slice(0, 12).map((ref) => (
-                                      <button
-                                        key={`${key}-ref-${ref}`}
-                                        type="button"
-                                        onClick={() =>
-                                          setManualReferenceByKey((prev) => ({
-                                            ...prev,
-                                            [key]: ref,
-                                          }))
-                                        }
-                                        className={cn(
-                                          'rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition',
-                                          manualReferenceByKey[key] === ref
-                                            ? 'border-brand bg-brand-soft text-brand'
-                                            : 'border-line bg-surface-2 text-ink hover:border-brand/50',
-                                        )}
-                                      >
-                                        {ref}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              ) : null}
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={manualTrackingByKey[key] ?? ''}
-                                  onChange={(event) =>
-                                    setManualTrackingByKey((prev) => ({
-                                      ...prev,
-                                      [key]: event.target.value,
-                                    }))
-                                  }
-                                  placeholder="N° seguimiento (ej. 770003901851)"
-                                  className="min-h-9 min-w-[180px] flex-1 rounded-xl border border-line bg-surface-2 px-3 font-mono text-xs text-ink outline-none focus:border-brand"
-                                />
-                                <input
-                                  type="text"
-                                  value={manualReferenceByKey[key] ?? ''}
-                                  onChange={(event) =>
-                                    setManualReferenceByKey((prev) => ({
-                                      ...prev,
-                                      [key]: event.target.value,
-                                    }))
-                                  }
-                                  placeholder="Referencia / Guía (ej. F2316/1299528)"
-                                  autoCapitalize="characters"
-                                  className="min-h-9 min-w-[180px] flex-1 rounded-xl border border-line bg-surface-2 px-3 font-mono text-xs text-ink outline-none focus:border-brand"
-                                />
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  loading={savingManualKey === key}
-                                  disabled={(manualTrackingByKey[key] ?? '').replace(/\D+/g, '').length < 8}
-                                  onClick={() =>
-                                    void handleSaveManualTracking(
-                                      item,
-                                      analysis,
-                                      manualTrackingByKey[key] ?? '',
-                                      manualReferenceByKey[key] ?? '',
-                                    )
-                                  }
-                                >
-                                  Guardar
-                                </Button>
-                              </div>
-                            </div>
-                          ) : null}
-                          {analysis.pageTextSample ? (
-                            <p className="line-clamp-2 font-mono text-[10px] text-muted">
-                              Vista previa: {analysis.pageTextSample}
-                            </p>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          );
-        })() : null}
+        {candidateListOpen ? (
+          <ManifestGmailCandidates
+            candidateEmails={candidateEmails}
+            candidateHasMore={candidateHasMore}
+            candidateNotice={candidateNotice}
+            hideAnalyzedEmails={hideAnalyzedEmails}
+            analyzingKeys={analyzingKeys}
+            expandedEmailKey={expandedEmailKey}
+            manualTrackingByKey={manualTrackingByKey}
+            manualReferenceByKey={manualReferenceByKey}
+            savingManualKey={savingManualKey}
+            activeCommuneFilter={activeCommuneFilter}
+            syncingGmail={syncingGmail}
+            parsingPdf={parsingPdf}
+            getEffectiveAnalysis={getEffectiveAnalysis}
+            onToggleHideAnalyzed={() => setHideAnalyzedEmails((prev) => !prev)}
+            onCloseList={() => setCandidateListOpen(false)}
+            onToggleExpandedEmail={setExpandedEmailKey}
+            onAnalyzeEmail={(item, overrides) => void handleAnalyzeEmail(item, overrides)}
+            onCopyReference={(val) => void copyReferenceText(val)}
+            onManualTrackingChange={(key, value) =>
+              setManualTrackingByKey((prev) => ({ ...prev, [key]: value }))
+            }
+            onManualReferenceChange={(key, value) =>
+              setManualReferenceByKey((prev) => ({ ...prev, [key]: value }))
+            }
+            onSaveManualTracking={(item, analysis, code, ref) =>
+              void handleSaveManualTracking(item, analysis, code, ref)
+            }
+          />
+        ) : null}
 
         <ManifestBatchList
           groups={groupedManifests}
@@ -1829,7 +1098,7 @@ export function ManifestImportModal({
           canDelete={canDelete}
           showSyncSheets={Boolean(!config.demo && config.apiUrl)}
           syncingSheets={syncingSheets}
-          syncSheetsDisabled={!state.online || syncingGmail || parsingPdf}
+          syncSheetsDisabled={!online || syncingGmail || parsingPdf}
           scannedShipments={scannedShipments}
           onSyncSheets={() => void handleSyncSheets()}
           onDeleteManifest={(group) => void deleteManifest(group)}

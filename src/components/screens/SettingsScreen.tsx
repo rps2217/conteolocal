@@ -1,39 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cloud,
-  Database,
-  Download,
-  Eye,
-  FlaskConical,
   LockKeyhole,
-  Moon,
-  MonitorSmartphone,
-  RefreshCw,
-  Save,
-  ScanLine,
   ShieldCheck,
   SlidersHorizontal,
-  Smartphone,
-  Sun,
   Unlock,
-  UserRound,
-  Volume2,
   WifiOff,
 } from 'lucide-react';
 import { AppShell } from '../AppShell';
-import { Card, CardHeader } from '../ui/Card';
-import { Button } from '../ui/Button';
-import { Input, Select } from '../ui/Input';
-import { Toggle } from '../ui/Toggle';
-import { Segmented } from '../ui/Segmented';
+import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { useConfirm } from '../ui/Confirm';
 import { AdminPinModal } from '../AdminPinModal';
 import { CodeViewerModal } from '../CodeViewerModal';
+import { DailyPreferencesCards } from '../settings/DailyPreferencesCards';
+import { AccessAndDeviceSection } from '../settings/AccessAndDeviceSection';
 import { GoogleSheetsConnectionSection } from '../settings/GoogleSheetsConnectionSection';
 import { GmailBridgeSection } from '../settings/GmailBridgeSection';
 import { CatalogExcelSection } from '../settings/CatalogExcelSection';
@@ -52,18 +35,12 @@ import {
   uploadCatalog,
   verifyCatalogPublication,
 } from '../../lib/api';
-import { copyText, downloadFile, formatDateTime, formatNumber, safeFilename } from '../../lib/format';
+import { copyText, downloadFile, formatDateTime, safeFilename } from '../../lib/format';
 import { toast } from '../../lib/toast';
 import { go } from '../../lib/router';
 import { cn } from '../../lib/cn';
 import { parseExcelCatalog } from '../../lib/excelCatalog';
-import {
-  canManageConnection,
-  canPublishCatalog,
-  ROLE_DESCRIPTION,
-  ROLE_LABEL,
-} from '../../lib/permissions';
-import { lockDevice } from '../../lib/authLock';
+import { canManageConnection, canPublishCatalog } from '../../lib/permissions';
 import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_MANIFEST_SENDERS,
@@ -72,7 +49,6 @@ import {
   parseManifestSenders,
   resolveAccessPins,
 } from '../../lib/storage';
-import type { UserRole } from '../../types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -788,257 +764,30 @@ export function SettingsScreen() {
       subtitle="Uso diario del equipo y configuración avanzada"
     >
       <div className="space-y-4 lg:space-y-5">
-        {config.demo ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-info/25 bg-info-soft px-4 py-3 text-xs text-info lg:text-[15px]">
-            <FlaskConical className="h-4 w-4 shrink-0 lg:h-5 lg:w-5" />
-            <span className="flex-1">
-              Modo demo activo. Los cambios no se sincronizan con Google Sheets.
-            </span>
-            <Button size="sm" variant="secondary" onClick={() => void leaveDemo()}>
-              Salir del demo
-            </Button>
-          </div>
-        ) : null}
-
-        {/* USO DIARIO */}
-        <div className="space-y-4 lg:space-y-5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-muted lg:text-sm">
-              Uso diario
-            </h2>
-            <span className="text-xs text-muted lg:text-sm">
-              {formatNumber(productsCount)} productos en catálogo
-            </span>
-          </div>
-
-          {/* Barra compacta de acceso actual */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 shadow-[var(--shadow-card)]">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-strong dark:text-brand">
-                <UserRound className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-ink lg:text-sm">Acceso actual</span>
-                  <Badge tone={adminUnlocked ? 'success' : 'neutral'}>{ROLE_LABEL[config.role]}</Badge>
-                </div>
-                {config.deviceName ? (
-                  <p className="truncate text-[11px] text-muted lg:text-xs">{config.deviceName}</p>
-                ) : null}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {!adminUnlocked ? (
-                <Button size="sm" variant="ghost" onClick={requestRoleUnlock} icon={<Unlock className="h-3.5 w-3.5" />}>
-                  Modo Admin
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={lockDevice}
-                icon={<LockKeyhole className="h-4 w-4" />}
-              >
-                Bloquear / Cambiar acceso
-              </Button>
-            </div>
-          </div>
-
-          <Card>
-            <CardHeader
-              icon={<Sun className="h-4 w-4" />}
-              title="Apariencia y feedback"
-              subtitle="Optimizado para uso prolongado en bodega."
-            />
-            <div className="p-4 lg:p-6">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">
-                Tema
-              </p>
-              <Segmented
-                value={config.theme}
-                onChange={(theme) => store.updateConfig({ theme })}
-                options={[
-                  { value: 'light', label: 'Claro', icon: <Sun className="h-3 w-3" /> },
-                  { value: 'dark', label: 'Oscuro', icon: <Moon className="h-3 w-3" /> },
-                  { value: 'system', label: 'Auto', icon: <MonitorSmartphone className="h-3 w-3" /> },
-                ]}
-                className="w-full [&>button]:flex-1"
-              />
-              <div className="mt-2 divide-y divide-line lg:grid lg:grid-cols-2 lg:gap-6 lg:divide-y-0">
-                <Toggle
-                  label="Sonido de confirmación"
-                  description="Un tono distinto por lectura correcta, advertencia o error."
-                  checked={config.sound}
-                  onChange={(sound) => store.updateConfig({ sound })}
-                  icon={<Volume2 className="h-4 w-4" />}
-                />
-                <Toggle
-                  label="Vibración"
-                  description="Confirma cada escaneo con una vibración corta."
-                  checked={config.vibrate}
-                  onChange={(vibrate) => store.updateConfig({ vibrate })}
-                  icon={<Smartphone className="h-4 w-4" />}
-                />
-              </div>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader
-              icon={<SlidersHorizontal className="h-4 w-4" />}
-              title="Escaneo y sincronización"
-              subtitle="Comportamiento del lector y respaldo en la nube."
-              action={
-                <Badge
-                  tone={syncError ? 'danger' : online ? 'success' : 'warning'}
-                  dot
-                >
-                  {syncError ? 'Con error' : online ? 'En línea' : 'Sin conexión'}
-                </Badge>
-              }
-            />
-            <div className="grid gap-4 p-4 lg:grid-cols-2 lg:gap-6 lg:p-6">
-              <div className="divide-y divide-line">
-                <Toggle
-                  label="Escaneo continuo"
-                  description="Mantiene la cámara abierta para leer varios códigos seguidos."
-                  checked={config.continuousScan}
-                  onChange={(continuousScan) => store.updateConfig({ continuousScan })}
-                  icon={<Eye className="h-4 w-4" />}
-                />
-                <Toggle
-                  label="Modo conteo compacto"
-                  description="En móvil prioriza visor, producto activo y ajuste rápido."
-                  checked={config.simpleMode}
-                  onChange={(simpleMode) => store.updateConfig({ simpleMode })}
-                  icon={<ScanLine className="h-4 w-4" />}
-                />
-                <Toggle
-                  label="Pedir cantidad al escanear"
-                  description="Abre el teclado tras cada lectura para ingresar bultos o cajas."
-                  checked={config.askQuantityOnScan}
-                  onChange={(askQuantityOnScan) => store.updateConfig({ askQuantityOnScan })}
-                  icon={<SlidersHorizontal className="h-4 w-4" />}
-                />
-                <Toggle
-                  label="Sincronización automática"
-                  description="Envía y recibe cambios cada 25 segundos con conexión."
-                  checked={config.autoSync}
-                  onChange={(autoSync) => store.updateConfig({ autoSync })}
-                  icon={<RefreshCw className="h-4 w-4" />}
-                />
-                <div className="pt-3.5">
-                  <Select
-                    label="Cámara preferida"
-                    value={config.cameraFacing}
-                    onChange={(value) =>
-                      store.updateConfig({ cameraFacing: value === 'user' ? 'user' : 'environment' })
-                    }
-                    options={[
-                      { value: 'environment', label: 'Trasera (recomendada para bodega)' },
-                      { value: 'user', label: 'Frontal' },
-                    ]}
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface-2 p-4">
-                <div className="space-y-3">
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Catálogo</p>
-                      <p className="tabular mt-0.5 text-lg font-bold text-ink">{formatNumber(productsCount)}</p>
-                    </div>
-                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">En cola</p>
-                      <p className={cn('tabular mt-0.5 text-lg font-bold', outboxCount > 0 ? 'text-warning' : 'text-ink')}>
-                        {formatNumber(outboxCount)}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-line bg-surface px-2.5 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Sesiones</p>
-                      <p className="tabular mt-0.5 text-lg font-bold text-ink">
-                        {formatNumber(sessionsCount)}
-                      </p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-muted lg:text-sm">
-                    Última sincronización:{' '}
-                    <strong className="text-ink">
-                      {lastSyncAt ? formatDateTime(lastSyncAt) : 'Nunca'}
-                    </strong>
-                    {catalogInfo?.sheet ? ` · ${catalogInfo.sheet}` : ''}
-                  </p>
-                  {syncError ? (
-                    <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span className="flex-1">{syncError}</span>
-                      <button type="button" onClick={() => store.dismissSyncError()} className="font-bold underline">
-                        Ocultar
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <Button
-                    size="sm"
-                    onClick={() => void store.syncNow('manual')}
-                    disabled={!config.apiUrl || config.demo}
-                    icon={<RefreshCw className="h-4 w-4" />}
-                  >
-                    Sincronizar ahora
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    loading={syncing}
-                    onClick={() => void syncCatalog()}
-                    disabled={!config.apiUrl || config.demo}
-                    icon={<Database className="h-4 w-4" />}
-                  >
-                    Actualizar catálogo
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* Instalación compacta */}
-          {installed ? (
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-success/25 bg-success-soft px-4 py-2.5 text-xs text-success lg:text-sm">
-              <span className="inline-flex items-center gap-2 font-semibold">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                ConteoPro ya está instalado como aplicación en este equipo.
-              </span>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-line bg-surface px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setInstallOpen((prev) => !prev)}
-                  className="flex items-center gap-2 text-xs font-semibold text-ink lg:text-sm"
-                >
-                  <Smartphone className="h-4 w-4 text-brand" />
-                  <span>Instalar en móvil o PDA para uso sin señal</span>
-                  {installOpen ? <ChevronUp className="h-4 w-4 text-muted" /> : <ChevronDown className="h-4 w-4 text-muted" />}
-                </button>
-                {installPrompt ? (
-                  <Button size="sm" onClick={() => void installApp()} icon={<Download className="h-4 w-4" />}>
-                    Instalar app
-                  </Button>
-                ) : null}
-              </div>
-              {installOpen ? (
-                <div className="mt-2.5 space-y-1.5 border-t border-line pt-2.5 text-xs text-muted lg:text-sm">
-                  <p>{installHint}</p>
-                  <p>La cámara requiere HTTPS; en red local sin certificado usa pistola láser o ingreso manual.</p>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
+        <DailyPreferencesCards
+          config={config}
+          adminUnlocked={adminUnlocked}
+          productsCount={productsCount}
+          outboxCount={outboxCount}
+          sessionsCount={sessionsCount}
+          catalogInfo={catalogInfo}
+          online={online}
+          lastSyncAt={lastSyncAt}
+          syncError={syncError}
+          syncing={syncing}
+          installed={installed}
+          hasInstallPrompt={Boolean(installPrompt)}
+          installOpen={installOpen}
+          installHint={installHint}
+          onLeaveDemo={() => void leaveDemo()}
+          onRequestRoleUnlock={requestRoleUnlock}
+          onUpdateConfig={(patch) => store.updateConfig(patch)}
+          onSyncNow={() => void store.syncNow('manual')}
+          onSyncCatalog={() => void syncCatalog()}
+          onDismissSyncError={() => store.dismissSyncError()}
+          onToggleInstallOpen={() => setInstallOpen((prev) => !prev)}
+          onInstallApp={() => void installApp()}
+        />
 
         {/* CONFIGURACIÓN AVANZADA / ADMINISTRADOR */}
         <Card className="overflow-hidden">
@@ -1082,107 +831,20 @@ export function SettingsScreen() {
 
           {advancedOpen && adminUnlocked ? (
             <div className="space-y-5 border-t border-line p-4 lg:p-6">
-              {/* Seguridad con PINs de acceso */}
-              <div className="rounded-2xl border border-line bg-surface-2/70 p-4">
-                <div className="flex flex-col gap-3">
-                  <div className="space-y-1">
-                    <p className="flex items-center gap-2 text-sm font-bold text-ink">
-                      <ShieldCheck className="h-4 w-4 text-brand" />
-                      Códigos de acceso por rol (4 dígitos)
-                    </p>
-                    <p className="text-xs text-muted lg:text-sm">
-                      La pantalla de bloqueo asigna el rol automáticamente según el código ingresado.
-                    </p>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
-                        PIN Administrador (privilegios completos)
-                      </span>
-                      <input
-                        value={adminPinDraft}
-                        onChange={(event) => setAdminPinDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
-                        inputMode="numeric"
-                        maxLength={4}
-                        placeholder={DEFAULT_ADMIN_PIN}
-                        aria-label="PIN de administrador"
-                        className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-center font-mono text-base font-bold tracking-[0.25em] text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013]"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
-                        PIN Operador (conteo + cuadratura solo lectura)
-                      </span>
-                      <input
-                        value={operatorPinDraft}
-                        onChange={(event) => setOperatorPinDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
-                        inputMode="numeric"
-                        maxLength={4}
-                        placeholder={DEFAULT_OPERATOR_PIN}
-                        aria-label="PIN de operador"
-                        className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-center font-mono text-base font-bold tracking-[0.25em] text-ink outline-none focus:border-brand dark:border-[#525260] dark:bg-[#101013]"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={resetAccessPins}
-                      disabled={adminPinDraft === DEFAULT_ADMIN_PIN && operatorPinDraft === DEFAULT_OPERATOR_PIN}
-                    >
-                      Restaurar {DEFAULT_ADMIN_PIN} / {DEFAULT_OPERATOR_PIN}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={saveAccessPins}
-                      disabled={adminPinDraft === effectiveAdminPin && operatorPinDraft === effectiveOperatorPin}
-                      icon={<Save className="h-4 w-4" />}
-                    >
-                      Guardar PINs
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Identificación opcional del dispositivo y rol manual */}
-              <div className="rounded-2xl border border-line bg-surface-2/50 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-2 text-sm font-bold text-ink">
-                    <Smartphone className="h-4 w-4 text-brand" />
-                    Identificación del dispositivo (opcional)
-                  </p>
-                  <Button size="sm" variant="secondary" onClick={saveIdentity} disabled={!identityDirty} icon={<Save className="h-4 w-4" />}>
-                    Guardar
-                  </Button>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Input
-                    label="Nombre del equipo"
-                    value={draft.deviceName}
-                    onChange={(event) => setDraft((current) => ({ ...current, deviceName: event.target.value }))}
-                    placeholder="Ej. PDA bodega 02"
-                    icon={<Smartphone className="h-4 w-4" />}
-                  />
-                  <Input
-                    label="Etiqueta de operador"
-                    value={draft.userName}
-                    onChange={(event) => setDraft((current) => ({ ...current, userName: event.target.value }))}
-                    placeholder="Opcional"
-                    icon={<UserRound className="h-4 w-4" />}
-                  />
-                  <Select
-                    label="Rol en sesión actual"
-                    value={draft.role}
-                    onChange={(role) => setDraft((current) => ({ ...current, role: role as UserRole }))}
-                    options={Object.entries(ROLE_LABEL).map(([value, label]) => ({
-                      value,
-                      label: `${label} · ${ROLE_DESCRIPTION[value as UserRole]}`,
-                    }))}
-                  />
-                </div>
-              </div>
+              <AccessAndDeviceSection
+                draft={draft}
+                setDraft={setDraft}
+                adminPinDraft={adminPinDraft}
+                setAdminPinDraft={setAdminPinDraft}
+                operatorPinDraft={operatorPinDraft}
+                setOperatorPinDraft={setOperatorPinDraft}
+                effectiveAdminPin={effectiveAdminPin}
+                effectiveOperatorPin={effectiveOperatorPin}
+                identityDirty={identityDirty}
+                onResetAccessPins={resetAccessPins}
+                onSaveAccessPins={saveAccessPins}
+                onSaveIdentity={saveIdentity}
+              />
 
               <GoogleSheetsConnectionSection
                 config={config}

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { Check, Printer } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
+import { ThermalPrintPortal } from './ThermalPrintPortal';
 import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
 import {
@@ -258,60 +258,6 @@ export function ThermalShipmentReceiptModal({
     [open, selectedShipments.length],
   );
 
-  // Inyecta reglas @page 80mm solo mientras este modal de ticket térmico está abierto
-  // para no interferir con la impresión normal (A4/Carta) de la pantalla de cuadratura.
-  useEffect(() => {
-    if (!open) return;
-    const styleEl = document.createElement('style');
-    styleEl.id = 'thermal-80mm-print-style';
-    styleEl.textContent = `
-      @page {
-        size: 80mm auto;
-        margin: 0mm;
-      }
-      @media print {
-        html, body {
-          width: 80mm !important;
-          min-width: 80mm !important;
-          max-width: 80mm !important;
-          height: auto !important;
-          min-height: 0 !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-          overflow: visible !important;
-        }
-        body > *:not(#thermal-receipt-sheet) {
-          display: none !important;
-        }
-        #thermal-receipt-sheet {
-          display: block !important;
-          position: static !important;
-          width: 80mm !important;
-          max-width: 80mm !important;
-          margin: 0 !important;
-          padding: 3mm 4mm 8mm !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-        }
-        #thermal-receipt-sheet *,
-        #thermal-receipt-sheet *::before,
-        #thermal-receipt-sheet *::after {
-          color: #000000 !important;
-          border-color: #000000 !important;
-          background: transparent !important;
-          box-shadow: none !important;
-          text-shadow: none !important;
-        }
-      }
-    `;
-    document.head.appendChild(styleEl);
-    return () => {
-      styleEl.remove();
-    };
-  }, [open]);
-
   const toggleShipment = (shipment: string) => {
     if (selectedSet.has(shipment)) {
       onChangeSelected(selectedShipments.filter((item) => item !== shipment));
@@ -513,22 +459,25 @@ export function ThermalShipmentReceiptModal({
       </Modal>
 
       {/* Hoja real oculta en pantalla y visible únicamente en @media print a exactos 80 mm */}
-      {open && details.length > 0
-        ? createPortal(
-            <div id="thermal-receipt-sheet" className="hidden bg-white text-black">
-              <ThermalReceiptContent
-                details={details}
-                printedAt={printedAt}
-                operatorName={operatorName}
-                deviceName={deviceName}
-                includeItems={includeItems}
-                includeLinks={includeLinks}
-                includeSignature={includeSignature}
-              />
-            </div>,
-            document.body,
-          )
-        : null}
+      <ThermalPrintPortal
+        open={open}
+        renderSheet={details.length > 0}
+        styleId="thermal-80mm-print-style"
+        sheetId="thermal-receipt-sheet"
+        sheetClassName="hidden bg-white text-black"
+        sheetPadding="3mm 4mm 8mm"
+        enforceMinBodyWidth
+      >
+        <ThermalReceiptContent
+          details={details}
+          printedAt={printedAt}
+          operatorName={operatorName}
+          deviceName={deviceName}
+          includeItems={includeItems}
+          includeLinks={includeLinks}
+          includeSignature={includeSignature}
+        />
+      </ThermalPrintPortal>
     </>
   );
 }

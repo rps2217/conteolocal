@@ -1,0 +1,159 @@
+import { Minus, Plus, ScanLine, Trash2 } from 'lucide-react';
+import { SwipeToDelete } from '../ui/SwipeToDelete';
+import { cn } from '../../lib/cn';
+import { formatNumber } from '../../lib/format';
+
+export interface ActiveCountRow {
+  sku: string;
+  name: string;
+  barcode: string;
+  unit?: string;
+  qty: number;
+  expected?: number;
+  location?: string;
+  lastAt: number;
+}
+
+interface ActiveProductCardProps {
+  activeRow: ActiveCountRow | null;
+  blind: boolean;
+  openSwipe: boolean;
+  guideHint?: string | null;
+  onOpenSwipeChange: (open: boolean) => void;
+  onRemove: (row: ActiveCountRow) => void;
+  onDecrement: (row: ActiveCountRow) => void;
+  onIncrement: (row: ActiveCountRow) => void;
+  onEditQuantity: (row: ActiveCountRow) => void;
+}
+
+export function ActiveProductCard({
+  activeRow,
+  blind,
+  openSwipe,
+  guideHint,
+  onOpenSwipeChange,
+  onRemove,
+  onDecrement,
+  onIncrement,
+  onEditQuantity,
+}: ActiveProductCardProps) {
+  if (!activeRow) {
+    return (
+      <div className="rounded-2xl border border-dashed border-line bg-surface px-4 py-5 text-center lg:px-6 lg:py-8">
+        <ScanLine className="mx-auto h-7 w-7 text-brand lg:h-10 lg:w-10" />
+        <h3 className="mt-1.5 text-sm font-bold text-ink lg:mt-3 lg:text-lg">
+          Listo para el primer escaneo
+        </h3>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted lg:mt-2 lg:text-base">
+          Apunta con la cámara, dispara la pistola láser o toca{' '}
+          <strong className="text-ink">Buscar</strong> para elegir un producto.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <SwipeToDelete
+      open={openSwipe}
+      onOpenChange={onOpenSwipeChange}
+      onDelete={() => onRemove(activeRow)}
+      className={cn(
+        'rounded-2xl border-2 shadow-[var(--shadow-card)] transition-colors',
+        !blind &&
+          activeRow.expected !== undefined &&
+          activeRow.expected > 0 &&
+          activeRow.qty === activeRow.expected
+          ? 'border-success/70'
+          : !blind && activeRow.expected !== undefined && activeRow.qty > activeRow.expected
+            ? 'border-warning/70'
+            : 'border-brand/30',
+      )}
+    >
+      <div className="bg-surface p-3.5 lg:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate font-mono text-sm font-bold tracking-tight text-ink sm:text-base lg:text-xl">
+            {activeRow.barcode || activeRow.sku}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+            {!blind && activeRow.expected !== undefined ? (
+              <span
+                className={cn(
+                  'tabular rounded-xl px-2.5 py-1 text-sm font-bold sm:text-base lg:px-3.5 lg:py-1.5 lg:text-lg',
+                  activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                    ? 'bg-success-soft text-success'
+                    : activeRow.qty > activeRow.expected
+                      ? 'bg-warning-soft text-warning'
+                      : 'bg-surface-2 text-muted',
+                )}
+              >
+                Teórico: {formatNumber(activeRow.expected)}
+                {activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                  ? ' · Cuadra'
+                  : activeRow.qty > activeRow.expected
+                    ? ` (+${formatNumber(activeRow.qty - activeRow.expected)})`
+                    : ''}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => onRemove(activeRow)}
+              aria-label={`Quitar ${activeRow.name} del conteo`}
+              title="Quitar del conteo (dejar en 0)"
+              className="hidden h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex lg:h-9 lg:w-9"
+            >
+              <Trash2 className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between gap-3 lg:mt-2.5 lg:gap-5">
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 text-[13px] font-bold uppercase leading-snug text-ink sm:text-sm lg:text-lg">
+              {activeRow.name}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-muted lg:mt-1 lg:text-sm">
+              SKU {activeRow.sku}
+              {activeRow.location ? ` · ${activeRow.location}` : ''}
+              {activeRow.unit ? ` · ${activeRow.unit}` : ''}
+            </p>
+            {guideHint ? (
+              <p className="mt-0.5 truncate text-[11px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
+                {guideHint}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2.5">
+            <button
+              type="button"
+              onClick={() => onDecrement(activeRow)}
+              disabled={activeRow.qty <= 0}
+              aria-label={`Restar una unidad a ${activeRow.name}`}
+              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-line bg-surface-2 text-ink transition active:scale-95 disabled:opacity-35 hover:border-danger/50 hover:text-danger lg:h-13 lg:w-13"
+            >
+              <Minus className="h-5 w-5 lg:h-6 lg:w-6" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onEditQuantity(activeRow)}
+              aria-label={`Editar cantidad de ${activeRow.name}`}
+              className="tabular flex h-11 min-w-[3.25rem] items-center justify-center rounded-xl border-b-2 border-brand bg-brand-soft/40 px-2.5 text-xl font-black text-ink transition active:scale-95 lg:h-13 lg:min-w-[4.5rem] lg:px-4 lg:text-3xl"
+            >
+              {formatNumber(activeRow.qty)}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onIncrement(activeRow)}
+              aria-label={`Sumar una unidad a ${activeRow.name}`}
+              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-brand bg-brand text-on-brand shadow-xs transition active:scale-95 hover:bg-brand-strong lg:h-13 lg:w-13"
+            >
+              <Plus className="h-5 w-5 lg:h-6 lg:w-6" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </SwipeToDelete>
+  );
+}

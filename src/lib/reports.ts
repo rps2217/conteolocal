@@ -8,6 +8,10 @@ import type {
 } from '../types';
 import { buildReconciliation } from './aggregation';
 import { formatDateTime, percent, safeFilename, toCsv } from './format';
+import {
+  allocateCountAcrossGuides,
+  type SessionTransferSnapshot,
+} from './thermalCountTicket';
 
 export interface ReportData {
   sessions: CountSession[];
@@ -105,16 +109,41 @@ export function reportFilename(kind: 'sesiones' | 'operadores' | 'ubicaciones' |
   return `conteopro-reporte-${kind}-${date}.csv`;
 }
 
+function uniqueExcelSheetName(raw: string, used: Set<string>): string {
+  const cleaned = raw.replace(/[\\/?*[\]:]/g, ' ').replace(/\s+/g, ' ').trim() || 'Guía';
+  let base = cleaned.slice(0, 31);
+  if (!used.has(base.toLowerCase())) {
+    used.add(base.toLowerCase());
+    return base;
+  }
+  for (let i = 2; i < 100; i += 1) {
+    const suffix = ` (${i})`;
+    const candidate = `${cleaned.slice(0, 31 - suffix.length)}${suffix}`;
+    if (!used.has(candidate.toLowerCase())) {
+      used.add(candidate.toLowerCase());
+      return candidate;
+    }
+  }
+  return base;
+}
+
 export async function exportReconciliationXlsx(
   session: CountSession,
   result: ReconciliationResult,
   reviews: Record<string, SkuReview> = {},
+  options?: { snapshot?: SessionTransferSnapshot | null },
 ): Promise<void> {
   const XLSX = await import('xlsx');
   const { summary, rows } = result;
   const wb = XLSX.utils.book_new();
+  const usedNames = new Set<string>();
+  const isMultiGuide = Boolean(options?.snapshot?.guides && options.snapshot.guides.length > 1);
+  const multiAlloc =
+    isMultiGuide && options?.snapshot
+      ? allocateCountAcrossGuides(options.snapshot, rows)
+      : null;
 
-  const summaryRows = [
+  const summaryRows: Array<Array<string | number>> = [
     ['ConteoPro · Reporte de Cuadratura', ''],
     ['Sesión', session.name],
     ['Código', session.code],
@@ -135,9 +164,48 @@ export async function exportReconciliationXlsx(
     ['SKU pendientes', summary.pendiente],
     ['Hallazgos no catalogados', summary.hallazgo],
   ];
+
+  if (multiAlloc) {
+    summaryRows.push(
+      ['', ''],
+      ['Resumen por guía', 'Doc. Base', 'Teórico', 'Contado', 'Diferencia', 'Cuadran', 'Faltantes', 'Sobrantes', 'Pendientes', 'Cobertura'],
+    );
+    for (const g of multiAlloc.guides) {
+      summaryRows.push([
+        g.guide.guideNumber ? `Guía ${g.guide.guideNumber}` : 'Guía',
+        g.guide.baseDocument || '—',
+        g.expectedUnits,
+        g.countedUnits,
+        g.diffUnits,
+        g.okCount,
+        g.faltanteCount,
+        g.sobranteCount,
+        g.pendienteCount,
+        percent(g.coverage),
+      ]);
+    }
+    if (multiAlloc.unassignedRows.length > 0) {
+      const unassignedUnits = multiAlloc.unassignedRows.reduce((s, r) => s + r.counted, 0);
+      summaryRows.push([
+        'Sin guía (Hallazgos)',
+        '—',
+        0,
+        unassignedUnits,
+        unassignedUnits,
+        0,
+        0,
+        0,
+        0,
+        '—',
+      ]);
+    }
+  }
+
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  wsSummary['!cols'] = [{ wch: 30 }, { wch: 36 }];
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'Resumen');
+  wsSummary['!cols'] = multiAlloc
+    ? [{ wch: 28 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 11 }]
+    : [{ wch: 30 }, { wch: 36 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, uniqueExcelSheetName('Resumen', usedNames));
 
   const tableHeader = [
     'SKU',
@@ -155,6 +223,24 @@ export async function exportReconciliationXlsx(
     'Observación',
     'Operarios',
     'Última lectura',
+  ];
+
+  const colWidths = [
+    { wch: 16 },
+    { wch: 38 },
+    { wch: 18 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 11 },
+    { wch: 28 },
+    { wch: 22 },
+    { wch: 20 },
   ];
 
   const toSheetRow = (row: ReconciliationResult['rows'][number]) => {
@@ -179,30 +265,47 @@ export async function exportReconciliationXlsx(
   };
 
   const wsAll = XLSX.utils.aoa_to_sheet([tableHeader, ...rows.map(toSheetRow)]);
-  wsAll['!cols'] = [
-    { wch: 16 },
-    { wch: 38 },
-    { wch: 18 },
-    { wch: 22 },
-    { wch: 18 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 11 },
-    { wch: 28 },
-    { wch: 22 },
-    { wch: 20 },
-  ];
-  XLSX.utils.book_append_sheet(wb, wsAll, 'Cuadratura');
+  wsAll['!cols'] = colWidths;
+  XLSX.utils.book_append_sheet(wb, wsAll, uniqueExcelSheetName('Cuadratura', usedNames));
+
+  if (multiAlloc) {
+    for (const g of multiAlloc.guides) {
+      const label = g.guide.guideNumber
+        ? `Guía ${g.guide.guideNumber}`
+        : g.guide.baseDocument
+          ? `Doc ${g.guide.baseDocument}`
+          : 'Guía';
+      const guideHeaderRows: Array<Array<string | number>> = [
+        [`${label}${g.guide.baseDocument ? ` · Doc. Base ${g.guide.baseDocument}` : ''}`],
+        [
+          `Teórico: ${g.expectedUnits}`,
+          `Contado: ${g.countedUnits}`,
+          `Dif.: ${g.diffUnits}`,
+          `Cobertura: ${percent(g.coverage)}`,
+        ],
+        [],
+        tableHeader,
+        ...g.rows.map(toSheetRow),
+      ];
+      const wsGuide = XLSX.utils.aoa_to_sheet(guideHeaderRows);
+      wsGuide['!cols'] = colWidths;
+      XLSX.utils.book_append_sheet(wb, wsGuide, uniqueExcelSheetName(label, usedNames));
+    }
+    if (multiAlloc.unassignedRows.length > 0) {
+      const wsUnassigned = XLSX.utils.aoa_to_sheet([
+        tableHeader,
+        ...multiAlloc.unassignedRows.map(toSheetRow),
+      ]);
+      wsUnassigned['!cols'] = colWidths;
+      XLSX.utils.book_append_sheet(wb, wsUnassigned, uniqueExcelSheetName('Sin guía', usedNames));
+    }
+  }
 
   const diffRows = rows.filter((row) => row.status !== 'ok');
   if (diffRows.length > 0) {
     const wsDiff = XLSX.utils.aoa_to_sheet([tableHeader, ...diffRows.map(toSheetRow)]);
-    wsDiff['!cols'] = wsAll['!cols'];
-    XLSX.utils.book_append_sheet(wb, wsDiff, 'Diferencias');
+    wsDiff['!cols'] = colWidths;
+    XLSX.utils.book_append_sheet(wb, wsDiff, uniqueExcelSheetName('Diferencias', usedNames));
   }
 
   XLSX.writeFile(wb, `${safeFilename(session.name)}-cuadratura.xlsx`);

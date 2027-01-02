@@ -26,7 +26,7 @@ import { Input } from '../ui/Input';
 import { Segmented } from '../ui/Segmented';
 import { StatCard } from '../ui/StatCard';
 import { useConfirm } from '../ui/Confirm';
-import { useApp, store } from '../../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import type { CountSession } from '../../types';
 import { go } from '../../lib/router';
 import { copyText, formatDateLong, formatDateTime, formatNumber, relativeTime } from '../../lib/format';
@@ -35,9 +35,18 @@ import { toast } from '../../lib/toast';
 import { canCloseSession, canDeleteSession, canEditSession, canManageConnection } from '../../lib/permissions';
 
 export function SessionSettingsScreen({ session }: { session: CountSession }) {
-  const state = useApp();
+  const { role, demo, apiUrl, allEvents, allMovements } = useAppSelector(
+    (state) => ({
+      role: state.config.role,
+      demo: state.config.demo,
+      apiUrl: state.config.apiUrl,
+      allEvents: state.events,
+      allMovements: state.movements,
+    }),
+    shallowEqual,
+  );
   const confirm = useConfirm();
-  const canEdit = canEditSession(state.config.role);
+  const canEdit = canEditSession(role);
   const [name, setName] = useState(session.name);
   const [location, setLocation] = useState(session.location);
   const [notes, setNotes] = useState(session.notes);
@@ -46,12 +55,12 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
   const [saving, setSaving] = useState(false);
 
   const events = useMemo(
-    () => state.events.filter((event) => event.sessionId === session.id),
-    [state.events, session.id],
+    () => allEvents.filter((event) => event.sessionId === session.id),
+    [allEvents, session.id],
   );
   const movements = useMemo(
-    () => state.movements.filter((movement) => movement.sessionId === session.id),
-    [state.movements, session.id],
+    () => allMovements.filter((movement) => movement.sessionId === session.id),
+    [allMovements, session.id],
   );
   const units = events.reduce((sum, event) => sum + event.delta, 0);
   const movementTotal = movements.reduce((sum, movement) => sum + movement.delta, 0);
@@ -342,18 +351,18 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
         />
         <div className="grid gap-2.5 p-4 sm:grid-cols-3 lg:p-6">
           {session.status === 'open' ? (
-            <Button variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(state.config.role)} icon={<Lock className="h-4 w-4" />}>
+            <Button variant="secondary" onClick={() => void closeSession()} disabled={!canCloseSession(role)} icon={<Lock className="h-4 w-4" />}>
               Cerrar conteo
             </Button>
           ) : (
-            <Button variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(state.config.role)} icon={<Undo2 className="h-4 w-4" />}>
+            <Button variant="secondary" onClick={() => void reopenSession()} disabled={!canCloseSession(role)} icon={<Undo2 className="h-4 w-4" />}>
               Reabrir conteo
             </Button>
           )}
           <Button
             onClick={() => void archive()}
             loading={busy}
-            disabled={state.config.demo || !state.config.apiUrl || !canManageConnection(state.config.role)}
+            disabled={demo || !apiUrl || !canManageConnection(role)}
             icon={<Archive className="h-4 w-4" />}
           >
             Archivar en Sheets
@@ -366,7 +375,7 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
             Ver cuadratura
           </Button>
         </div>
-        {state.config.demo || !state.config.apiUrl ? (
+        {demo || !apiUrl ? (
           <p className="flex items-center gap-1.5 px-4 pb-4 text-xs text-warning lg:px-6 lg:pb-6 lg:text-sm">
             <TriangleAlert className="h-4 w-4 shrink-0" /> Conecta Google Sheets en Ajustes para archivar los
             resultados en la nube.
@@ -386,7 +395,7 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
             Si sólo necesitas bloquear nuevas lecturas, usa «Cerrar conteo». Eliminar no borra el
             historial local de auditoría, pero sí oculta la sesión en la lista y en la nube.
           </p>
-          <Button variant="danger" size="sm" onClick={() => void remove()} disabled={!canDeleteSession(state.config.role)} icon={<Trash2 className="h-4 w-4" />}>
+          <Button variant="danger" size="sm" onClick={() => void remove()} disabled={!canDeleteSession(role)} icon={<Trash2 className="h-4 w-4" />}>
             Eliminar sesión
           </Button>
         </div>

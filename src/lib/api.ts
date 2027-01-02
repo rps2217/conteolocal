@@ -8,6 +8,7 @@ import type {
   StockMovement,
 } from '../types';
 import { formatPackageDateParts, parsePackageBarcode } from './packages';
+import { parseSessionTransferSnapshot } from './thermalCountTicket';
 
 export interface ApiConnection {
   url: string;
@@ -319,6 +320,9 @@ export function normalizeSession(raw: RawRecord): CountSession | null {
     expectedTotal,
     hasTheoretical: asBoolean(raw.hasTheoretical, expectedTotal !== 0),
     scopeLabel: asString(raw.scopeLabel).trim() || undefined,
+    ...(parseSessionTransferSnapshot(raw.transferMeta)
+      ? { transferMeta: parseSessionTransferSnapshot(raw.transferMeta)! }
+      : {}),
     rev: raw.rev == null ? undefined : asNumber(raw.rev),
   };
 }

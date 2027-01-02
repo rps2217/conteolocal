@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Printer } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Printer, RefreshCw } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
+import { ThermalPrintPortal } from './ThermalPrintPortal';
 import { cn } from '../lib/cn';
 import { formatNumber } from '../lib/format';
+import { toast } from '../lib/toast';
 import {
   THERMAL_POS_80MM_CSS,
   allocateCountAcrossGuides,
@@ -15,7 +16,7 @@ import {
   type ThermalTicketDocType,
   type ThermalTicketQtyMode,
 } from '../lib/thermalCountTicket';
-import { useApp } from '../store/appStore';
+import { shallowEqual, store, useAppSelector } from '../store/appStore';
 import type { CountSession, ReconciliationRow } from '../types';
 
 interface ThermalCountTicketModalProps {
@@ -185,7 +186,21 @@ export function ThermalCountTicketModal({
   rows,
   initialGuideId,
 }: ThermalCountTicketModalProps) {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({
+      config: s.config,
+      online: s.online,
+      sessionTransferMeta: s.sessionTransferMeta,
+      preloadedTransfers: s.preloadedTransfers,
+    }),
+    shallowEqual,
+  );
+  const canRecoverFromGmail = Boolean(
+    state.config.gmailManifestsEnabled &&
+      (state.config.gmailBridgeUrl ?? '').trim() &&
+      !state.config.demo &&
+      state.online,
+  );
 
   const snapshot = useMemo(
     () =>
@@ -244,6 +259,51 @@ export function ThermalCountTicketModal({
     activeGuide ? activeGuide.lines.length > 0 : snapshot && snapshot.lines.length > 0,
   );
 
+  const [hydrating, setHydrating] = useState(false);
+  const [hydrateMessage, setHydrateMessage] = useState<string | null>(null);
+  const autoHydratedSessionRef = useRef<string | null>(null);
+
+  const handleRecoverFromGmail = useCallback(
+    async (silent = false) => {
+      if (hydrating || !canRecoverFromGmail) return;
+      setHydrating(true);
+      setHydrateMessage(null);
+      try {
+        const res = await store.hydrateSessionTransferFromGmail(session);
+        if (res.ok && res.found > 0) {
+          toast.success(
+            'Detalle recuperado desde Gmail',
+            `${res.found} guía${res.found === 1 ? '' : 's'} vinculada${res.found === 1 ? '' : 's'} con L:, VENC: y Lote.`,
+          );
+        } else if (!silent && res.message) {
+          setHydrateMessage(res.message);
+        } else if (silent && res.message) {
+          setHydrateMessage(res.message);
+        }
+      } finally {
+        setHydrating(false);
+      }
+    },
+    [canRecoverFromGmail, hydrating, session],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      autoHydratedSessionRef.current = null;
+      setHydrateMessage(null);
+      return;
+    }
+    if (
+      docType === 'guia' &&
+      !hasGuideLines &&
+      canRecoverFromGmail &&
+      autoHydratedSessionRef.current !== session.id
+    ) {
+      autoHydratedSessionRef.current = session.id;
+      void handleRecoverFromGmail(true);
+    }
+  }, [canRecoverFromGmail, docType, handleRecoverFromGmail, hasGuideLines, open, session.id]);
+
   const ticketData = useMemo(
     () =>
       buildThermalCountTicketData({
@@ -257,65 +317,6 @@ export function ThermalCountTicketModal({
       }),
     [activeGuide?.id, docType, isMultiGuide, onlyDifferences, qtyMode, rows, session, snapshot],
   );
-
-  // Inyecta exactamente el @page y @media print de 80mm del script POS mientras este modal está abierto.
-  useEffect(() => {
-    if (!open) return;
-    const styleEl = document.createElement('style');
-    styleEl.id = 'thermal-count-80mm-print-style';
-    styleEl.textContent = `
-      ${THERMAL_POS_80MM_CSS}
-      @page {
-        size: 80mm auto;
-        margin: 0mm;
-      }
-      @media print {
-        html, body {
-          margin: 0 !important;
-          padding: 0 !important;
-          width: 80mm !important;
-          max-width: 80mm !important;
-          height: auto !important;
-          min-height: 0 !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-          overflow: visible !important;
-        }
-        body > *:not(#thermal-count-ticket-sheet) {
-          display: none !important;
-        }
-        #thermal-count-ticket-sheet {
-          display: block !important;
-          position: static !important;
-          width: 80mm !important;
-          max-width: 80mm !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-        }
-        #thermal-count-ticket-sheet .pos-80mm-ticket {
-          margin: 0 !important;
-          padding: 1mm 4.5mm 4mm 3.5mm !important;
-          width: 72mm !important;
-          max-width: 80mm !important;
-        }
-        #thermal-count-ticket-sheet *,
-        #thermal-count-ticket-sheet *::before,
-        #thermal-count-ticket-sheet *::after {
-          color: #000000 !important;
-          border-color: #000000 !important;
-          background: transparent !important;
-          box-shadow: none !important;
-          text-shadow: none !important;
-        }
-      }
-    `;
-    document.head.appendChild(styleEl);
-    return () => {
-      styleEl.remove();
-    };
-  }, [open]);
 
   const handlePrint = () => {
     window.print();
@@ -495,10 +496,27 @@ export function ThermalCountTicketModal({
             </div>
 
             {!hasGuideLines && docType === 'guia' ? (
-              <p className="rounded-xl bg-info-soft px-3 py-2 text-[11px] leading-relaxed text-info">
-                Este conteo no tiene líneas originales de guía guardadas (L:, VENC:, Lote). Igual se
-                imprime con el mismo ancho, tipografía y tabla de 80 mm.
-              </p>
+              <div className="space-y-2 rounded-xl bg-info-soft px-3 py-2.5 text-[11px] leading-relaxed text-info">
+                <p>
+                  Este conteo no tiene líneas originales de guía guardadas (L:, VENC:, Lote). Igual se
+                  imprime con el mismo ancho, tipografía y tabla de 80 mm.
+                </p>
+                {canRecoverFromGmail ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleRecoverFromGmail(false)}
+                    loading={hydrating}
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                    className="w-full"
+                  >
+                    {hydrating ? 'Buscando guía en Gmail…' : 'Recuperar desde Gmail'}
+                  </Button>
+                ) : null}
+                {hydrateMessage ? (
+                  <p className="text-[11px] opacity-85">{hydrateMessage}</p>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -517,20 +535,28 @@ export function ThermalCountTicketModal({
         </div>
       </Modal>
 
-      {open && typeof document !== 'undefined'
-        ? createPortal(
-            <div id="thermal-count-ticket-sheet" className="hidden">
-              <ThermalPosTicketBody
-                data={ticketData}
-                session={session}
-                showLotMeta={showLotMeta}
-                showCountSummary={showCountSummary}
-                showSignature={showSignature}
-              />
-            </div>,
-            document.body,
-          )
-        : null}
+      <ThermalPrintPortal
+        open={open}
+        styleId="thermal-count-80mm-print-style"
+        sheetId="thermal-count-ticket-sheet"
+        extraCss={THERMAL_POS_80MM_CSS}
+        extraPrintCss={`
+        #thermal-count-ticket-sheet .pos-80mm-ticket {
+          margin: 0 !important;
+          padding: 1mm 4.5mm 4mm 3.5mm !important;
+          width: 72mm !important;
+          max-width: 80mm !important;
+        }`}
+        sheetPadding="0"
+      >
+        <ThermalPosTicketBody
+          data={ticketData}
+          session={session}
+          showLotMeta={showLotMeta}
+          showCountSummary={showCountSummary}
+          showSignature={showSignature}
+        />
+      </ThermalPrintPortal>
     </>
   );
 }

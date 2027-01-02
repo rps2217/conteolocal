@@ -1,9 +1,12 @@
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, Trash2 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { PackageMetadataLines } from './PackageMetadataLines';
 import { formatNumber } from '../../lib/format';
 import { parsePackageBarcode, resolvePackageParts } from '../../lib/packages';
 import type { ManifestShipment, PackageScan } from '../../types';
+
+const PAGE_SIZE = 60;
 
 export type PackageListSort = 'asc' | 'package' | 'desc';
 
@@ -36,6 +39,15 @@ export function PackageListView({
   onUnlinkContainer,
   onUnlinkOrder,
 }: PackageListViewProps) {
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [listSort]);
+
+  const visibleItems = items.length > visibleCount ? items.slice(0, visibleCount) : items;
+  const remaining = items.length - visibleItems.length;
+
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-xs text-muted">
@@ -76,7 +88,7 @@ export function PackageListView({
         </div>
       </div>
       <div className="divide-y divide-line">
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const meta = orderedByDay.get(item.id);
           const parts = resolvePackageParts(item);
           const parsedMain = parsePackageBarcode(item.barcode);
@@ -133,6 +145,18 @@ export function PackageListView({
           );
         })}
       </div>
+      {remaining > 0 ? (
+        <div className="border-t border-line bg-surface-2/40 px-4 py-2.5 text-center">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/40 hover:text-brand-strong dark:hover:text-brand"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            Mostrar {formatNumber(Math.min(PAGE_SIZE, remaining))} más (quedan {formatNumber(remaining)})
+          </button>
+        </div>
+      ) : null}
     </Card>
   );
 }

@@ -38,8 +38,8 @@ import { go } from '../../lib/router';
 const TransferCountModal = lazy(() =>
   import('../TransferCountModal').then((m) => ({ default: m.TransferCountModal })),
 );
-import { useApp, store } from '../../store/appStore';
-import type { CountSession } from '../../types';
+import { shallowEqual, store, useAppSelector } from '../../store/appStore';
+import type { CountEvent, CountSession } from '../../types';
 import { downloadFile, formatNumber, percent, relativeTime } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { buildReconciliation } from '../../lib/aggregation';
@@ -67,7 +67,7 @@ function monthLabelOf(key: string): string {
   );
 }
 
-function sessionSummary(session: CountSession, events: ReturnType<typeof useApp>['events']) {
+function sessionSummary(session: CountSession, events: CountEvent[]) {
   const own = events.filter((event) => event.sessionId === session.id);
   const counted = own.reduce((sum, event) => sum + event.delta, 0);
   const skus = new Set(own.map((event) => event.sku));
@@ -93,7 +93,20 @@ function sessionSummary(session: CountSession, events: ReturnType<typeof useApp>
 }
 
 export function SessionsScreen() {
-  const state = useApp();
+  const state = useAppSelector(
+    (s) => ({
+      config: s.config,
+      sessions: s.sessions,
+      events: s.events,
+      movements: s.movements,
+      products: s.products,
+      pendingTransferCode: s.pendingTransferCode,
+      online: s.online,
+      syncError: s.syncError,
+      outboxCount: s.outboxCount,
+    }),
+    shallowEqual,
+  );
   const [filter, setFilter] = useState<Filter>('abiertas');
   const [monthFilter, setMonthFilter] = useState('');
   const [query, setQuery] = useState('');

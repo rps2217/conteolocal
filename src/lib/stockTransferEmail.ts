@@ -735,6 +735,61 @@ export function mergePreloadedTransfers(
   return Object.fromEntries(entries.slice(0, maxItems));
 }
 
+function transferMatchesToken(transfer: ParsedStockTransfer, token: string): boolean {
+  const norm = normalizeToken(token);
+  if (norm.length < 4) return false;
+  const guide = normalizeToken(transfer.guideNumber);
+  const base = normalizeToken(transfer.baseDocument);
+  const subject = normalizeToken(transfer.subject);
+  const stored = (transfer.matchedTokens ?? []).map(normalizeToken);
+  return (
+    guide === norm ||
+    base === norm ||
+    (guide.length >= 4 && guide.includes(norm)) ||
+    (base.length >= 4 && base.includes(norm)) ||
+    stored.includes(norm) ||
+    (subject.length >= 4 && subject.includes(norm))
+  );
+}
+
+/** Devuelve qué tokens de un lote (OR) corresponden realmente a esta guía. */
+export function matchTransferToTokens(
+  transfer: ParsedStockTransfer,
+  tokens: string[],
+): string[] {
+  const cleanTokens = [
+    ...new Set(tokens.map(normalizeToken).filter((t) => t.length >= 4)),
+  ];
+  return cleanTokens.filter((token) => transferMatchesToken(transfer, token));
+}
+
+/** Indica qué tokens solicitados aún no están cubiertos por las guías ya cargadas. */
+export function findMissingTransferTokens(
+  transfers: ParsedStockTransfer[],
+  tokens: string[],
+): string[] {
+  const cleanTokens = [
+    ...new Set(tokens.map(normalizeToken).filter((t) => t.length >= 4)),
+  ];
+  return cleanTokens.filter(
+    (token) => !transfers.some((transfer) => transferMatchesToken(transfer, token)),
+  );
+}
+
+/** Combina listas de guías evitando duplicados por llave de caché. */
+export function dedupeTransfers(transfers: ParsedStockTransfer[]): ParsedStockTransfer[] {
+  const byKey = new Map<string, ParsedStockTransfer>();
+  for (const transfer of transfers) {
+    const key = transferCacheKey(transfer);
+    if (!byKey.has(key)) {
+      byKey.set(key, transfer);
+    }
+  }
+  return [...byKey.values()].sort(
+    (a, b) => (b.dateMs ?? b.preloadedAt ?? 0) - (a.dateMs ?? a.preloadedAt ?? 0),
+  );
+}
+
 export function findPreloadedTransfersForTokens(
   transfers: Record<string, ParsedStockTransfer> | undefined,
   tokens: string[],
@@ -747,21 +802,9 @@ export function findPreloadedTransfersForTokens(
 
   const matches: ParsedStockTransfer[] = [];
   for (const transfer of Object.values(transfers)) {
-    const guide = normalizeToken(transfer.guideNumber);
-    const base = normalizeToken(transfer.baseDocument);
-    const subject = normalizeToken(transfer.subject);
-    const stored = (transfer.matchedTokens ?? []).map(normalizeToken);
-
-    const isMatch = cleanTokens.some(
-      (token) =>
-        guide === token ||
-        base === token ||
-        (guide.length >= 4 && guide.includes(token)) ||
-        (base.length >= 4 && base.includes(token)) ||
-        stored.includes(token) ||
-        (subject.length >= 4 && subject.includes(token)),
-    );
-    if (isMatch) matches.push(transfer);
+    if (cleanTokens.some((token) => transferMatchesToken(transfer, token))) {
+      matches.push(transfer);
+    }
   }
 
   matches.sort((a, b) => (b.dateMs ?? b.preloadedAt ?? 0) - (a.dateMs ?? a.preloadedAt ?? 0));

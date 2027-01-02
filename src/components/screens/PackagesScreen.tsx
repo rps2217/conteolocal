@@ -1,21 +1,12 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowUp,
-  Barcode,
-  Calendar,
-  Camera,
-  CheckCircle2,
-  ChevronRight,
   Download,
   FileText,
   FlaskConical,
-  Keyboard,
   LayoutGrid,
   List,
   PackageCheck,
   Printer,
-  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -26,17 +17,15 @@ import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { Modal } from '../ui/Modal';
 import { SearchInput } from '../ui/SearchInput';
-import { StatCard } from '../ui/StatCard';
 import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
-import { InlineScanner, type ScannerFlashSignal } from '../InlineScanner';
 import { DailySummaryList } from '../packages/DailySummaryList';
-import {
-  ScanFeedbackOverlay,
-  type ScanFeedbackAlert,
-} from '../packages/ScanFeedbackOverlay';
+import { ScanFeedbackOverlay } from '../packages/ScanFeedbackOverlay';
 import { LastScannedCard } from '../packages/LastScannedCard';
 import { PackageListView, type PackageListSort } from '../packages/PackageListView';
+import { PackageScanControls } from '../packages/PackageScanControls';
+import { PackagesStatGrid } from '../packages/PackagesStatGrid';
+import { usePackageScanner } from '../packages/usePackageScanner';
 import {
   ShipmentGroupBoard,
   classifyShipmentState,
@@ -58,18 +47,16 @@ import type { LabelPhotoTarget } from '../packages/LabelPhotoModal';
 import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import { cn } from '../../lib/cn';
 import { useIsTouchDevice } from '../../lib/useMediaQuery';
-import { feedback } from '../../lib/feedback';
 import { downloadFile, formatNumber } from '../../lib/format';
 import {
   buildDispatchByContainerMap,
   buildDispatchByOrderMap,
   buildManifestByShipmentMap,
+  extractReferenceSearchTokens,
   findDispatchForPackage,
   formatContainerDisplay,
-  formatContainerShort,
   formatPackageDayHeading,
   packageBarcodeKey,
-  packageMatchesScanKey,
   packageReportCsv,
   packageReportFilename,
   parsePackageBarcode,
@@ -82,16 +69,14 @@ import { go } from '../../lib/router';
 import { toast } from '../../lib/toast';
 import type { PackageScan } from '../../types';
 
-const CONTAINER_PAIRING_WINDOW_MS = 3 * 60_000;
-
-type InputSource = 'camera' | 'pda';
-
 export function PackagesScreen() {
   const state = useAppSelector(
     (s) => ({
       config: s.config,
       packages: s.packages,
       manifests: s.manifests,
+      sessions: s.sessions,
+      sessionTransferMeta: s.sessionTransferMeta,
       preloadedTransfers: s.preloadedTransfers,
       autoPipelineStatus: s.autoPipelineStatus,
     }),
@@ -104,17 +89,8 @@ export function PackagesScreen() {
   const autoPipelineEnabled = state.config.autoPipelineOnScan !== false;
   const confirm = useConfirm();
   const { config } = state;
-  const inputRef = useRef<HTMLInputElement>(null);
   const isTouchDevice = useIsTouchDevice();
 
-  const [inputSource, setInputSource] = useState<InputSource>(() =>
-    isTouchDevice ? 'camera' : 'pda',
-  );
-  const [manualOpen, setManualOpen] = useState(() => !isTouchDevice);
-  const [keyboardEnabled, setKeyboardEnabled] = useState(() => !isTouchDevice);
-  const [codeInput, setCodeInput] = useState('');
-  const [scannerPaused, setScannerPaused] = useState(false);
-  const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
   const [dateFilter, setDateFilter] = useState<string>(todayDateLabel);
   const [query, setQuery] = useState('');
   const [listSort, setListSort] = useState<PackageListSort>('asc');
@@ -126,41 +102,27 @@ export function PackagesScreen() {
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
   const [lastScannedModalOpen, setLastScannedModalOpen] = useState(false);
-  const [scanAlert, setScanAlert] = useState<ScanFeedbackAlert | null>(null);
-  const scanAlertTimerRef = useRef<number | null>(null);
   const [labelPhotoTarget, setLabelPhotoTarget] = useState<LabelPhotoTarget | null>(null);
   const [lookingUpShipment, setLookingUpShipment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
   const boardRef = useRef<HTMLDivElement>(null);
 
+  const today = todayDateLabel();
+  const blockDuplicates = config.blockDuplicatePackages ?? true;
+  const canDeleteBatch = canDeleteSession(config.role);
   const gmailBridgeEnabled = Boolean(
     config.gmailManifestsEnabled && (config.gmailBridgeUrl ?? '').trim(),
   );
 
-  const triggerScanAlert = useCallback(
-    (payload: Omit<ScanFeedbackAlert, 'key'>) => {
-      if (scanAlertTimerRef.current !== null) {
-        window.clearTimeout(scanAlertTimerRef.current);
-      }
-      const durationMs =
-        payload.durationMs ?? (payload.size === 'compact' ? 1500 : payload.tone === 'warning' ? 2300 : 1750);
-      setScanAlert({ ...payload, key: Date.now(), durationMs });
-      scanAlertTimerRef.current = window.setTimeout(() => {
-        setScanAlert(null);
-        scanAlertTimerRef.current = null;
-      }, durationMs);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    return () => {
-      if (scanAlertTimerRef.current !== null) {
-        window.clearTimeout(scanAlertTimerRef.current);
-      }
-    };
-  }, []);
+  const scanner = usePackageScanner({
+    isTouchDevice,
+    blockDuplicates,
+    sound: config.sound,
+    vibrate: config.vibrate,
+    dateFilter,
+    onDateFilterChange: setDateFilter,
+  });
 
   const handleLookupShipmentInvoice = useCallback(
     async (target: { shipment: string; orders: string[]; containers: string[] }) => {
@@ -201,11 +163,6 @@ export function PackagesScreen() {
     },
     [lookingUpShipment],
   );
-  const demoSeqRef = useRef(0);
-
-  const today = todayDateLabel();
-  const blockDuplicates = config.blockDuplicatePackages ?? true;
-  const canDeleteBatch = canDeleteSession(config.role);
 
   const livePackages = useMemo(
     () => state.packages.filter((item) => !item.deletedAt),
@@ -304,6 +261,56 @@ export function PackagesScreen() {
     () => new Set(allShipmentSummaries.map((entry) => entry.shipment)),
     [allShipmentSummaries],
   );
+
+  const openSessionByShipment = useMemo(() => {
+    const map: Record<string, string> = {};
+    const openSessions = state.sessions
+      .filter((session) => !session.deletedAt && session.status === 'open')
+      .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    if (openSessions.length === 0) return map;
+
+    const prepared = openSessions.map((session) => {
+      const meta = state.sessionTransferMeta[session.id];
+      const metaTokens = new Set<string>();
+      if (meta?.shipment) metaTokens.add(meta.shipment.toUpperCase());
+      if (meta?.guideNumber) metaTokens.add(meta.guideNumber.toUpperCase());
+      if (meta?.baseDocument) metaTokens.add(meta.baseDocument.toUpperCase());
+      if (meta?.reference) {
+        for (const tok of extractReferenceSearchTokens(meta.reference)) {
+          metaTokens.add(tok.toUpperCase());
+        }
+      }
+      if (meta?.guides) {
+        for (const g of meta.guides) {
+          if (g.guideNumber) metaTokens.add(g.guideNumber.toUpperCase());
+          if (g.baseDocument) metaTokens.add(g.baseDocument.toUpperCase());
+        }
+      }
+      const haystack = `${session.name} ${session.scopeLabel ?? ''} ${session.notes ?? ''}`.toUpperCase();
+      return { id: session.id, metaTokens, haystack };
+    });
+
+    for (const entry of allShipmentSummaries) {
+      const shipmentKey = entry.shipment.toUpperCase();
+      const tokens = [
+        ...extractReferenceSearchTokens(entry.manifestReference),
+        ...(entry.dispatchInvoices ?? []).flatMap((inv) => extractReferenceSearchTokens(inv)),
+      ]
+        .filter((tok) => tok.length >= 4)
+        .map((tok) => tok.toUpperCase());
+
+      const match = prepared.find(
+        (s) =>
+          s.metaTokens.has(shipmentKey) ||
+          (shipmentKey.length >= 4 && s.haystack.includes(shipmentKey)) ||
+          tokens.some((tok) => s.metaTokens.has(tok) || s.haystack.includes(tok)),
+      );
+      if (match) {
+        map[entry.shipment] = match.id;
+      }
+    }
+    return map;
+  }, [allShipmentSummaries, state.sessionTransferMeta, state.sessions]);
 
   // En vista por día mostramos los envíos con movimiento ese día MÁS los que siguen incompletos de días anteriores.
   const shipmentSummaries = useMemo(() => {
@@ -409,468 +416,6 @@ export function PackagesScreen() {
     return latest;
   }, [filteredPackages]);
 
-  const focusInput = useCallback(
-    (forceShow = false) => {
-      if (inputSource === 'camera' && !manualOpen && !forceShow) return;
-      window.setTimeout(() => {
-        inputRef.current?.focus({ preventScroll: true });
-      }, 60);
-    },
-    [inputSource, manualOpen],
-  );
-
-  useEffect(() => {
-    if (inputSource === 'camera') return;
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [inputSource]);
-
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-
-  const handleScan = useCallback(
-    async (raw: string) => {
-      const parsed = parsePackageBarcode(raw);
-      if (!parsed.formatted) return;
-      const currentDay = todayDateLabel();
-      const todayLive = store
-        .getSnapshot()
-        .packages.filter((item) => !item.deletedAt && item.dateLabel === currentDay);
-      const isDuplicate = todayLive.some((item) => packageMatchesScanKey(item, parsed));
-      const shortCode =
-        parsed.shipment && parsed.packageNumber
-          ? `${parsed.shipment} · bulto ${parsed.packageNumber}`
-          : parsed.kind === 'container' && parsed.containerCode
-            ? `Contenedor ${formatContainerShort(parsed.containerCode)}`
-            : parsed.kind === 'order' && parsed.orderNumber
-              ? `Orden ${parsed.orderNumber}`
-              : parsed.formatted;
-
-      if (isDuplicate && blockDuplicates) {
-        const headline =
-          parsed.kind === 'container'
-            ? 'Contenedor ya pisteado'
-            : parsed.kind === 'order'
-              ? 'Orden ya pisteada'
-              : 'Bulto ya pisteado';
-        triggerScanAlert({
-          tone: 'duplicate',
-          headline,
-          subtitle: 'Bloqueado · no se volvió a sumar',
-          code: shortCode,
-          flash: 'double',
-          size: 'prominent',
-        });
-        setFlash({
-          key: Date.now(),
-          kind: 'duplicate',
-          title: `Ya pisteado hoy · ${shortCode}`,
-        });
-        feedback('duplicate', { sound: config.sound, vibrate: config.vibrate });
-        if (dateFilter !== 'all' && dateFilter !== currentDay) {
-          setDateFilter(currentDay);
-        }
-        focusInput();
-        return;
-      }
-
-      const sortedDesc = [...todayLive].sort((a, b) => b.createdAt - a.createdAt);
-      const previousScan = sortedDesc[0];
-      const latestParts = previousScan ? resolvePackageParts(previousScan) : null;
-      const elapsedSinceLast = previousScan ? Date.now() - previousScan.createdAt : Infinity;
-      const withinPairingWindow = Boolean(
-        previousScan && elapsedSinceLast <= CONTAINER_PAIRING_WINDOW_MS,
-      );
-
-      // Vinculación automática hasta 3 etiquetas en un solo bulto (sin contar doble):
-      // A) Orden de Despacho Knop Laboratorios (ej. 257077) -> se repite entre bultos del mismo pedido
-      if (parsed.kind === 'order' && parsed.orderNumber) {
-        const isLatestOrderOnly = Boolean(
-          previousScan &&
-            latestParts &&
-            !latestParts.shipment &&
-            !latestParts.containerCode &&
-            latestParts.orderNumber,
-        );
-        if (
-          withinPairingWindow &&
-          previousScan &&
-          latestParts?.orderNumber === parsed.orderNumber &&
-          (isLatestOrderOnly || elapsedSinceLast <= 5_000)
-        ) {
-          triggerScanAlert({
-            tone: 'warning',
-            headline: isLatestOrderOnly ? 'Orden lista' : 'Orden ya vinculada',
-            subtitle: isLatestOrderOnly
-              ? 'Escanea el contenedor o envío para vincular'
-              : 'Este bulto ya tiene esta orden',
-            code: `Orden ${parsed.orderNumber}`,
-            flash: 'single',
-            size: 'compact',
-          });
-          setFlash({
-            key: Date.now(),
-            kind: 'warn',
-            title: isLatestOrderOnly
-              ? `Orden ${parsed.orderNumber} lista · escanea el contenedor o envío`
-              : `Este bulto ya tiene la Orden ${parsed.orderNumber}`,
-          });
-          feedback('warn', { sound: config.sound, vibrate: config.vibrate });
-          focusInput();
-          return;
-        }
-        if (
-          withinPairingWindow &&
-          previousScan &&
-          latestParts &&
-          !latestParts.orderNumber &&
-          (latestParts.shipment || latestParts.containerCode)
-        ) {
-          const linked = await store.linkPackageOrder(previousScan.id, parsed.orderNumber);
-          if (linked) {
-            const targetLabel = latestParts.packageNumber
-              ? `Bulto ${latestParts.packageNumber}`
-              : latestParts.containerCode
-                ? `Contenedor ${formatContainerShort(latestParts.containerCode)}`
-                : `Envío ${latestParts.shipment}`;
-            triggerScanAlert({
-              tone: 'info',
-              headline: 'Orden vinculada',
-              subtitle: `Asociada a ${targetLabel}`,
-              code: `Orden ${parsed.orderNumber}`,
-              flash: 'none',
-              size: 'compact',
-            });
-            setFlash({
-              key: Date.now(),
-              kind: 'match',
-              title: `Orden ${parsed.orderNumber} vinculada a ${targetLabel}`,
-            });
-            feedback('match', { sound: config.sound, vibrate: config.vibrate });
-            if (dateFilter !== 'all' && dateFilter !== linked.dateLabel) {
-              setDateFilter(linked.dateLabel);
-            }
-            focusInput();
-            return;
-          }
-        }
-      }
-
-      // B) Contenedor Knop (00...) leído después de CorreosChile o después de una Orden suelta
-      if (
-        !isDuplicate &&
-        parsed.kind === 'container' &&
-        parsed.containerCode &&
-        withinPairingWindow &&
-        previousScan &&
-        !latestParts?.containerCode &&
-        (latestParts?.shipment || latestParts?.orderNumber)
-      ) {
-        const linked = await store.linkPackageContainer(previousScan.id, parsed.containerCode);
-        if (linked) {
-          const targetLabel = latestParts?.packageNumber
-            ? `Bulto ${latestParts.packageNumber}`
-            : latestParts?.shipment
-              ? `Envío ${latestParts.shipment}`
-              : `Orden ${latestParts?.orderNumber}`;
-          triggerScanAlert({
-            tone: 'info',
-            headline: 'Contenedor vinculado',
-            subtitle: `Asociado a ${targetLabel}`,
-            code: formatContainerShort(parsed.containerCode),
-            flash: 'none',
-            size: 'compact',
-          });
-          setFlash({
-            key: Date.now(),
-            kind: 'match',
-            title: `Vinculado a ${targetLabel} · Contenedor ${formatContainerShort(parsed.containerCode)}`,
-          });
-          feedback('match', { sound: config.sound, vibrate: config.vibrate });
-          if (dateFilter !== 'all' && dateFilter !== linked.dateLabel) {
-            setDateFilter(linked.dateLabel);
-          }
-          focusInput();
-          return;
-        }
-      }
-
-      // C) CorreosChile leído después de un Contenedor Knop o de una Orden suelta
-      if (
-        !isDuplicate &&
-        parsed.kind === 'carrier' &&
-        withinPairingWindow &&
-        previousScan &&
-        !latestParts?.shipment &&
-        (latestParts?.containerCode || latestParts?.orderNumber)
-      ) {
-        const prevCarrier = sortedDesc.find(
-          (item) => item.id !== previousScan.id && resolvePackageParts(item).shipment,
-        );
-        const prevCarrierShipment = prevCarrier
-          ? resolvePackageParts(prevCarrier).shipment
-          : undefined;
-        const attached = await store.attachCarrierToPackage(previousScan.id, parsed.raw);
-        if (attached) {
-          const snapshot = store.getSnapshot();
-          const allLive = snapshot.packages.filter((item) => !item.deletedAt);
-          const liveMf = snapshot.manifests.filter((item) => !item.deletedAt);
-          const allSummaries = summarizePackageShipments(
-            allLive,
-            snapshot.config.packageExpectedByShipment,
-            liveMf,
-          );
-          const activeShipment = parsed.shipment
-            ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
-            : undefined;
-
-          let prevIncomplete: { shipment: string; missingCount: number; missingSummary: string } | null = null;
-          if (
-            prevCarrierShipment &&
-            parsed.shipment &&
-            prevCarrierShipment !== parsed.shipment
-          ) {
-            const prevSummary = allSummaries.find((entry) => entry.shipment === prevCarrierShipment);
-            if (prevSummary && prevSummary.missingNumbers.length > 0) {
-              prevIncomplete = {
-                shipment: prevSummary.shipment,
-                missingCount: prevSummary.missingNumbers.length,
-                missingSummary: prevSummary.missingSummary,
-              };
-            }
-          }
-
-          const isCompleted = Boolean(
-            activeShipment &&
-              activeShipment.missingNumbers.length === 0 &&
-              activeShipment.expectedTotal > 1,
-          );
-          const kind: 'ok' | 'match' = isCompleted ? 'match' : 'ok';
-
-          const pairedSuffix = latestParts?.containerCode
-            ? formatContainerShort(latestParts.containerCode)
-            : `Orden ${latestParts?.orderNumber}`;
-
-          let flashTitle: string;
-          if (activeShipment && activeShipment.missingNumbers.length > 0) {
-            const missingCount = activeShipment.missingNumbers.length;
-            const faltaLabel =
-              missingCount === 1
-                ? `Falta 1 (${activeShipment.missingSummary})`
-                : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
-            flashTitle = `Bulto ${parsed.packageNumber ?? ''} + ${pairedSuffix} · ${faltaLabel}`.trim();
-          } else if (isCompleted && activeShipment) {
-            const spanNote =
-              activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
-            flashTitle = `Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
-          } else {
-            flashTitle = `Bulto ${parsed.packageNumber ?? ''} vinculado a ${pairedSuffix}`.trim();
-          }
-
-          if (prevIncomplete) {
-            triggerScanAlert({
-              tone: 'warning',
-              headline: 'Envío anterior incompleto',
-              subtitle:
-                prevIncomplete.missingCount === 1
-                  ? `Faltó 1 bulto: ${prevIncomplete.missingSummary}`
-                  : `Faltaron ${prevIncomplete.missingCount} bultos: ${prevIncomplete.missingSummary}`,
-              code: `Envío ${prevIncomplete.shipment}`,
-              flash: 'single',
-              size: 'prominent',
-            });
-          } else if (isCompleted && activeShipment) {
-            const spanNote =
-              activeShipment.dates.length > 1 ? ` (${activeShipment.dates.length} días)` : '';
-            triggerScanAlert({
-              tone: 'success',
-              headline: 'Envío completo',
-              subtitle: `${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal} bultos registrados${spanNote}`,
-              code: activeShipment.shipment,
-              flash: 'single',
-              size: 'prominent',
-            });
-          } else {
-            triggerScanAlert({
-              tone: 'info',
-              headline: 'Etiqueta vinculada',
-              subtitle: `Bulto ${parsed.packageNumber ?? ''} unido a ${pairedSuffix}`.trim(),
-              code: parsed.shipment || undefined,
-              flash: 'none',
-              size: 'compact',
-            });
-          }
-
-          setFlash({
-            key: Date.now(),
-            kind,
-            title: flashTitle,
-          });
-          feedback(prevIncomplete ? 'warn' : kind, {
-            sound: config.sound,
-            vibrate: config.vibrate,
-          });
-          if (dateFilter !== 'all' && dateFilter !== attached.dateLabel) {
-            setDateFilter(attached.dateLabel);
-          }
-          focusInput();
-          return;
-        }
-      }
-
-      const prevShipment = previousScan ? resolvePackageParts(previousScan).shipment : undefined;
-
-      const created = await store.addPackageScan(parsed.raw || parsed.formatted);
-      if (!created) return;
-
-      const snapshot = store.getSnapshot();
-      const allLive = snapshot.packages.filter((item) => !item.deletedAt);
-      const liveMf = snapshot.manifests.filter((item) => !item.deletedAt);
-      const dayPackages = allLive.filter((item) => item.dateLabel === created.dateLabel);
-      const nextCount = dayPackages.length;
-      const allSummaries = summarizePackageShipments(
-        allLive,
-        snapshot.config.packageExpectedByShipment,
-        liveMf,
-      );
-      const activeShipment = parsed.shipment
-        ? allSummaries.find((entry) => entry.shipment === parsed.shipment)
-        : undefined;
-
-      let prevIncomplete: { shipment: string; missingCount: number; missingSummary: string } | null = null;
-      if (prevShipment && parsed.shipment && prevShipment !== parsed.shipment) {
-        const prevSummary = allSummaries.find((entry) => entry.shipment === prevShipment);
-        if (prevSummary && prevSummary.missingNumbers.length > 0) {
-          prevIncomplete = {
-            shipment: prevSummary.shipment,
-            missingCount: prevSummary.missingNumbers.length,
-            missingSummary: prevSummary.missingSummary,
-          };
-        }
-      }
-
-      const isCompleted = Boolean(
-        !isDuplicate &&
-          activeShipment &&
-          activeShipment.missingNumbers.length === 0 &&
-          activeShipment.expectedTotal > 1,
-      );
-      const kind: 'ok' | 'duplicate' | 'match' = isDuplicate
-        ? 'duplicate'
-        : isCompleted
-          ? 'match'
-          : 'ok';
-
-      if (isDuplicate) {
-        const headline =
-          parsed.kind === 'container'
-            ? 'Contenedor ya pisteado'
-            : parsed.kind === 'order'
-              ? 'Orden ya pisteada'
-              : 'Bulto ya pisteado';
-        triggerScanAlert({
-          tone: 'duplicate',
-          headline,
-          subtitle: `Se registró repetido (#${formatNumber(nextCount)})`,
-          code: shortCode,
-          flash: 'double',
-          size: 'prominent',
-        });
-      } else if (prevIncomplete) {
-        triggerScanAlert({
-          tone: 'warning',
-          headline: 'Envío anterior incompleto',
-          subtitle:
-            prevIncomplete.missingCount === 1
-              ? `Faltó 1 bulto: ${prevIncomplete.missingSummary}`
-              : `Faltaron ${prevIncomplete.missingCount} bultos: ${prevIncomplete.missingSummary}`,
-          code: `Envío ${prevIncomplete.shipment}`,
-          flash: 'single',
-          size: 'prominent',
-        });
-      } else if (isCompleted && activeShipment) {
-        const spanNote =
-          activeShipment.dates.length > 1 ? ` (${activeShipment.dates.length} días)` : '';
-        triggerScanAlert({
-          tone: 'success',
-          headline: 'Envío completo',
-          subtitle: `${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal} bultos registrados${spanNote}`,
-          code: activeShipment.shipment,
-          flash: 'single',
-          size: 'prominent',
-        });
-      }
-
-      const recipientPrefix = activeShipment?.manifestRecipient
-        ? `${activeShipment.manifestRecipient} · `
-        : '';
-      let flashTitle: string;
-      if (isDuplicate) {
-        flashTitle = `Repetido hoy · ${shortCode} (#${formatNumber(nextCount)})`;
-      } else if (activeShipment && activeShipment.missingNumbers.length > 0) {
-        const missingCount = activeShipment.missingNumbers.length;
-        const faltaLabel =
-          missingCount === 1
-            ? `Falta 1 (${activeShipment.missingSummary})`
-            : `Faltan ${missingCount} (${activeShipment.missingSummary})`;
-        flashTitle = `${recipientPrefix}Bulto ${parsed.packageNumber ?? ''} · ${faltaLabel}`.trim();
-      } else if (isCompleted && activeShipment) {
-        const spanNote =
-          activeShipment.dates.length > 1 ? ` en ${activeShipment.dates.length} días` : '';
-        flashTitle = `${recipientPrefix}Envío ${activeShipment.shipment} completo${spanNote} (${activeShipment.scannedNumbers.length}/${activeShipment.expectedTotal})`;
-      } else if (activeShipment?.manifestRecipient) {
-        flashTitle = `${activeShipment.manifestRecipient} · Bulto #${formatNumber(nextCount)}`;
-      } else if (parsed.kind === 'container') {
-        flashTitle = `Contenedor #${formatNumber(nextCount)} · ${parsed.formatted}`;
-      } else if (parsed.kind === 'order') {
-        flashTitle = `Orden ${parsed.orderNumber} · escanea contenedor o envío`;
-      } else {
-        flashTitle = `Bulto #${formatNumber(nextCount)} · ${shortCode}`;
-      }
-
-      setFlash({
-        key: Date.now(),
-        kind,
-        title: flashTitle,
-      });
-      feedback(prevIncomplete && !isDuplicate ? 'warn' : kind, {
-        sound: config.sound,
-        vibrate: config.vibrate,
-      });
-      if (dateFilter !== 'all' && dateFilter !== created.dateLabel) {
-        setDateFilter(created.dateLabel);
-      }
-      focusInput();
-    },
-    [blockDuplicates, config.sound, config.vibrate, dateFilter, focusInput, triggerScanAlert],
-  );
-
-  const submitInput = () => {
-    const value = codeInput;
-    setCodeInput('');
-    if (value.trim()) void handleScan(value);
-    else focusInput(true);
-  };
-
-  const toggleManualKeyboard = () => {
-    if (inputSource === 'camera') {
-      const next = !manualOpen;
-      setManualOpen(next);
-      setKeyboardEnabled(next);
-      if (next) {
-        window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
-      }
-    } else {
-      setKeyboardEnabled((prev) => !prev);
-      focusInput(true);
-    }
-  };
-
   const removeScan = async (item: PackageScan, skipConfirm = false) => {
     if (!skipConfirm) {
       const ok = await confirm({
@@ -888,7 +433,7 @@ export function PackagesScreen() {
     }
     await store.deletePackageScan(item.id);
     toast.info('Lectura anulada', `${item.barcode} · ${item.timeLabel}`);
-    focusInput();
+    scanner.focusInput();
   };
 
   const removeDayBatch = async (entry: { dateLabel: string; dayLabel: string; count: number }) => {
@@ -917,7 +462,7 @@ export function PackagesScreen() {
       setDateFilter(today);
     }
     toast.info('Jornada eliminada', `${formatNumber(deleted)} lecturas anuladas (${entry.dateLabel}).`);
-    focusInput();
+    scanner.focusInput();
   };
 
   const removeShipmentBatch = async (shipment: string) => {
@@ -958,7 +503,7 @@ export function PackagesScreen() {
     if (query.trim() === shipment) setQuery('');
     if (editingShipment === shipment) setEditingShipment(null);
     toast.info('Envío eliminado', `${formatNumber(deleted)} lecturas anuladas (${shipment}).`);
-    focusInput();
+    scanner.focusInput();
   };
 
   const removeFilteredBatch = async () => {
@@ -986,7 +531,7 @@ export function PackagesScreen() {
     const deleted = await store.deletePackageScans(filteredPackages.map((item) => item.id));
     if (query.trim()) setQuery('');
     toast.info('Lote eliminado', `${formatNumber(deleted)} lecturas anuladas.`);
-    focusInput();
+    scanner.focusInput();
   };
 
   const exportCsv = () => {
@@ -1012,38 +557,18 @@ export function PackagesScreen() {
         ? 'Bultos hoy'
         : `Bultos · ${dateFilter}`;
 
-  const simulateDemoScan = () => {
-    demoSeqRef.current += 1;
-    const n = demoSeqRef.current;
-    // Secuencia: bulto 004 + contenedor Knop + orden 257077 (vinculación en 3 pasos) + serie 008, 005, 002, 007
-    const sequence = [
-      '11012434017880082122963004',
-      '00277925500000359352',
-      '257077',
-      '11012434017880082122963008',
-      '11012434017880082122963005',
-      '11012434017880082122963002',
-      '11012434017880082122963007',
-    ];
-    const code =
-      n <= sequence.length
-        ? sequence[n - 1]
-        : `11012434017880082122963${String(1 + n).padStart(3, '0')}`;
-    void handleScan(code);
-  };
-
   const unlinkContainer = async (item: PackageScan) => {
     const updated = await store.unlinkPackageContainer(item.id);
     if (!updated) return;
     toast.info('Contenedor desvinculado', 'Puedes volver a pistolear la etiqueta en otro bulto.');
-    focusInput();
+    scanner.focusInput();
   };
 
   const unlinkOrder = async (item: PackageScan) => {
     const updated = await store.unlinkPackageOrder(item.id);
     if (!updated) return;
     toast.info('Orden desvinculada', 'Puedes volver a pistolear el código de orden en otro bulto.');
-    focusInput();
+    scanner.focusInput();
   };
 
   const openExpectedEditor = (shipment: string, currentValue: number) => {
@@ -1063,7 +588,7 @@ export function PackagesScreen() {
     }
     store.savePackageShipmentExpected(shipment, parsedTotal);
     setEditingShipment(null);
-    focusInput();
+    scanner.focusInput();
   };
 
   const cycleListSort = () => {
@@ -1123,7 +648,7 @@ export function PackagesScreen() {
             <Button
               size="sm"
               variant="secondary"
-              onClick={simulateDemoScan}
+              onClick={scanner.simulateDemoScan}
               className="whitespace-nowrap shrink-0"
               icon={<FlaskConical className="h-4 w-4 text-info" />}
             >
@@ -1173,369 +698,72 @@ export function PackagesScreen() {
       }
     >
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,320px)_1fr] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,380px)_1fr] xl:gap-6">
-        {/* Columna de escaneo continuo */}
-        <div className="space-y-2.5 lg:sticky lg:top-24 lg:space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl border border-line bg-surface p-0.5 shadow-2xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setInputSource('camera');
-                  setManualOpen(false);
-                  setKeyboardEnabled(false);
-                }}
-                className={cn(
-                  'inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm',
-                  inputSource === 'camera'
-                    ? 'bg-brand text-on-brand shadow-xs'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                <Camera className="h-4 w-4" />
-                Cámara
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setInputSource('pda');
-                  setManualOpen(true);
-                  setKeyboardEnabled(false);
-                  window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80);
-                }}
-                className={cn(
-                  'inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm',
-                  inputSource === 'pda'
-                    ? 'bg-brand text-on-brand shadow-xs'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                <Barcode className="h-4 w-4" />
-                Pistola / Manual
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={toggleManualKeyboard}
-              aria-label={manualOpen ? 'Ocultar ingreso manual' : 'Ingresar código con teclado'}
-              className={cn(
-                'inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition active:scale-95 sm:text-sm',
-                (inputSource === 'camera' ? manualOpen : keyboardEnabled)
-                  ? 'border-brand/40 bg-brand-soft/60 text-brand-strong dark:text-brand'
-                  : 'border-line bg-surface text-muted hover:text-ink',
-              )}
-            >
-              <Keyboard className="h-4 w-4" />
-              <span>{inputSource === 'camera' ? 'Teclado' : keyboardEnabled ? 'Teclado' : 'Láser'}</span>
-            </button>
-          </div>
-
-          {inputSource === 'camera' ? (
-            <InlineScanner
-              enabled
-              onScan={(code) => void handleScan(code)}
-              initialFacing={config.cameraFacing}
-              paused={scannerPaused}
-              onPausedChange={setScannerPaused}
-              flashSignal={flash}
-            />
-          ) : null}
-
-          {inputSource === 'pda' || manualOpen ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                submitInput();
-              }}
-              className="flex gap-2"
-            >
-              <div className="relative flex-1">
-                <Barcode className="pointer-events-none absolute left-3 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-brand" />
-                <input
-                  ref={inputRef}
-                  value={codeInput}
-                  onChange={(event) => setCodeInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === 'Tab') {
-                      event.preventDefault();
-                      submitInput();
-                    }
-                  }}
-                  placeholder={
-                    keyboardEnabled
-                      ? 'Escanea etiqueta de bulto o contenedor…'
-                      : 'Listo para pistola láser (logística o Knop)…'
-                  }
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  enterKeyHint="done"
-                  inputMode={keyboardEnabled ? 'text' : 'none'}
-                  aria-label="Código de etiqueta del bulto"
-                  className="h-11 w-full rounded-xl border-2 border-brand/35 bg-surface pl-10 pr-9 text-sm font-semibold text-ink shadow-inner outline-none transition placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 dark:border-brand/45 dark:bg-[#101013] lg:h-12"
-                />
-                {codeInput ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCodeInput('');
-                      focusInput(true);
-                    }}
-                    aria-label="Limpiar código"
-                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
-                  >
-                    ×
-                  </button>
-                ) : null}
-              </div>
-              <Button
-                type="submit"
-                size="lg"
-                variant="primary"
-                className="h-11 shrink-0 px-4 lg:h-12"
-                icon={<ArrowUp className="h-4 w-4 rotate-45" />}
-              >
-                Registrar
-              </Button>
-            </form>
-          ) : null}
-
-          {/* Controles compactos fijos en la columna izquierda de escritorio */}
-          <div className="hidden space-y-3 lg:block">
-            <Card className="divide-y divide-line px-3.5 py-0.5">
-              <Toggle
-                checked={blockDuplicates}
-                onChange={(checked) => {
-                  store.updateConfig({ blockDuplicatePackages: checked });
-                  focusInput();
-                }}
-                icon={<ShieldCheck className="h-4 w-4 text-brand" />}
-                label="Bloquear repetidos hoy"
-                description={
-                  blockDuplicates
-                    ? 'Evita contar dos veces la misma etiqueta en el día.'
-                    : 'Permite contar códigos repetidos (solo muestra aviso).'
-                }
-              />
-              {gmailBridgeEnabled ? (
-                <Toggle
-                  checked={autoPipelineEnabled}
-                  onChange={(checked) => {
-                    store.updateConfig({ autoPipelineOnScan: checked });
-                    focusInput();
-                  }}
-                  icon={<Sparkles className="h-4 w-4 text-brand" />}
-                  label="Auto-cruzar al pistolear"
-                  description={
-                    autoPipelineEnabled
-                      ? 'Descarga manifiestos, facturas y precarga guías en segundo plano.'
-                      : 'Solo descarga manifiestos y facturas cuando lo pidas manualmente.'
-                  }
-                />
-              ) : null}
-            </Card>
-
-            {dailySummary.length > 0 ? (
-              <Card className="overflow-hidden">
-                <DailySummaryList
-                  dailySummary={dailySummary}
-                  dateFilter={dateFilter}
-                  today={today}
-                  summaryExpanded={summaryExpanded}
-                  canDeleteBatch={canDeleteBatch}
-                  variant="desktop"
-                  onToggleExpanded={() => setSummaryExpanded((prev) => !prev)}
-                  onSelectDate={setDateFilter}
-                  onRemoveDayBatch={(entry) => void removeDayBatch(entry)}
-                />
-              </Card>
-            ) : null}
-          </div>
-        </div>
+        <PackageScanControls
+          inputRef={scanner.inputRef}
+          inputSource={scanner.inputSource}
+          manualOpen={scanner.manualOpen}
+          keyboardEnabled={scanner.keyboardEnabled}
+          codeInput={scanner.codeInput}
+          cameraFacing={config.cameraFacing}
+          scannerPaused={scanner.scannerPaused}
+          flash={scanner.flash}
+          blockDuplicates={blockDuplicates}
+          gmailBridgeEnabled={gmailBridgeEnabled}
+          autoPipelineEnabled={autoPipelineEnabled}
+          dailySummary={dailySummary}
+          dateFilter={dateFilter}
+          today={today}
+          summaryExpanded={summaryExpanded}
+          canDeleteBatch={canDeleteBatch}
+          onSwitchToCamera={scanner.switchToCamera}
+          onSwitchToPda={scanner.switchToPda}
+          onToggleManualKeyboard={scanner.toggleManualKeyboard}
+          onScanCode={(code) => void scanner.handleScan(code)}
+          onScannerPausedChange={scanner.setScannerPaused}
+          onCodeInputChange={scanner.setCodeInput}
+          onSubmitInput={scanner.submitInput}
+          onClearCodeInput={() => {
+            scanner.setCodeInput('');
+            scanner.focusInput(true);
+          }}
+          onToggleBlockDuplicates={(checked) => {
+            store.updateConfig({ blockDuplicatePackages: checked });
+            scanner.focusInput();
+          }}
+          onToggleAutoPipeline={(checked) => {
+            store.updateConfig({ autoPipelineOnScan: checked });
+            scanner.focusInput();
+          }}
+          onToggleSummaryExpanded={() => setSummaryExpanded((prev) => !prev)}
+          onSelectDate={setDateFilter}
+          onRemoveDayBatch={(entry) => void removeDayBatch(entry)}
+        />
 
         {/* Columna principal: resumen visual y tablero de envíos / lecturas */}
         <div className="min-w-0 space-y-3">
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
-            <StatCard
-              compact
-              label={activeTotalLabel}
-              value={formatNumber(filteredPackages.length)}
-              hint={
-                dateFilter === today
-                  ? `${today} · ${livePackages.length} total histórico`
-                  : dateFilter === 'all'
-                    ? `${availableDates.length} día${availableDates.length === 1 ? '' : 's'} con registros`
-                    : `${formatNumber(todayCount)} bulto${todayCount === 1 ? '' : 's'} hoy`
-              }
-              icon={<PackageCheck className="h-4 w-4" />}
-              tone="brand"
-            />
-            {lastScanned ? (
-              <button
-                type="button"
-                onClick={() => setLastScannedModalOpen(true)}
-                aria-label="Ver detalle y deshacer última lectura"
-                className="group w-full text-left transition active:scale-[0.98]"
-              >
-                <StatCard
-                  compact
-                  label="Última lectura"
-                  value={lastScanned.timeLabel}
-                  hint={
-                    <span className="inline-flex max-w-full items-center gap-0.5 text-brand-strong dark:text-brand">
-                      <span className="truncate">
-                        {(() => {
-                          const parts = resolvePackageParts(lastScanned);
-                          if (parts.shipment && parts.packageNumber) {
-                            return `Envío ${parts.shipment} · #${parts.packageNumber}`;
-                          }
-                          if (parts.containerCode) {
-                            return `Cont. ${formatContainerShort(parts.containerCode)}`;
-                          }
-                          if (parts.orderNumber) {
-                            return `Orden ${parts.orderNumber}`;
-                          }
-                          return 'Ver detalle';
-                        })()}
-                      </span>
-                      <ChevronRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                    </span>
-                  }
-                  icon={<Calendar className="h-4 w-4" />}
-                  tone="neutral"
-                  className="h-full transition group-hover:border-brand/45"
-                />
-              </button>
-            ) : (
-              <StatCard
-                compact
-                label="Última lectura"
-                value="—"
-                hint="Sin lecturas aún"
-                icon={<Calendar className="h-4 w-4" />}
-                tone="neutral"
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => handleJumpToStatus('incomplete')}
-              aria-pressed={viewMode === 'grouped' && statusFilter === 'incomplete'}
-              className="w-full text-left transition active:scale-[0.98]"
-            >
-              <StatCard
-                compact
-                label="Incompletos"
-                value={formatNumber(incompleteShipments.length)}
-                hint={
-                  incompleteShipments.length > 0
-                    ? `${formatNumber(totalMissingPackages)} bulto${totalMissingPackages === 1 ? '' : 's'} faltante${totalMissingPackages === 1 ? '' : 's'}`
-                    : 'Sin faltantes'
-                }
-                icon={<AlertTriangle className="h-4 w-4" />}
-                tone={incompleteShipments.length > 0 ? 'warning' : 'neutral'}
-                className={cn(
-                  'h-full transition',
-                  incompleteShipments.length > 0 &&
-                    'border-warning/45 bg-warning-soft/55 dark:bg-warning-soft/35',
-                  viewMode === 'grouped' &&
-                    statusFilter === 'incomplete' &&
-                    'ring-2 ring-warning/60',
-                )}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleJumpToStatus('complete')}
-              aria-pressed={viewMode === 'grouped' && statusFilter === 'complete'}
-              className="w-full text-left transition active:scale-[0.98]"
-            >
-              <StatCard
-                compact
-                label="Completos"
-                value={formatNumber(completeShipmentsCount)}
-                hint={
-                  shipmentSummaries.length > 0
-                    ? `de ${formatNumber(shipmentSummaries.length)} envíos`
-                    : 'Sin envíos aún'
-                }
-                icon={<CheckCircle2 className="h-4 w-4" />}
-                tone={completeShipmentsCount > 0 ? 'success' : 'neutral'}
-                className={cn(
-                  'h-full transition',
-                  completeShipmentsCount > 0 &&
-                    'border-success/40 bg-success-soft/45 dark:bg-success-soft/30',
-                  viewMode === 'grouped' &&
-                    statusFilter === 'complete' &&
-                    'ring-2 ring-success/55',
-                )}
-              />
-            </button>
-          </div>
-
-          {/* Estado discreto del flujo automático en segundo plano */}
-          {(() => {
-            const p = state.autoPipelineStatus;
-            const isActive =
-              p.phase === 'waiting' ||
-              p.phase === 'manifests' ||
-              p.phase === 'dispatches' ||
-              p.phase === 'guides';
-            const hasWarning = p.phase === 'error' || Boolean(p.needsBridgeUpgrade);
-            const showBar = isActive || hasWarning || preloadedGuideCount > 0;
-            if (!showBar) return null;
-            return (
-              <div
-                className={cn(
-                  'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs',
-                  isActive
-                    ? 'border-info/30 bg-info-soft/70 text-info'
-                    : hasWarning
-                      ? 'border-warning/35 bg-warning-soft/70 text-warning'
-                      : 'border-success/30 bg-success-soft/60 text-success',
-                )}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {isActive ? (
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  ) : hasWarning ? (
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate font-semibold">
-                    {isActive
-                      ? p.message
-                      : hasWarning
-                        ? p.message || 'Actualiza GmailBridge.gs (v1.3.0) para precargar guías.'
-                        : `${formatNumber(preloadedGuideCount)} ${preloadedGuideCount === 1 ? 'guía lista' : 'guías listas'} para Conteos`}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {!isActive && preloadedGuideCount > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => go({ name: 'sessions' })}
-                      className="rounded-lg px-2 py-1 font-bold underline-offset-2 transition hover:underline"
-                    >
-                      Ir a Conteos
-                    </button>
-                  ) : null}
-                  {gmailBridgeEnabled && !isActive ? (
-                    <button
-                      type="button"
-                      onClick={() => void store.runPackageAutoPipeline({ force: true })}
-                      title="Revisar manifiestos, facturas y guías ahora"
-                      aria-label="Revisar manifiestos, facturas y guías ahora"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-current/25 bg-surface/60 transition hover:bg-surface"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })()}
+          <PackagesStatGrid
+            activeTotalLabel={activeTotalLabel}
+            filteredCount={filteredPackages.length}
+            liveTotalCount={livePackages.length}
+            todayCount={todayCount}
+            availableDatesCount={availableDates.length}
+            dateFilter={dateFilter}
+            today={today}
+            lastScanned={lastScanned}
+            incompleteCount={incompleteShipments.length}
+            totalMissingPackages={totalMissingPackages}
+            completeCount={completeShipmentsCount}
+            shipmentSummariesCount={shipmentSummaries.length}
+            viewMode={viewMode}
+            statusFilter={statusFilter}
+            autoPipelineStatus={state.autoPipelineStatus}
+            preloadedGuideCount={preloadedGuideCount}
+            gmailBridgeEnabled={gmailBridgeEnabled}
+            onOpenLastScanned={() => setLastScannedModalOpen(true)}
+            onJumpToStatus={handleJumpToStatus}
+            onGoToSessions={() => go({ name: 'sessions' })}
+            onForceRunAutoPipeline={() => void store.runPackageAutoPipeline({ force: true })}
+          />
 
           {/* Barra unificada: fecha, búsqueda, vista (Por envío | Lista) y opciones compactas en móvil */}
           <div ref={boardRef} className="scroll-mt-20 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -1622,7 +850,7 @@ export function PackagesScreen() {
                     checked={blockDuplicates}
                     onChange={(checked) => {
                       store.updateConfig({ blockDuplicatePackages: checked });
-                      focusInput();
+                      scanner.focusInput();
                     }}
                     icon={<ShieldCheck className="h-4 w-4 text-brand" />}
                     label="Bloquear repetidos hoy"
@@ -1639,7 +867,7 @@ export function PackagesScreen() {
                       checked={autoPipelineEnabled}
                       onChange={(checked) => {
                         store.updateConfig({ autoPipelineOnScan: checked });
-                        focusInput();
+                        scanner.focusInput();
                       }}
                       icon={<Sparkles className="h-4 w-4 text-brand" />}
                       label="Auto-cruzar al pistolear"
@@ -1732,7 +960,7 @@ export function PackagesScreen() {
               onRemoveExpected={(shipment) => {
                 store.savePackageShipmentExpected(shipment, null);
                 setEditingShipment(null);
-                focusInput();
+                scanner.focusInput();
               }}
               onCancelExpected={() => setEditingShipment(null)}
               onRemoveShipment={(shipment) => void removeShipmentBatch(shipment)}
@@ -1745,6 +973,10 @@ export function PackagesScreen() {
               onOpenManifests={() => setManifestModalOpen(true)}
               onOpenLabelPhoto={setLabelPhotoTarget}
               preloadedTransfers={state.preloadedTransfers}
+              openSessionByShipment={openSessionByShipment}
+              onOpenExistingSession={(sessionId) =>
+                go({ name: 'session', sessionId, tab: 'count' })
+              }
               onStartTransferCount={(shipment) => {
                 store.setPendingTransferCode(shipment);
                 go({ name: 'sessions' });
@@ -1838,7 +1070,7 @@ export function PackagesScreen() {
         ) : null}
       </Modal>
 
-      <ScanFeedbackOverlay alert={scanAlert} />
+      <ScanFeedbackOverlay alert={scanner.scanAlert} />
     </AppShell>
   );
 }
