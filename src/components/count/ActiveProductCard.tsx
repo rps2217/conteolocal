@@ -52,6 +52,12 @@ export function ActiveProductCard({
     );
   }
 
+  const hasExpected = !blind && activeRow.expected !== undefined;
+  const isMatched = Boolean(
+    hasExpected && (activeRow.expected ?? 0) > 0 && activeRow.qty === activeRow.expected,
+  );
+  const isOver = Boolean(hasExpected && activeRow.qty > (activeRow.expected ?? 0));
+
   return (
     <SwipeToDelete
       open={openSwipe}
@@ -59,17 +65,23 @@ export function ActiveProductCard({
       onDelete={() => onRemove(activeRow)}
       className={cn(
         'rounded-2xl border-2 shadow-[var(--shadow-card)] transition-colors',
-        !blind &&
-          activeRow.expected !== undefined &&
-          activeRow.expected > 0 &&
-          activeRow.qty === activeRow.expected
-          ? 'border-success/70'
-          : !blind && activeRow.expected !== undefined && activeRow.qty > activeRow.expected
-            ? 'border-warning/70'
+        isMatched
+          ? 'border-success/75'
+          : isOver
+            ? 'border-warning/75'
             : 'border-brand/30',
       )}
     >
-      <div className="bg-surface p-3.5 lg:p-5">
+      <div
+        className={cn(
+          'p-3.5 transition-colors lg:p-5',
+          isMatched
+            ? 'bg-success-soft/85 dark:bg-success-soft/80'
+            : isOver
+              ? 'bg-warning-soft/85 dark:bg-warning-soft/80'
+              : '',
+        )}
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="truncate font-mono text-sm font-bold tracking-tight text-ink sm:text-base lg:text-xl">
             {activeRow.barcode || activeRow.sku}
@@ -79,17 +91,17 @@ export function ActiveProductCard({
               <span
                 className={cn(
                   'tabular rounded-xl px-2.5 py-1 text-sm font-bold sm:text-base lg:px-3.5 lg:py-1.5 lg:text-lg',
-                  activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                  isMatched
                     ? 'bg-success-soft text-success'
-                    : activeRow.qty > activeRow.expected
+                    : isOver
                       ? 'bg-warning-soft text-warning'
                       : 'bg-surface-2 text-muted',
                 )}
               >
                 Teórico: {formatNumber(activeRow.expected)}
-                {activeRow.expected > 0 && activeRow.qty === activeRow.expected
+                {isMatched
                   ? ' · Cuadra'
-                  : activeRow.qty > activeRow.expected
+                  : isOver
                     ? ` (+${formatNumber(activeRow.qty - activeRow.expected)})`
                     : ''}
               </span>
@@ -138,7 +150,14 @@ export function ActiveProductCard({
               type="button"
               onClick={() => onEditQuantity(activeRow)}
               aria-label={`Editar cantidad de ${activeRow.name}`}
-              className="tabular flex h-11 min-w-[3.25rem] items-center justify-center rounded-xl border-b-2 border-brand bg-brand-soft/40 px-2.5 text-xl font-black text-ink transition active:scale-95 lg:h-13 lg:min-w-[4.5rem] lg:px-4 lg:text-3xl"
+              className={cn(
+                'tabular flex h-11 min-w-[3.25rem] items-center justify-center rounded-xl border-b-2 px-2.5 text-xl font-black transition active:scale-95 lg:h-13 lg:min-w-[4.5rem] lg:px-4 lg:text-3xl',
+                isMatched
+                  ? 'border-success bg-success-soft text-success'
+                  : isOver
+                    ? 'border-warning bg-warning-soft text-warning'
+                    : 'border-brand bg-brand-soft/40 text-ink',
+              )}
             >
               {formatNumber(activeRow.qty)}
             </button>

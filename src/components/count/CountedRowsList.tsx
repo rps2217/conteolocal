@@ -84,85 +84,110 @@ export function CountedRowsList({
             </button>
           </div>
           <ul className="thin-scrollbar max-h-[260px] divide-y divide-line overflow-y-auto lg:max-h-[380px]">
-            {visibleOtherRows.map((row) => (
-              <li key={row.sku}>
-                <SwipeToDelete
-                  open={openSwipeSku === row.sku}
-                  onOpenChange={(isOpen) => onOpenSwipeSkuChange(isOpen ? row.sku : null)}
-                  onDelete={() => onRemoveRow(row)}
-                >
-                  <div className="flex items-center gap-2 px-3 py-2 lg:gap-3 lg:px-5 lg:py-3">
-                    <button
-                      type="button"
-                      onClick={() => onSelectActiveSku(row.sku)}
-                      className="min-w-0 flex-1 text-left"
+            {visibleOtherRows.map((row) => {
+              const hasExpected = !blind && row.expected !== undefined;
+              const isMatched = Boolean(
+                hasExpected && (row.expected ?? 0) > 0 && row.qty === row.expected,
+              );
+              const isOver = Boolean(hasExpected && row.qty > (row.expected ?? 0));
+
+              return (
+                <li key={row.sku}>
+                  <SwipeToDelete
+                    open={openSwipeSku === row.sku}
+                    onOpenChange={(isOpen) => onOpenSwipeSkuChange(isOpen ? row.sku : null)}
+                    onDelete={() => onRemoveRow(row)}
+                  >
+                    <div
+                      className={cn(
+                        'flex items-center gap-2 border-l-4 px-3 py-2 transition-colors lg:gap-3 lg:px-5 lg:py-3',
+                        isMatched
+                          ? 'border-l-success bg-success-soft/80 dark:bg-success-soft/75'
+                          : isOver
+                            ? 'border-l-warning bg-warning-soft/85 dark:bg-warning-soft/80'
+                            : 'border-l-transparent',
+                      )}
                     >
-                      <p className="truncate font-mono text-[11px] font-bold text-ink lg:text-sm">
-                        {row.barcode || row.sku}
-                        {!blind && row.expected !== undefined ? (
-                          <span
-                            className={cn(
-                              'ml-2 font-sans text-xs font-semibold lg:text-base',
-                              row.expected > 0 && row.qty === row.expected
-                                ? 'text-success'
-                                : row.qty > row.expected
-                                  ? 'text-warning'
-                                  : 'text-muted',
-                            )}
-                          >
-                            · Teórico {formatNumber(row.expected)}
-                          </span>
-                        ) : null}
-                      </p>
-                      <p className="truncate text-[11px] uppercase text-muted lg:text-sm">
-                        {row.name}
-                      </p>
-                      {hasMultiGuide && !blind ? (
-                        <p className="mt-0.5 truncate text-[10px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
-                          {guideHintForSku(row.sku)}
+                      <button
+                        type="button"
+                        onClick={() => onSelectActiveSku(row.sku)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate font-mono text-[11px] font-bold text-ink lg:text-sm">
+                          {row.barcode || row.sku}
+                          {!blind && row.expected !== undefined ? (
+                            <span
+                              className={cn(
+                                'ml-2 font-sans text-xs font-semibold lg:text-base',
+                                isMatched
+                                  ? 'text-success'
+                                  : isOver
+                                    ? 'text-warning'
+                                    : 'text-muted',
+                              )}
+                            >
+                              · Teórico {formatNumber(row.expected)}
+                              {isOver ? ` (+${formatNumber(row.qty - row.expected)})` : ''}
+                            </span>
+                          ) : null}
                         </p>
-                      ) : null}
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onDecrementRow(row)}
-                        disabled={row.qty <= 0}
-                        aria-label={`Restar una unidad a ${row.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-ink disabled:opacity-35 lg:h-10 lg:w-10"
-                      >
-                        <Minus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                        <p className="truncate text-[11px] uppercase text-muted lg:text-sm">
+                          {row.name}
+                        </p>
+                        {hasMultiGuide && !blind ? (
+                          <p className="mt-0.5 truncate text-[10px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
+                            {guideHintForSku(row.sku)}
+                          </p>
+                        ) : null}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onEditRowQuantity(row)}
-                        className="tabular flex h-8 min-w-[2.5rem] items-center justify-center rounded-lg border border-line bg-surface px-1.5 text-sm font-bold text-ink lg:h-10 lg:min-w-[3.25rem] lg:px-2.5 lg:text-lg"
-                        aria-label={`Editar cantidad de ${row.name}`}
-                      >
-                        {formatNumber(row.qty)}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onIncrementRow(row)}
-                        aria-label={`Sumar una unidad a ${row.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand/30 bg-brand-soft text-brand-strong dark:text-brand lg:h-10 lg:w-10"
-                      >
-                        <Plus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveRow(row)}
-                        aria-label={`Quitar ${row.name} del conteo`}
-                        title="Quitar del conteo"
-                        className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex lg:h-10 lg:w-10"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onDecrementRow(row)}
+                          disabled={row.qty <= 0}
+                          aria-label={`Restar una unidad a ${row.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-ink disabled:opacity-35 lg:h-10 lg:w-10"
+                        >
+                          <Minus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEditRowQuantity(row)}
+                          className={cn(
+                            'tabular flex h-8 min-w-[2.5rem] items-center justify-center rounded-lg border px-1.5 text-sm font-bold lg:h-10 lg:min-w-[3.25rem] lg:px-2.5 lg:text-lg',
+                            isMatched
+                              ? 'border-success/55 bg-success-soft text-success'
+                              : isOver
+                                ? 'border-warning/55 bg-warning-soft text-warning'
+                                : 'border-line bg-surface text-ink',
+                          )}
+                          aria-label={`Editar cantidad de ${row.name}`}
+                        >
+                          {formatNumber(row.qty)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onIncrementRow(row)}
+                          aria-label={`Sumar una unidad a ${row.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand/30 bg-brand-soft text-brand-strong dark:text-brand lg:h-10 lg:w-10"
+                        >
+                          <Plus className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveRow(row)}
+                          aria-label={`Quitar ${row.name} del conteo`}
+                          title="Quitar del conteo"
+                          className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger sm:flex lg:h-10 lg:w-10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </SwipeToDelete>
-              </li>
-            ))}
+                  </SwipeToDelete>
+                </li>
+              );
+            })}
             {remainingOther > 0 ? (
               <li className="bg-surface-2/40 px-3.5 py-2 text-center">
                 <button
