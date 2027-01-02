@@ -512,8 +512,9 @@ class AppStore {
     sessionId: string,
     meta: { sku: string; skuName: string; barcode: string },
     target: number,
+    note?: string,
   ): Promise<CountEvent | null> {
-    return setSessionSkuQuantity(this.host, sessionId, meta, target);
+    return setSessionSkuQuantity(this.host, sessionId, meta, target, note);
   }
 
   undoLastEvent(sessionId: string): Promise<CountEvent | null> {

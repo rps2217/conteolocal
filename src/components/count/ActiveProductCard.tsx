@@ -1,4 +1,4 @@
-import { CalendarClock, Minus, Plus, ScanLine, Trash2 } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Minus, Plus, ScanLine, Trash2 } from 'lucide-react';
 import { SwipeToDelete } from '../ui/SwipeToDelete';
 import { cn } from '../../lib/cn';
 import { formatNumber } from '../../lib/format';
@@ -28,6 +28,7 @@ interface ActiveProductCardProps {
   onDecrement: (row: ActiveCountRow) => void;
   onIncrement: (row: ActiveCountRow) => void;
   onEditQuantity: (row: ActiveCountRow) => void;
+  onMatchTheoretical?: (row: ActiveCountRow) => void;
 }
 
 export function ActiveProductCard({
@@ -43,6 +44,7 @@ export function ActiveProductCard({
   onDecrement,
   onIncrement,
   onEditQuantity,
+  onMatchTheoretical,
 }: ActiveProductCardProps) {
   if (!activeRow) {
     return (
@@ -64,6 +66,11 @@ export function ActiveProductCard({
     hasExpected && (activeRow.expected ?? 0) > 0 && activeRow.qty === activeRow.expected,
   );
   const isOver = Boolean(hasExpected && activeRow.qty > (activeRow.expected ?? 0));
+  const canMatchTheoretical = Boolean(
+    hasExpected &&
+      (activeRow.expected ?? 0) > 0 &&
+      activeRow.qty < (activeRow.expected ?? 0),
+  );
 
   return (
     <SwipeToDelete
@@ -215,6 +222,30 @@ export function ActiveProductCard({
             </button>
           </div>
         </div>
+
+        {canMatchTheoretical && onMatchTheoretical ? (
+          <button
+            type="button"
+            onClick={() => onMatchTheoretical(activeRow)}
+            aria-label={`Completar al total teórico de ${formatNumber(activeRow.expected ?? 0)} unidades`}
+            className="mt-2.5 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-brand/40 bg-brand-soft/70 px-3.5 py-2 text-left font-bold text-ink transition active:scale-[0.98] hover:border-brand hover:bg-brand-soft dark:border-brand/50 dark:bg-brand-soft/40 lg:mt-3 lg:min-h-12 lg:px-4"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-brand-strong dark:text-brand" />
+              <span className="text-xs sm:text-sm">Completar teórico</span>
+            </div>
+            <div className="flex items-center gap-1.5 font-mono text-xs sm:text-sm">
+              <span className="text-muted line-through">{formatNumber(activeRow.qty)}</span>
+              <span className="text-muted">→</span>
+              <span className="rounded-lg border border-line bg-surface px-2 py-0.5 font-black text-brand-strong shadow-2xs dark:text-brand">
+                {formatNumber(activeRow.expected ?? 0)} {activeRow.unit ?? 'un'}
+              </span>
+              <span className="font-sans text-[11px] font-semibold text-brand">
+                (+{formatNumber((activeRow.expected ?? 0) - activeRow.qty)})
+              </span>
+            </div>
+          </button>
+        ) : null}
       </div>
     </SwipeToDelete>
   );

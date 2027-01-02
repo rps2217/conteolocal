@@ -719,6 +719,7 @@ export async function setSessionSkuQuantity(
   sessionId: string,
   meta: { sku: string; skuName: string; barcode: string },
   target: number,
+  note = 'Cantidad fijada manualmente',
 ): Promise<CountEvent | null> {
   if (!Number.isFinite(target) || target < 0) {
     toast.warning('Cantidad inválida', 'La cantidad física no puede ser negativa.');
@@ -734,7 +735,7 @@ export async function setSessionSkuQuantity(
     barcode: meta.barcode,
     delta,
     kind: 'adjust',
-    note: 'Cantidad fijada manualmente',
+    note,
   });
 }
 

@@ -119,6 +119,7 @@ import {
   buildLinkedTransferSnapshot,
   findUnlinkedOpenSessionForShipment,
   sessionHasShipmentLink,
+  setSessionSkuQuantity,
 } from '../src/store/sessionsSlice';
 import {
   DEFAULT_ADMIN_PIN,
@@ -3009,6 +3010,46 @@ async function runAsyncSuites(): Promise<void> {
       assert.equal(sentRows[0][8], 60);
       assert.equal(sentRows[0][12], '780111202811');
       assert.equal(sentRows[0][13], 'VENCIMIENTO');
+    },
+  );
+
+  await testAsync(
+    'setSessionSkuQuantity permite nota personalizada (ej. Completar teórico) y calcula delta exacto',
+    async () => {
+      let recordedInput: any = null;
+      const fakeHost: any = {
+        getState: () => ({
+          events: [
+            {
+              id: 'ev_1',
+              sessionId: 'ses_test',
+              sku: '7801234',
+              skuName: 'Producto 50',
+              barcode: '7801234',
+              delta: 1,
+              kind: 'scan',
+              createdAt: 1000,
+            },
+          ],
+        }),
+        addCount: async (input: any) => {
+          recordedInput = input;
+          return { id: 'ev_2', ...input, createdAt: 2000 };
+        },
+      };
+
+      const res = await setSessionSkuQuantity(
+        fakeHost,
+        'ses_test',
+        { sku: '7801234', skuName: 'Producto 50', barcode: '7801234' },
+        50,
+        'Completar teórico',
+      );
+
+      assert.ok(res);
+      assert.equal(recordedInput.delta, 49);
+      assert.equal(recordedInput.kind, 'adjust');
+      assert.equal(recordedInput.note, 'Completar teórico');
     },
   );
 

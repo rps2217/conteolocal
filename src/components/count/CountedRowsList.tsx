@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarClock, ChevronDown, Minus, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, Minus, Plus, Trash2 } from 'lucide-react';
 import { SwipeToDelete } from '../ui/SwipeToDelete';
 import type { ActiveCountRow } from './ActiveProductCard';
 import { cn } from '../../lib/cn';
@@ -35,8 +35,10 @@ interface CountedRowsListProps {
   onDecrementRow: (row: ActiveCountRow) => void;
   onIncrementRow: (row: ActiveCountRow) => void;
   onEditRowQuantity: (row: ActiveCountRow) => void;
+  onMatchTheoreticalRow?: (row: ActiveCountRow) => void;
   onTogglePendingOpen: () => void;
   onStartPendingRow: (row: PendingExpectedRow) => void;
+  onMatchPendingTheoreticalRow?: (row: PendingExpectedRow) => void;
 }
 
 export function CountedRowsList({
@@ -57,8 +59,10 @@ export function CountedRowsList({
   onDecrementRow,
   onIncrementRow,
   onEditRowQuantity,
+  onMatchTheoreticalRow,
   onTogglePendingOpen,
   onStartPendingRow,
+  onMatchPendingTheoreticalRow,
 }: CountedRowsListProps) {
   const [recentLimit, setRecentLimit] = useState(RECENT_PAGE_SIZE);
   const [pendingLimit, setPendingLimit] = useState(PENDING_PAGE_SIZE);
@@ -97,6 +101,9 @@ export function CountedRowsList({
                 hasExpected && (row.expected ?? 0) > 0 && row.qty === row.expected,
               );
               const isOver = Boolean(hasExpected && row.qty > (row.expected ?? 0));
+              const canMatch = Boolean(
+                hasExpected && (row.expected ?? 0) > 0 && row.qty < (row.expected ?? 0),
+              );
 
               return (
                 <li key={row.sku}>
@@ -168,6 +175,21 @@ export function CountedRowsList({
                         </button>
                       ) : null}
                       <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
+                        {canMatch && onMatchTheoreticalRow ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onMatchTheoreticalRow(row);
+                            }}
+                            title={`Completar al teórico (${formatNumber(row.expected ?? 0)})`}
+                            aria-label={`Completar ${row.name} al teórico (${formatNumber(row.expected ?? 0)})`}
+                            className="tabular inline-flex h-8 items-center gap-1 rounded-lg border border-brand/40 bg-brand-soft/80 px-2 text-[11px] font-bold text-brand-strong transition active:scale-95 hover:border-brand hover:bg-brand-soft dark:text-brand lg:h-10 lg:px-2.5 lg:text-xs"
+                          >
+                            <Check className="h-3 w-3 shrink-0" />
+                            <span>={formatNumber(row.expected ?? 0)}</span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => onDecrementRow(row)}
@@ -271,13 +293,27 @@ export function CountedRowsList({
                         </p>
                       ) : null}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onStartPendingRow(row)}
-                      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:border-brand/45 hover:text-brand-strong dark:hover:text-brand lg:h-9 lg:px-3"
-                    >
-                      Contar
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onMatchPendingTheoreticalRow ? (
+                        <button
+                          type="button"
+                          onClick={() => onMatchPendingTheoreticalRow(row)}
+                          title={`Completar al teórico (${formatNumber(row.expected)})`}
+                          aria-label={`Completar ${row.name} con ${formatNumber(row.expected)} unidades esperadas`}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-brand/40 bg-brand-soft px-2.5 text-xs font-bold text-brand-strong transition active:scale-95 hover:border-brand hover:bg-brand-strong hover:text-on-brand dark:text-brand dark:hover:text-on-brand lg:h-9 lg:px-3"
+                        >
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                          <span>={formatNumber(row.expected)}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => onStartPendingRow(row)}
+                        className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line bg-surface-2 px-2.5 text-xs font-semibold text-ink transition hover:border-brand/45 hover:text-brand-strong dark:hover:text-brand lg:h-9 lg:px-3"
+                      >
+                        Contar
+                      </button>
+                    </div>
                   </div>
                 </li>
               ))}

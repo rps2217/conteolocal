@@ -505,6 +505,87 @@ export function CountScreen({ session }: { session: CountSession }) {
     }
   };
 
+  const matchTheoreticalCount = async (row: {
+    sku: string;
+    name: string;
+    barcode: string;
+    expected?: number;
+  }) => {
+    if (!sessionOpen) return;
+    const effectiveExpected = row.expected ?? expectedForSku(row.sku);
+    if (effectiveExpected === undefined || effectiveExpected <= 0) return;
+    const current = totals.get(row.sku)?.qty ?? 0;
+    if (current >= effectiveExpected) return;
+
+    const primaryBarcode = row.barcode || row.sku;
+    const item =
+      index.bySku.get(row.sku.toUpperCase()) ??
+      productsByExactSku.get(row.sku) ?? {
+        sku: row.sku,
+        name: row.name,
+        barcodes: [primaryBarcode],
+      };
+    const boxBarcode = resolveExpiryProductBarcode(item, primaryBarcode);
+    const needsExpiryPrompt =
+      expiryEnabledForSession && !sessionExpiriesMap[row.sku];
+
+    try {
+      const event = await store.setCountedQuantity(
+        session.id,
+        {
+          sku: row.sku,
+          skuName: row.name,
+          barcode: primaryBarcode,
+        },
+        effectiveExpected,
+        'Completar teórico',
+      );
+      if (!event) return;
+      setActiveSku(row.sku);
+
+      let guideSuffix = '';
+      if (multiGuideSnapshot && !blind) {
+        const fakeRow = {
+          sku: row.sku,
+          name: row.name,
+          barcode: primaryBarcode,
+          expected: effectiveExpected,
+          movements: 0,
+          effectiveExpected,
+          counted: effectiveExpected,
+          diff: 0,
+          status: 'ok' as const,
+          inSnapshot: true,
+          events: 1,
+          contributors: [],
+          lastAt: Date.now(),
+        };
+        const simRefs = allocateCountAcrossGuides(multiGuideSnapshot, [fakeRow]).bySku.get(
+          row.sku,
+        );
+        const hint = simRefs ? formatGuideAllocationHint(simRefs) : 'Sin guía';
+        if (hint) guideSuffix = ` → ${hint}`;
+      }
+
+      notify(
+        'match',
+        `¡Cuadra! ${row.name} (${formatNumber(effectiveExpected)}/${formatNumber(effectiveExpected)})${guideSuffix}`,
+      );
+
+      if (needsExpiryPrompt) {
+        openExpiryPromptForSku({
+          sku: row.sku,
+          name: row.name,
+          barcode: boxBarcode,
+        });
+      } else {
+        focusInput();
+      }
+    } catch (caught) {
+      notify('error', caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
   const registerProductHit = useCallback(
     (product: CatalogProduct, scannedBarcode: string, source: 'input' | 'camera' | 'picker') => {
       const baseExpected = session.expected?.[product.sku] ?? 0;
@@ -795,6 +876,7 @@ export function CountScreen({ session }: { session: CountSession }) {
           void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')
         }
         onEditQuantity={openEditQuantity}
+        onMatchTheoretical={(row) => void matchTheoreticalCount(row)}
       />
 
       <CountedRowsList
@@ -827,6 +909,7 @@ export function CountScreen({ session }: { session: CountSession }) {
           void applyDelta(row, 1, 'manual', row.barcode, 'Suma manual')
         }
         onEditRowQuantity={openEditQuantity}
+        onMatchTheoreticalRow={(row) => void matchTheoreticalCount(row)}
         onTogglePendingOpen={() => setPendingOpen((open) => !open)}
         onStartPendingRow={(row) => {
           pendingExpiryAfterQtyRef.current =
@@ -849,6 +932,7 @@ export function CountScreen({ session }: { session: CountSession }) {
             'set',
           );
         }}
+        onMatchPendingTheoreticalRow={(row) => void matchTheoreticalCount(row)}
       />
 
       <QuantityModal
