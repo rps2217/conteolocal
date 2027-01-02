@@ -16,7 +16,7 @@
  */
 
 var APP_NAME = 'ConteoPro';
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.2.0';
 var TOKEN_PROP = 'CONTEOPRO_TOKEN';
 var REV_PROP = 'CONTEOPRO_REV';
 
@@ -33,6 +33,7 @@ var HEADERS = {
     'id', 'code', 'name', 'mode', 'status', 'location', 'notes',
     'createdAt', 'createdBy', 'updatedAt', 'closedAt', 'deletedAt',
     'expected', 'expectedTotal', 'hasTheoretical', 'scopeLabel', 'rev',
+    'transferMeta',
   ],
   events: [
     'id', 'sessionId', 'sku', 'skuName', 'barcode', 'delta', 'kind',
@@ -628,7 +629,7 @@ function parseBarcodeList_(raw) {
 
 function pull_(spreadsheet, sinceRev) {
   var since = Number(sinceRev) || 0;
-  var sessions = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt'])
+  var sessions = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt', 'transferMeta'])
     .filter(function (row) { return toNumber_(row.rev) > since; })
     .map(sessionFromRow_);
   var events = readTable_(spreadsheet, SHEETS.events, [])
@@ -650,7 +651,7 @@ function pull_(spreadsheet, sinceRev) {
 function findSessionByCode_(spreadsheet, code) {
   var wanted = String(code || '').trim().toUpperCase();
   if (!wanted) return null;
-  var rows = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt']);
+  var rows = readTable_(spreadsheet, SHEETS.sessions, ['expected', 'hasTheoretical', 'closedAt', 'deletedAt', 'transferMeta']);
   for (var i = 0; i < rows.length; i += 1) {
     if (String(rows[i].code || '').trim().toUpperCase() === wanted) {
       return sessionFromRow_(rows[i]);
@@ -689,7 +690,7 @@ function push_(spreadsheet, body) {
         continue;
       }
       rev += 1;
-      var sessionRow = sessionToRow_(session, rev);
+      var sessionRow = sessionToRow_(session, rev, current ? current.transferMeta : '');
       writeRow_(sessionsSheet, HEADERS.sessions, current ? toNumber_(current.__row) : 0, sessionRow);
       acked.sessions.push(sessionId);
     }
@@ -836,7 +837,26 @@ function appendRows_(sheet, headers, rows) {
 /* Conversión de filas                                                 */
 /* ------------------------------------------------------------------ */
 
-function sessionToRow_(session, rev) {
+function serializeTransferMeta_(value, fallbackRaw) {
+  var fallback = typeof fallbackRaw === 'string' && fallbackRaw.trim() ? fallbackRaw.trim() : '';
+  var serialized = '';
+  if (value && typeof value === 'object') {
+    try { serialized = JSON.stringify(value); } catch (ignored) { serialized = ''; }
+  } else if (typeof value === 'string' && value.trim()) {
+    try {
+      var parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object') serialized = JSON.stringify(parsed);
+    } catch (ignored) {
+      serialized = '';
+    }
+  }
+  // Google Sheets limita cada celda a 50.000 caracteres.
+  if (serialized && serialized.length <= 49000) return serialized;
+  if (fallback && fallback.length <= 49000) return fallback;
+  return '';
+}
+
+function sessionToRow_(session, rev, existingTransferMeta) {
   return [
     sanitizeCell_(session.id),
     sanitizeCell_(session.code),
@@ -855,6 +875,7 @@ function sessionToRow_(session, rev) {
     session.hasTheoretical ? 'true' : 'false',
     sanitizeCell_(session.scopeLabel),
     rev,
+    serializeTransferMeta_(session.transferMeta, existingTransferMeta),
   ];
 }
 
@@ -866,11 +887,23 @@ function sessionFromRow_(row) {
   } else if (raw && typeof raw === 'object') {
     expected = raw;
   }
+  var transferMeta = undefined;
+  var rawMeta = row.transferMeta;
+  if (typeof rawMeta === 'string' && rawMeta.trim()) {
+    try {
+      var parsedMeta = JSON.parse(rawMeta);
+      if (parsedMeta && typeof parsedMeta === 'object') transferMeta = parsedMeta;
+    } catch (ignored) {
+      transferMeta = undefined;
+    }
+  } else if (rawMeta && typeof rawMeta === 'object') {
+    transferMeta = rawMeta;
+  }
   var expectedTotal = toNumber_(row.expectedTotal);
   if (!expectedTotal) {
     for (var key in expected) expectedTotal += toNumber_(expected[key]);
   }
-  return {
+  var result = {
     id: String(row.id || '').trim(),
     code: String(row.code || '').trim().toUpperCase(),
     name: String(row.name || 'Conteo').trim() || 'Conteo',
@@ -889,6 +922,8 @@ function sessionFromRow_(row) {
     scopeLabel: String(row.scopeLabel || '').trim() || undefined,
     rev: toNumber_(row.rev),
   };
+  if (transferMeta) result.transferMeta = transferMeta;
+  return result;
 }
 
 function eventToRow_(event, rev) {

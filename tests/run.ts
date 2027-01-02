@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import {
   buildCatalogIndex,
   codeVariants,
@@ -3052,6 +3053,111 @@ async function runAsyncSuites(): Promise<void> {
       assert.equal(recordedInput.note, 'Completar teórico');
     },
   );
+
+  test('appsscript/Code.gs: persiste y recupera transferMeta en CONTEO_SESIONES preservando respaldo', () => {
+    const code = readFileSync('appsscript/Code.gs', 'utf8');
+    const context = vm.createContext({
+      console,
+      Date,
+      JSON,
+      Math,
+      Number,
+      String,
+      Object,
+      Array,
+      isFinite,
+      RegExp,
+      parseInt,
+    });
+    vm.runInContext(code, context, { filename: 'appsscript/Code.gs' });
+
+    const headers = Array.from(context.HEADERS.sessions as string[]);
+    assert.equal(headers[headers.length - 1], 'transferMeta');
+
+    const meta = {
+      guideNumber: '607672',
+      baseDocument: '607626',
+      transferDate: '21-12-2026',
+      originWarehouse: 'BODEGA CENTRAL',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'EN TRANSITO',
+      lines: [{ code: '780111', description: 'Jarabe', quantity: 5, expiry: '31-10-2027' }],
+      savedAt: 123456,
+    };
+
+    const row = Array.from(
+      context.sessionToRow_(
+        {
+          id: 'ses_g1',
+          code: 'AB12CD',
+          name: 'Guía 607672',
+          mode: 'guided',
+          status: 'open',
+          location: 'Local 121',
+          notes: 'Ref. 607626',
+          createdAt: 1000,
+          createdBy: 'Admin',
+          updatedAt: 2000,
+          expected: { '780111': 5 },
+          expectedTotal: 5,
+          hasTheoretical: true,
+          scopeLabel: 'Guía 607672',
+          transferMeta: meta,
+        },
+        7,
+        '',
+      ) as unknown[],
+    );
+    assert.equal(row.length, headers.length);
+
+    const record: Record<string, unknown> = {};
+    headers.forEach((h, i) => {
+      record[h] = row[i];
+    });
+    const parsed = context.sessionFromRow_(record);
+    assert.equal(parsed.transferMeta.guideNumber, '607672');
+    assert.equal(parsed.transferMeta.lines[0].expiry, '31-10-2027');
+
+    // Si una actualización llega sin transferMeta o con JSON > 49.000 chars, conserva el existente
+    const fallbackRow = Array.from(
+      context.sessionToRow_(
+        {
+          id: 'ses_g1',
+          code: 'AB12CD',
+          name: 'Guía 607672',
+          mode: 'guided',
+          status: 'open',
+          expected: { '780111': 5 },
+          expectedTotal: 5,
+          hasTheoretical: true,
+        },
+        8,
+        JSON.stringify(meta),
+      ) as unknown[],
+    );
+    assert.equal(JSON.parse(String(fallbackRow[headers.length - 1])).guideNumber, '607672');
+
+    const oversized = { ...meta, filler: 'x'.repeat(50_000) };
+    const oversizedRow = Array.from(
+      context.sessionToRow_(
+        {
+          id: 'ses_g1',
+          code: 'AB12CD',
+          name: 'Guía 607672',
+          mode: 'guided',
+          status: 'open',
+          expected: { '780111': 5 },
+          expectedTotal: 5,
+          hasTheoretical: true,
+          transferMeta: oversized,
+        },
+        9,
+        JSON.stringify(meta),
+      ) as unknown[],
+    );
+    assert.equal(JSON.parse(String(oversizedRow[headers.length - 1])).guideNumber, '607672');
+  });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);
