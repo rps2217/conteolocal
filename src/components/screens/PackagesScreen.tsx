@@ -4,6 +4,7 @@ import {
   FileText,
   FlaskConical,
   LayoutGrid,
+  Link2,
   List,
   PackageCheck,
   Printer,
@@ -45,9 +46,10 @@ const LabelPhotoModal = lazy(() =>
 );
 import type { LabelPhotoTarget } from '../packages/LabelPhotoModal';
 import { shallowEqual, store, useAppSelector } from '../../store/appStore';
+import { sessionHasShipmentLink } from '../../store/sessionsSlice';
 import { cn } from '../../lib/cn';
 import { useIsTouchDevice } from '../../lib/useMediaQuery';
-import { downloadFile, formatNumber } from '../../lib/format';
+import { downloadFile, formatNumber, relativeTime } from '../../lib/format';
 import {
   buildDispatchByContainerMap,
   buildDispatchByOrderMap,
@@ -63,6 +65,7 @@ import {
   resolvePackageParts,
   summarizePackageShipments,
   todayDateLabel,
+  type ShipmentSequenceSummary,
 } from '../../lib/packages';
 import { canDeleteSession } from '../../lib/permissions';
 import { go } from '../../lib/router';
@@ -103,6 +106,8 @@ export function PackagesScreen() {
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
   const [lastScannedModalOpen, setLastScannedModalOpen] = useState(false);
   const [labelPhotoTarget, setLabelPhotoTarget] = useState<LabelPhotoTarget | null>(null);
+  const [linkSessionTarget, setLinkSessionTarget] = useState<ShipmentSequenceSummary | null>(null);
+  const [linkingSessionId, setLinkingSessionId] = useState<string | null>(null);
   const [lookingUpShipment, setLookingUpShipment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [statusFilter, setStatusFilter] = useState<ShipmentStatusFilter>('all');
@@ -311,6 +316,46 @@ export function PackagesScreen() {
     }
     return map;
   }, [allShipmentSummaries, state.sessionTransferMeta, state.sessions]);
+
+  const openSessionsForLinking = useMemo(() => {
+    return state.sessions
+      .filter((session) => !session.deletedAt && session.status === 'open')
+      .map((session) => ({
+        session,
+        hasShipment: sessionHasShipmentLink(session, state.sessionTransferMeta[session.id]),
+        linkedShipment: state.sessionTransferMeta[session.id]?.shipment,
+      }))
+      .sort((a, b) => {
+        if (a.hasShipment !== b.hasShipment) return a.hasShipment ? 1 : -1;
+        return (b.session.updatedAt || b.session.createdAt) - (a.session.updatedAt || a.session.createdAt);
+      });
+  }, [state.sessions, state.sessionTransferMeta]);
+
+  const handleConfirmLinkShipmentToSession = async (sessionId: string) => {
+    if (!linkSessionTarget || linkingSessionId) return;
+    setLinkingSessionId(sessionId);
+    try {
+      const updated = await store.linkSessionToShipment(sessionId, {
+        shipment: linkSessionTarget.shipment,
+        reference: linkSessionTarget.manifestReference,
+        manifestNumber: linkSessionTarget.manifestNumber,
+      });
+      if (updated) {
+        toast.success(
+          'Envío vinculado al conteo',
+          `Envío ${linkSessionTarget.shipment} quedó asociado a «${updated.name}» (#${updated.code}).`,
+        );
+        setLinkSessionTarget(null);
+      }
+    } catch (caught) {
+      toast.error(
+        'No se pudo vincular el envío',
+        caught instanceof Error ? caught.message : String(caught),
+      );
+    } finally {
+      setLinkingSessionId(null);
+    }
+  };
 
   // En vista por día mostramos los envíos con movimiento ese día MÁS los que siguen incompletos de días anteriores.
   const shipmentSummaries = useMemo(() => {
@@ -974,6 +1019,7 @@ export function PackagesScreen() {
               onOpenLabelPhoto={setLabelPhotoTarget}
               preloadedTransfers={state.preloadedTransfers}
               openSessionByShipment={openSessionByShipment}
+              hasOpenSessionsForLinking={openSessionsForLinking.length > 0}
               onOpenExistingSession={(sessionId) =>
                 go({ name: 'session', sessionId, tab: 'count' })
               }
@@ -981,6 +1027,7 @@ export function PackagesScreen() {
                 store.setPendingTransferCode(shipment);
                 go({ name: 'sessions' });
               }}
+              onLinkShipmentToSession={(entry) => setLinkSessionTarget(entry)}
             />
           ) : (
             <PackageListView
@@ -1068,6 +1115,80 @@ export function PackagesScreen() {
             onUnlinkOrder={(item) => void unlinkOrder(item)}
           />
         ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(linkSessionTarget)}
+        onClose={() => {
+          if (!linkingSessionId) setLinkSessionTarget(null);
+        }}
+        title="Vincular envío a un conteo abierto"
+        subtitle={
+          linkSessionTarget
+            ? `Envío ${linkSessionTarget.shipment}${
+                linkSessionTarget.manifestReference ? ` · Ref. ${linkSessionTarget.manifestReference}` : ''
+              }`
+            : ''
+        }
+        icon={<Link2 className="h-5 w-5" />}
+        size="md"
+        footer={
+          <Button
+            variant="secondary"
+            disabled={Boolean(linkingSessionId)}
+            onClick={() => setLinkSessionTarget(null)}
+          >
+            Cancelar
+          </Button>
+        }
+      >
+        <div className="space-y-2.5">
+          <p className="text-xs leading-relaxed text-muted">
+            Selecciona el conteo que ya está en proceso. No se pierde ninguna lectura ni avance; solo
+            queda registrada la cubeta en la sesión.
+          </p>
+          <div className="thin-scrollbar max-h-72 space-y-2 overflow-y-auto pr-0.5">
+            {openSessionsForLinking.map(({ session, hasShipment, linkedShipment }) => {
+              const isLinking = linkingSessionId === session.id;
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  disabled={Boolean(linkingSessionId)}
+                  onClick={() => void handleConfirmLinkShipmentToSession(session.id)}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left transition hover:border-brand/50 hover:bg-brand-soft/35 disabled:opacity-60"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-ink">{session.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted">
+                      <span className="font-mono font-semibold text-ink/80">#{session.code}</span>
+                      {' · '}
+                      {relativeTime(session.updatedAt || session.createdAt)}
+                      {session.hasTheoretical
+                        ? ` · ${formatNumber(session.expectedTotal)} un. esperadas`
+                        : ''}
+                    </p>
+                    <p
+                      className={cn(
+                        'mt-0.5 text-[11px] font-semibold',
+                        hasShipment ? 'text-muted' : 'text-brand-strong dark:text-brand',
+                      )}
+                    >
+                      {hasShipment
+                        ? linkedShipment
+                          ? `Ya vinculado a envío ${linkedShipment} (se actualizará)`
+                          : 'Ya tiene envío asociado'
+                        : 'Sin cubeta vinculada aún'}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-bold text-brand-strong dark:text-brand">
+                    {isLinking ? 'Vinculando…' : 'Vincular'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </Modal>
 
       <ScanFeedbackOverlay alert={scanner.scanAlert} />

@@ -62,8 +62,10 @@ interface ShipmentGroupBoardProps {
   }) => void;
   preloadedTransfers?: Record<string, ParsedStockTransfer>;
   openSessionByShipment?: Record<string, string>;
+  hasOpenSessionsForLinking?: boolean;
   onStartTransferCount?: (shipment: string) => void;
   onOpenExistingSession?: (sessionId: string) => void;
+  onLinkShipmentToSession?: (entry: ShipmentSequenceSummary) => void;
 }
 
 export function ShipmentGroupBoard({
@@ -97,8 +99,10 @@ export function ShipmentGroupBoard({
   onOpenLabelPhoto,
   preloadedTransfers,
   openSessionByShipment,
+  hasOpenSessionsForLinking,
   onStartTransferCount,
   onOpenExistingSession,
+  onLinkShipmentToSession,
 }: ShipmentGroupBoardProps) {
   const [internalStatusFilter, setInternalStatusFilter] = useState<ShipmentStatusFilter>('all');
   const statusFilter = controlledStatusFilter ?? internalStatusFilter;
@@ -403,6 +407,7 @@ export function ShipmentGroupBoard({
               preloadedTransfers={preloadedTransfers}
               preloadedTokenSet={preloadedTokenSet}
               openSessionId={openSessionByShipment?.[entry.shipment]}
+              canLinkToSession={hasOpenSessionsForLinking}
               onToggleSelect={onToggleSelect}
               onToggleExpanded={toggleExpanded}
               onSlotClick={handleSlotClick}
@@ -420,6 +425,7 @@ export function ShipmentGroupBoard({
               onOpenLabelPhoto={onOpenLabelPhoto}
               onStartTransferCount={onStartTransferCount}
               onOpenExistingSession={onOpenExistingSession}
+              onLinkToSession={onLinkShipmentToSession}
             />
           );
         })}

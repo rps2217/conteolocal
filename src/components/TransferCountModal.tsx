@@ -11,10 +11,12 @@ import {
   EyeOff,
   FileText,
   Mail,
+  PackageCheck,
   PackageOpen,
   RefreshCw,
   Search,
   Sparkles,
+  Unlink,
   X,
 } from 'lucide-react';
 import { Modal } from './ui/Modal';
@@ -26,7 +28,11 @@ import { buildCatalogIndex, findProductByCode, normalizeCode } from '../lib/barc
 import { cn } from '../lib/cn';
 import { feedback } from '../lib/feedback';
 import { formatNumber } from '../lib/format';
-import { buildGmailSearchUrl } from '../lib/packages';
+import {
+  buildGmailSearchUrl,
+  packageMatchesScanKey,
+  parsePackageBarcode,
+} from '../lib/packages';
 import {
   buildTransferGmailQuery,
   dedupeTransfers,
@@ -73,6 +79,13 @@ export function TransferCountModal({
   const [scanInput, setScanInput] = useState('');
   const [activeQueryInput, setActiveQueryInput] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [pinnedPackageContext, setPinnedPackageContext] = useState<{
+    shipment: string;
+    packageNumber?: string;
+    manifestNumber?: string;
+    recipient?: string;
+    justAutoRegistered?: boolean;
+  } | null>(null);
 
   const [searchingGmail, setSearchingGmail] = useState(false);
   const [gmailError, setGmailError] = useState<string | null>(null);
@@ -102,11 +115,13 @@ export function TransferCountModal({
   useEffect(() => {
     if (!open) {
       autoResolvedRef.current = null;
+      setPinnedPackageContext(null);
       return;
     }
     setScanInput('');
     setActiveQueryInput('');
     setCameraOpen(false);
+    setPinnedPackageContext(null);
     setSearchingGmail(false);
     setGmailError(null);
     setNeedsBridgeUpgrade(false);
@@ -126,6 +141,30 @@ export function TransferCountModal({
     () => resolveShipmentTransferLookup(activeQueryInput, manifests, packages, sessions),
     [activeQueryInput, manifests, packages, sessions],
   );
+
+  const effectiveShipment = lookup.shipment || pinnedPackageContext?.shipment;
+  const effectivePackageNumber = lookup.shipment
+    ? lookup.packageNumber
+    : pinnedPackageContext?.packageNumber;
+  const effectiveManifestNumber =
+    lookup.manifest?.manifestNumber || pinnedPackageContext?.manifestNumber;
+  const effectiveRecipient = lookup.recipient || pinnedPackageContext?.recipient;
+
+  const effectiveMatchingSessions = useMemo(() => {
+    if (lookup.matchingSessions.length > 0 || !pinnedPackageContext?.shipment) {
+      return lookup.matchingSessions;
+    }
+    const ship = pinnedPackageContext.shipment;
+    return sessions
+      .filter(
+        (s) =>
+          !s.deletedAt && `${s.name} ${s.scopeLabel ?? ''} ${s.notes}`.includes(ship),
+      )
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      });
+  }, [lookup.matchingSessions, pinnedPackageContext?.shipment, sessions]);
 
   const catalogIndex = useMemo(() => buildCatalogIndex(products), [products]);
 
@@ -293,7 +332,40 @@ export function TransferCountModal({
       setPasteOpen(false);
       feedback('ok', { sound: config.sound, vibrate: config.vibrate });
 
+      const parsed = parsePackageBarcode(clean);
       const resolved = resolveShipmentTransferLookup(clean, manifests, packages, sessions);
+      let justAutoRegistered = false;
+
+      if (parsed.kind === 'carrier' && parsed.formatted) {
+        const alreadyRegistered = packages.some(
+          (pkg) => !pkg.deletedAt && packageMatchesScanKey(pkg, parsed),
+        );
+        if (!alreadyRegistered) {
+          justAutoRegistered = true;
+          void store
+            .addPackageScan(parsed.formatted)
+            .then((saved) => {
+              if (saved) {
+                toast.success(
+                  'Bulto registrado en Bultos cerrados',
+                  `Envío ${parsed.shipment ?? ''}${parsed.packageNumber ? ` · Bulto #${parsed.packageNumber}` : ''}`,
+                );
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      if (resolved.shipment) {
+        setPinnedPackageContext({
+          shipment: resolved.shipment,
+          packageNumber: resolved.packageNumber,
+          manifestNumber: resolved.manifest?.manifestNumber,
+          recipient: resolved.recipient,
+          justAutoRegistered,
+        });
+      }
+
       if (resolved.searchTokens.length > 0) {
         const cached = findPreloadedTransfersForTokens(preloadedTransfers, resolved.searchTokens);
         const missingTokens = findMissingTransferTokens(cached, resolved.searchTokens);
@@ -342,9 +414,9 @@ export function TransferCountModal({
         transfer: activeTransfers[0],
         transfers: activeTransfers,
         mode,
-        shipment: lookup.shipment,
+        shipment: effectiveShipment,
         reference: lookup.referenceRaw,
-        manifestNumber: lookup.manifest?.manifestNumber,
+        manifestNumber: effectiveManifestNumber,
       });
       toast.success(
         usingCombined ? `Conteo multi-guía listo (${activeTransfers.length})` : 'Conteo de guía listo',
@@ -476,10 +548,25 @@ export function TransferCountModal({
                   Cruce de bulto y manifiesto
                 </p>
                 <p className="mt-0.5 font-mono text-sm font-bold text-ink">
-                  {lookup.shipment
-                    ? `Envío ${lookup.shipment}${lookup.packageNumber ? ` · Bulto ${lookup.packageNumber}` : ''}`
+                  {effectiveShipment
+                    ? `Envío ${effectiveShipment}${effectivePackageNumber ? ` · Bulto ${effectivePackageNumber}` : ''}`
                     : `Referencia ${lookup.rawInput}`}
                 </p>
+                {!lookup.shipment && pinnedPackageContext ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span>
+                      Búsqueda actual: <strong className="font-mono text-ink">{lookup.rawInput}</strong> (quedará vinculada a este envío)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPinnedPackageContext(null)}
+                      className="inline-flex items-center gap-1 font-semibold text-muted underline-offset-2 hover:text-ink hover:underline"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      Desvincular envío
+                    </button>
+                  </div>
+                ) : null}
                 <p className="mt-1 text-xs text-muted">
                   {lookup.referenceRaw ? (
                     <>
@@ -488,12 +575,18 @@ export function TransferCountModal({
                   ) : (
                     'Sin referencia de manifiesto cargada aún para este envío.'
                   )}
-                  {lookup.manifest?.manifestNumber ? ` · Manifiesto ${lookup.manifest.manifestNumber}` : ''}
-                  {lookup.recipient ? ` · ${lookup.recipient}` : ''}
+                  {effectiveManifestNumber ? ` · Manifiesto ${effectiveManifestNumber}` : ''}
+                  {effectiveRecipient ? ` · ${effectiveRecipient}` : ''}
                   {lookup.dispatchOrders.length > 0
                     ? ` · Orden ${lookup.dispatchOrders.join(', ')}`
                     : ''}
                 </p>
+                {pinnedPackageContext?.justAutoRegistered ? (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-success">
+                    <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+                    Bulto {pinnedPackageContext.packageNumber ? `#${pinnedPackageContext.packageNumber} ` : ''}registrado automáticamente en Bultos cerrados.
+                  </p>
+                ) : null}
               </div>
               {lookup.searchTokens.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -525,23 +618,23 @@ export function TransferCountModal({
               ) : null}
             </div>
 
-            {lookup.matchingSessions.length > 0 ? (
+            {effectiveMatchingSessions.length > 0 ? (
               <div className="mt-3 rounded-xl border border-brand/35 bg-brand-soft/60 p-2.5">
                 <p className="text-xs font-bold text-brand-strong dark:text-brand">
-                  Ya existe un conteo asociado ({lookup.matchingSessions[0].name})
+                  Ya existe un conteo asociado ({effectiveMatchingSessions[0].name})
                 </p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-muted">
-                    #{lookup.matchingSessions[0].code} ·{' '}
-                    {lookup.matchingSessions[0].status === 'open' ? 'Sesión abierta' : 'Sesión cerrada'} ·{' '}
-                    {formatNumber(lookup.matchingSessions[0].expectedTotal)} un. esperadas
+                    #{effectiveMatchingSessions[0].code} ·{' '}
+                    {effectiveMatchingSessions[0].status === 'open' ? 'Sesión abierta' : 'Sesión cerrada'} ·{' '}
+                    {formatNumber(effectiveMatchingSessions[0].expectedTotal)} un. esperadas
                   </span>
                   <Button
                     size="sm"
                     variant="primary"
                     onClick={() => {
                       onClose();
-                      onOpenExisting(lookup.matchingSessions[0]);
+                      onOpenExisting(effectiveMatchingSessions[0]);
                     }}
                     iconRight={<ArrowRight className="h-3.5 w-3.5" />}
                   >

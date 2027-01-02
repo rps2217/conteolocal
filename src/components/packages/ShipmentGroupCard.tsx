@@ -63,6 +63,7 @@ interface ShipmentGroupCardProps {
   preloadedTransfers?: Record<string, ParsedStockTransfer>;
   preloadedTokenSet: Set<string>;
   openSessionId?: string;
+  canLinkToSession?: boolean;
   onToggleSelect: (shipment: string) => void;
   onToggleExpanded: (shipment: string, currentlyExpanded: boolean) => void;
   onSlotClick: (shipment: string, pkgNumStr: string, currentlyExpanded: boolean) => void;
@@ -88,6 +89,7 @@ interface ShipmentGroupCardProps {
   }) => void;
   onStartTransferCount?: (shipment: string) => void;
   onOpenExistingSession?: (sessionId: string) => void;
+  onLinkToSession?: (entry: ShipmentSequenceSummary) => void;
 }
 
 export function ShipmentGroupCard({
@@ -107,6 +109,7 @@ export function ShipmentGroupCard({
   preloadedTransfers,
   preloadedTokenSet,
   openSessionId,
+  canLinkToSession,
   onToggleSelect,
   onToggleExpanded,
   onSlotClick,
@@ -124,6 +127,7 @@ export function ShipmentGroupCard({
   onOpenLabelPhoto,
   onStartTransferCount,
   onOpenExistingSession,
+  onLinkToSession,
 }: ShipmentGroupCardProps) {
   const visualState = classifyShipmentState(entry);
   const isComplete = visualState === 'complete';
@@ -379,6 +383,17 @@ export function ShipmentGroupCard({
               >
                 <PackageOpen className="h-3.5 w-3.5" />
                 <span>Contar guía</span>
+              </button>
+            ) : null}
+            {!openSessionId && canLinkToSession && onLinkToSession ? (
+              <button
+                type="button"
+                onClick={() => onLinkToSession(entry)}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink whitespace-nowrap transition hover:border-brand/45 hover:text-brand-strong active:scale-[0.98] dark:hover:text-brand sm:min-h-[34px] sm:rounded-lg sm:px-2.5"
+                title="Vincular este envío a un conteo abierto en proceso"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>Vincular a conteo</span>
               </button>
             ) : null}
             {onOpenLabelPhoto ? (

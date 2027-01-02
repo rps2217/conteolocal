@@ -3,13 +3,20 @@ import { pushChanges } from '../lib/api';
 import { normalizeCode } from '../lib/barcode';
 import { dbCount, dbPut, dbPutMany, metaSet } from '../lib/db';
 import { uid } from '../lib/ids';
-import { formatPackageDateParts, parsePackageBarcode, resolvePackageParts } from '../lib/packages';
+import {
+  buildManifestByShipmentMap,
+  formatPackageDateParts,
+  parsePackageBarcode,
+  resolvePackageParts,
+} from '../lib/packages';
 import { canDeleteSession } from '../lib/permissions';
 import {
   DEFAULT_MANIFEST_SENDERS,
   buildGmailManifestQuery,
   parseManifestSenders,
 } from '../lib/storage';
+import { toast } from '../lib/toast';
+import { findUnlinkedOpenSessionForShipment } from './sessionsSlice';
 import type { StoreHost } from './types';
 
 export function extractPackageKeys(pkg: PackageScan): string[] {
@@ -50,6 +57,36 @@ export async function recordPackageScan(
   host.set({ packages: [...host.getState().packages, pkg] });
   host.scheduleQuickPackageSync();
   host.schedulePackageAutoPipeline('scan', extractPackageKeys(pkg));
+
+  const parts = resolvePackageParts(pkg);
+  if (parts.shipment) {
+    try {
+      const current = host.getState();
+      const manifest = buildManifestByShipmentMap(current.manifests).get(parts.shipment);
+      const matchedSession = findUnlinkedOpenSessionForShipment({
+        shipment: parts.shipment,
+        manifest,
+        sessions: current.sessions,
+        sessionTransferMeta: current.sessionTransferMeta,
+      });
+      if (matchedSession) {
+        const linked = await host.linkSessionToShipment(matchedSession.id, {
+          shipment: parts.shipment,
+          reference: manifest?.reference,
+          manifestNumber: manifest?.manifestNumber,
+        });
+        if (linked) {
+          toast.success(
+            'Envío vinculado al conteo abierto',
+            `«${linked.name}» (#${linked.code}) quedó enlazado al envío ${parts.shipment}.`,
+          );
+        }
+      }
+    } catch {
+      // No bloquear la lectura de bultos si falla la vinculación automática.
+    }
+  }
+
   return pkg;
 }
 
@@ -285,6 +322,41 @@ export async function importManifestShipments(
     outboxCount,
   });
   host.scheduleQuickPackageSync();
+
+  try {
+    const afterState = host.getState();
+    const scannedShipments = new Set<string>();
+    for (const item of afterState.packages) {
+      if (item.deletedAt) continue;
+      const ship = resolvePackageParts(item).shipment;
+      if (ship) scannedShipments.add(ship);
+    }
+    const manifestMap = buildManifestByShipmentMap(afterState.manifests);
+    const checkedShipments = new Set<string>();
+    for (const entry of changed) {
+      if (!entry.shipment || checkedShipments.has(entry.shipment)) continue;
+      checkedShipments.add(entry.shipment);
+      if (!scannedShipments.has(entry.shipment)) continue;
+      const manifest = manifestMap.get(entry.shipment);
+      const latest = host.getState();
+      const matchedSession = findUnlinkedOpenSessionForShipment({
+        shipment: entry.shipment,
+        manifest,
+        sessions: latest.sessions,
+        sessionTransferMeta: latest.sessionTransferMeta,
+      });
+      if (matchedSession) {
+        await host.linkSessionToShipment(matchedSession.id, {
+          shipment: entry.shipment,
+          reference: manifest?.reference,
+          manifestNumber: manifest?.manifestNumber,
+        });
+      }
+    }
+  } catch {
+    // No bloquear la importación de manifiestos si falla el cruce retroactivo.
+  }
+
   return changed.length;
 }
 

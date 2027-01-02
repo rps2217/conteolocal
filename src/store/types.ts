@@ -156,6 +156,10 @@ export interface StoreHost {
   mergeAndPersistSessionTransferMeta: (
     updates: Record<string, SessionTransferSnapshot>,
   ) => Promise<boolean>;
+  linkSessionToShipment: (
+    sessionId: string,
+    input: { shipment: string; reference?: string; manifestNumber?: string },
+  ) => Promise<CountSession | null>;
   addCount: (input: CountInput) => Promise<CountEvent | null>;
   associateBarcode: (sku: string, barcode: string) => Promise<CatalogProduct | null>;
   syncCatalog: (sheetOverride?: string) => Promise<CatalogSyncInfo>;

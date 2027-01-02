@@ -61,6 +61,7 @@ import {
   hydrateSessionTransferMetaFromGmail,
   joinSessionByCode,
   linkHallazgoToCatalogSku,
+  linkSessionToShipment,
   mergeTransferMetaEntries,
   recordCountEvent,
   recordStockMovement,
@@ -127,6 +128,8 @@ class AppStore {
       enqueueOutbox: (kind, refId, payload) => this.enqueueOutbox(kind, refId, payload),
       mergeAndPersistSessionTransferMeta: (updates) =>
         mergeTransferMetaEntries(this.host, updates),
+      linkSessionToShipment: (sessionId, input) =>
+        linkSessionToShipment(this.host, sessionId, input),
       addCount: (input) => this.addCount(input),
       associateBarcode: (sku, barcode) => this.associateBarcode(sku, barcode),
       syncCatalog: (sheetOverride) => this.syncCatalog(sheetOverride),
@@ -430,6 +433,13 @@ class AppStore {
     session: CountSession,
   ): Promise<{ ok: boolean; found: number; message?: string }> {
     return hydrateSessionTransferMetaFromGmail(this.host, session);
+  }
+
+  linkSessionToShipment(
+    sessionId: string,
+    input: { shipment: string; reference?: string; manifestNumber?: string },
+  ): Promise<CountSession | null> {
+    return linkSessionToShipment(this.host, sessionId, input);
   }
 
   setSkuReview(

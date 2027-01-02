@@ -115,6 +115,12 @@ import {
   resolveSessionTransferSnapshot,
 } from '../src/lib/thermalCountTicket';
 import {
+  buildLinkedSessionFields,
+  buildLinkedTransferSnapshot,
+  findUnlinkedOpenSessionForShipment,
+  sessionHasShipmentLink,
+} from '../src/store/sessionsSlice';
+import {
   DEFAULT_ADMIN_PIN,
   DEFAULT_CONFIG,
   DEFAULT_MANIFEST_SENDERS,
@@ -2519,6 +2525,151 @@ async function runAsyncSuites(): Promise<void> {
     assert.equal(errState.status, 'error');
     assert.equal(errState.tone, 'danger');
     assert.equal(errState.summary, 'Timeout Drive');
+  });
+
+  section('Vinculación retroactiva de cubetas y conteos en proceso');
+
+  test('sessionHasShipmentLink, buildLinkedSessionFields y buildLinkedTransferSnapshot preservan datos existentes', () => {
+    const manualTransferSession: CountSession = {
+      id: 'ses_manual_1',
+      code: 'M12345',
+      name: 'Guía 607672 · Doc. Base 607626',
+      mode: 'guided',
+      status: 'open',
+      location: 'Local 121',
+      notes: 'Origen: BODEGA CENTRAL · Ref. 607626',
+      createdAt: 1000,
+      createdBy: 'Auxiliar',
+      updatedAt: 1500,
+      expected: { '10000': 3 },
+      expectedTotal: 3,
+      hasTheoretical: true,
+      scopeLabel: 'Guía 607672 · Doc. 607626',
+    };
+
+    assert.equal(sessionHasShipmentLink(manualTransferSession, undefined), false);
+
+    const fields = buildLinkedSessionFields(manualTransferSession, {
+      shipment: '880082122963',
+      reference: '607626',
+      manifestNumber: 'MAN-42',
+    });
+    assert.ok(fields.notes.includes('Envío 880082122963'));
+    assert.ok(fields.notes.includes('Manifiesto: MAN-42'));
+    assert.equal((fields.notes.match(/Ref\.\s*607626/g) ?? []).length, 1);
+    assert.ok(fields.scopeLabel.includes('Envío 880082122963'));
+
+    const existingSnap = {
+      guideNumber: '607672',
+      baseDocument: '607626',
+      transferDate: '21-12-2026',
+      originWarehouse: 'BODEGA CENTRAL',
+      destinationStore: '121',
+      operator: 'JCANSINO',
+      status: 'EN TRANSITO',
+      lines: [{ code: '10000', description: 'Paracetamol', quantity: 3 }],
+      savedAt: 2000,
+    };
+    const linkedSnap = buildLinkedTransferSnapshot(
+      manualTransferSession,
+      existingSnap,
+      { shipment: '880082122963', reference: '607626', manifestNumber: 'MAN-42' },
+      3000,
+    );
+    assert.equal(linkedSnap.shipment, '880082122963');
+    assert.equal(linkedSnap.manifestNumber, 'MAN-42');
+    assert.equal(linkedSnap.lines.length, 1);
+
+    // mergeSessionTransferSnapshot conserva líneas ricas locales y el envío nuevo al sincronizar
+    const mergedWithNewShipment = mergeSessionTransferSnapshot(existingSnap, {
+      ...linkedSnap,
+      lines: [],
+    });
+    assert.equal(mergedWithNewShipment.lines.length, 1);
+    assert.equal(mergedWithNewShipment.shipment, '880082122963');
+
+    const linkedSession: CountSession = {
+      ...manualTransferSession,
+      notes: fields.notes,
+      scopeLabel: fields.scopeLabel,
+    };
+    assert.equal(sessionHasShipmentLink(linkedSession, linkedSnap), true);
+  });
+
+  test('findUnlinkedOpenSessionForShipment enlaza únicamente cuando hay coincidencia inequívoca', () => {
+    const manifest: ManifestShipment = {
+      id: 'man_880',
+      shipment: '880082122963',
+      recipient: 'LOCAL 121',
+      commune: 'ANTOFAGASTA',
+      reference: '607626/607672',
+      manifestNumber: '9001',
+      importedAt: 5000,
+    };
+    const openUnlinked: CountSession = {
+      id: 'ses_open_unlinked',
+      code: 'A11111',
+      name: 'Guía 607672',
+      mode: 'guided',
+      status: 'open',
+      location: 'Local 121',
+      notes: 'Ref. 607626',
+      createdAt: 1000,
+      createdBy: 'Auxiliar',
+      updatedAt: 2000,
+      expected: { '10000': 2 },
+      expectedTotal: 2,
+      hasTheoretical: true,
+    };
+    const closedMatch: CountSession = {
+      ...openUnlinked,
+      id: 'ses_closed',
+      status: 'closed',
+    };
+
+    const matched = findUnlinkedOpenSessionForShipment({
+      shipment: '11012434017 + 880082122963 + 001',
+      manifest,
+      sessions: [closedMatch, openUnlinked],
+      sessionTransferMeta: {},
+    });
+    assert.equal(matched?.id, 'ses_open_unlinked');
+
+    // Si ya tiene envío vinculado, no vuelve a tomarse como pendiente
+    const alreadyLinked = findUnlinkedOpenSessionForShipment({
+      shipment: '880082122963',
+      manifest,
+      sessions: [openUnlinked],
+      sessionTransferMeta: {
+        ses_open_unlinked: {
+          guideNumber: '607672',
+          baseDocument: '607626',
+          transferDate: '',
+          originWarehouse: '',
+          destinationStore: '',
+          operator: '',
+          status: '',
+          shipment: '880082122963',
+          lines: [],
+          savedAt: 3000,
+        },
+      },
+    });
+    assert.equal(alreadyLinked, null);
+
+    // Si hay 2 sesiones abiertas distintas con la misma referencia, evita adivinar
+    const duplicateOpen: CountSession = {
+      ...openUnlinked,
+      id: 'ses_open_dup',
+      code: 'B22222',
+    };
+    const ambiguous = findUnlinkedOpenSessionForShipment({
+      shipment: '880082122963',
+      manifest,
+      sessions: [openUnlinked, duplicateOpen],
+      sessionTransferMeta: {},
+    });
+    assert.equal(ambiguous, null);
   });
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);

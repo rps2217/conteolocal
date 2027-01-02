@@ -2,6 +2,7 @@ import type {
   CatalogProduct,
   CountEvent,
   CountSession,
+  ManifestShipment,
   StockMovement,
 } from '../types';
 import { archiveSession as archiveSessionApi, fetchSessionByCode, searchGmailMessages } from '../lib/api';
@@ -9,7 +10,7 @@ import { buildReconciliation } from '../lib/aggregation';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../lib/barcode';
 import { dbPut, dbPutMany, metaSet } from '../lib/db';
 import { deviceId, normalizeJoinCode, sessionCode, uid } from '../lib/ids';
-import { extractReferenceSearchTokens } from '../lib/packages';
+import { extractReferenceSearchTokens, parsePackageBarcode } from '../lib/packages';
 import { canCloseSession, canDeleteSession } from '../lib/permissions';
 import {
   buildTransferGmailQuery,
@@ -380,6 +381,217 @@ export async function hydrateSessionTransferMetaFromGmail(
   } catch (error) {
     return { ok: false, found: 0, message: getErrorMessage(error) };
   }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeToken(haystack: string, token: string): boolean {
+  if (!haystack || !token) return false;
+  return new RegExp(`(?:^|[^A-Z0-9])${escapeRegExp(token)}(?:$|[^A-Z0-9])`, 'i').test(haystack);
+}
+
+export function cleanShipmentInput(raw: string): string {
+  const clean = normalizeCode(raw);
+  if (!clean) return '';
+  const parsed = parsePackageBarcode(clean);
+  if (parsed.shipment) return parsed.shipment;
+  const digits = clean.replace(/\D+/g, '');
+  if (/^\d{10,14}$/.test(digits)) return digits;
+  return clean.replace(/\s+/g, '');
+}
+
+export function sessionHasShipmentLink(
+  session: CountSession,
+  snapshot?: SessionTransferSnapshot,
+): boolean {
+  if (snapshot?.shipment?.trim()) return true;
+  const fullText = `${session.name} ${session.scopeLabel ?? ''} ${session.notes ?? ''}`;
+  return /env[ií]o\s*:?\s*\d{10,14}/i.test(fullText);
+}
+
+export function buildLinkedSessionFields(
+  session: CountSession,
+  input: { shipment: string; reference?: string; manifestNumber?: string },
+): { notes: string; scopeLabel: string } {
+  const cleanShipment = cleanShipmentInput(input.shipment);
+  const cleanReference = input.reference?.trim() ?? '';
+  const cleanManifest = input.manifestNumber?.trim() ?? '';
+  const baseScope = (session.scopeLabel ?? '').trim();
+  const baseNotes = (session.notes ?? '').trim();
+
+  const shipTag = cleanShipment ? `Envío ${cleanShipment}` : '';
+  let scopeLabel = baseScope;
+  if (shipTag && !containsWholeToken(scopeLabel, cleanShipment)) {
+    scopeLabel = scopeLabel ? `${scopeLabel} · ${shipTag}` : shipTag;
+  }
+
+  const additions: string[] = [];
+  if (shipTag && !containsWholeToken(baseNotes, cleanShipment)) {
+    additions.push(shipTag);
+  }
+  if (
+    cleanReference &&
+    !extractReferenceSearchTokens(cleanReference).some((tok) => containsWholeToken(baseNotes, tok)) &&
+    !baseNotes.toUpperCase().includes(cleanReference.toUpperCase())
+  ) {
+    additions.push(`Ref. ${cleanReference}`);
+  }
+  if (cleanManifest && !containsWholeToken(baseNotes, cleanManifest)) {
+    additions.push(`Manifiesto: ${cleanManifest}`);
+  }
+
+  if (additions.length === 0) {
+    return { notes: session.notes, scopeLabel: scopeLabel || session.scopeLabel || '' };
+  }
+
+  const suffix = additions.join(' · ');
+  let notes = baseNotes ? `${baseNotes} · ${suffix}` : suffix;
+  if (notes.length > 320 && baseNotes) {
+    const available = Math.max(0, 320 - suffix.length - 3);
+    const trimmedBase = available > 12 ? baseNotes.slice(0, available).trimEnd() : '';
+    notes = trimmedBase ? `${trimmedBase} · ${suffix}` : suffix.slice(0, 320);
+  }
+
+  return { notes, scopeLabel };
+}
+
+export function buildLinkedTransferSnapshot(
+  session: CountSession,
+  existing: SessionTransferSnapshot | undefined,
+  input: { shipment: string; reference?: string; manifestNumber?: string },
+  now = Date.now(),
+): SessionTransferSnapshot {
+  const cleanShipment = cleanShipmentInput(input.shipment);
+  const cleanReference = input.reference?.trim() ?? '';
+  const cleanManifest = input.manifestNumber?.trim() ?? '';
+
+  if (existing) {
+    return {
+      ...existing,
+      shipment: cleanShipment,
+      ...(cleanReference && !existing.reference ? { reference: cleanReference } : {}),
+      ...(cleanManifest && !existing.manifestNumber ? { manifestNumber: cleanManifest } : {}),
+      savedAt: Math.max(now, (existing.savedAt ?? 0) + 1),
+    };
+  }
+
+  const header = extractTransferHeaderFromSession(session);
+  return {
+    guideNumber: header.guideNumber || '',
+    baseDocument: header.baseDocument || '',
+    transferDate: header.transferDate || '',
+    originWarehouse: header.originWarehouse || '',
+    destinationStore: header.destinationStore || '',
+    operator: header.operator || '',
+    status: '',
+    shipment: cleanShipment,
+    ...(cleanReference || header.reference
+      ? { reference: cleanReference || header.reference }
+      : {}),
+    ...(cleanManifest || header.manifestNumber
+      ? { manifestNumber: cleanManifest || header.manifestNumber }
+      : {}),
+    lines: [],
+    savedAt: now,
+  };
+}
+
+export function findUnlinkedOpenSessionForShipment(input: {
+  shipment: string;
+  manifest?: ManifestShipment;
+  sessions: CountSession[];
+  sessionTransferMeta: Record<string, SessionTransferSnapshot>;
+}): CountSession | null {
+  const cleanShipment = cleanShipmentInput(input.shipment);
+  if (!cleanShipment) return null;
+
+  const refTokens = extractReferenceSearchTokens(input.manifest?.reference).filter(
+    (tok) => tok.length >= 4,
+  );
+  if (refTokens.length === 0) return null;
+
+  const matches: CountSession[] = [];
+  for (const session of input.sessions) {
+    if (session.deletedAt || session.status !== 'open') continue;
+    const meta = input.sessionTransferMeta[session.id];
+    if (sessionHasShipmentLink(session, meta)) continue;
+
+    const metaTokens = new Set<string>();
+    const addMetaTokens = (raw?: string) => {
+      for (const tok of extractReferenceSearchTokens(raw)) {
+        if (tok.length >= 4) metaTokens.add(tok);
+      }
+    };
+    addMetaTokens(meta?.guideNumber);
+    addMetaTokens(meta?.baseDocument);
+    addMetaTokens(meta?.reference);
+    if (meta?.guides) {
+      for (const g of meta.guides) {
+        addMetaTokens(g.guideNumber);
+        addMetaTokens(g.baseDocument);
+      }
+    }
+    const haystack = `${session.name} ${session.scopeLabel ?? ''} ${session.notes ?? ''}`.toUpperCase();
+    const matched = refTokens.some(
+      (tok) => metaTokens.has(tok) || containsWholeToken(haystack, tok),
+    );
+    if (matched) matches.push(session);
+  }
+
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export async function linkSessionToShipment(
+  host: StoreHost,
+  sessionId: string,
+  input: { shipment: string; reference?: string; manifestNumber?: string },
+): Promise<CountSession | null> {
+  const cleanShipment = cleanShipmentInput(input.shipment);
+  if (!cleanShipment) return null;
+
+  const state = host.getState();
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (!session || session.deletedAt) return null;
+  if (session.status === 'closed') {
+    throw new Error('Reabre la sesión para vincular un envío.');
+  }
+
+  const existingMeta = state.sessionTransferMeta[session.id];
+  const nextSnapshot = buildLinkedTransferSnapshot(session, existingMeta, {
+    shipment: cleanShipment,
+    reference: input.reference,
+    manifestNumber: input.manifestNumber,
+  });
+
+  const { notes, scopeLabel } = buildLinkedSessionFields(session, {
+    shipment: cleanShipment,
+    reference: input.reference,
+    manifestNumber: input.manifestNumber,
+  });
+
+  const snapshotChanged =
+    existingMeta?.shipment !== nextSnapshot.shipment ||
+    existingMeta?.reference !== nextSnapshot.reference ||
+    existingMeta?.manifestNumber !== nextSnapshot.manifestNumber;
+  const sessionChanged =
+    notes !== session.notes || scopeLabel !== (session.scopeLabel ?? '');
+
+  if (!snapshotChanged && !sessionChanged) {
+    return session;
+  }
+
+  await host.mergeAndPersistSessionTransferMeta({ [session.id]: nextSnapshot });
+  const updatedSession: CountSession = {
+    ...session,
+    notes,
+    scopeLabel,
+    updatedAt: Date.now(),
+  };
+  await host.persistSession(updatedSession);
+  host.scheduleQuickPackageSync();
+  return updatedSession;
 }
 
 export async function updateSkuReviewState(

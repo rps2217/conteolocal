@@ -781,11 +781,36 @@ export function mergeSessionTransferSnapshot(
   const localGuides = local.guides?.length ?? 0;
   const incomingGuides = incoming.guides?.length ?? 0;
 
-  if (incomingGuides > localGuides) return incoming;
-  if (localGuides > incomingGuides) return local;
-  if (incomingLines > localLines) return incoming;
-  if (localLines > incomingLines) return local;
-  return (incoming.savedAt ?? 0) >= (local.savedAt ?? 0) ? incoming : local;
+  let base: SessionTransferSnapshot;
+  if (incomingGuides > localGuides) base = incoming;
+  else if (localGuides > incomingGuides) base = local;
+  else if (incomingLines > localLines) base = incoming;
+  else if (localLines > incomingLines) base = local;
+  else base = (incoming.savedAt ?? 0) >= (local.savedAt ?? 0) ? incoming : local;
+
+  const newer = (incoming.savedAt ?? 0) >= (local.savedAt ?? 0) ? incoming : local;
+  const older = newer === incoming ? local : incoming;
+  const shipment = newer.shipment || older.shipment;
+  const reference = newer.reference || older.reference;
+  const manifestNumber = newer.manifestNumber || older.manifestNumber;
+  const savedAt = Math.max(local.savedAt ?? 0, incoming.savedAt ?? 0, base.savedAt ?? 0);
+
+  if (
+    shipment === base.shipment &&
+    reference === base.reference &&
+    manifestNumber === base.manifestNumber &&
+    savedAt === base.savedAt
+  ) {
+    return base;
+  }
+
+  return {
+    ...base,
+    ...(shipment ? { shipment } : {}),
+    ...(reference ? { reference } : {}),
+    ...(manifestNumber ? { manifestNumber } : {}),
+    savedAt,
+  };
 }
 
 export function formatShortDateCL(ts: number): string {
