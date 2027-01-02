@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { ChevronDown, Minus, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, ChevronDown, Minus, Plus, Trash2 } from 'lucide-react';
 import { SwipeToDelete } from '../ui/SwipeToDelete';
 import type { ActiveCountRow } from './ActiveProductCard';
 import { cn } from '../../lib/cn';
 import { formatNumber } from '../../lib/format';
+import type { SessionSkuExpiry } from '../../types';
 
 const RECENT_PAGE_SIZE = 50;
 const PENDING_PAGE_SIZE = 60;
@@ -24,6 +25,9 @@ interface CountedRowsListProps {
   pendingOpen: boolean;
   hasMultiGuide: boolean;
   guideHintForSku: (sku: string) => string;
+  expiryBySku?: Record<string, SessionSkuExpiry>;
+  expiryCaptureEnabled?: boolean;
+  onEditRowExpiry?: (row: ActiveCountRow) => void;
   onOpenSwipeSkuChange: (sku: string | null) => void;
   onSelectActiveSku: (sku: string) => void;
   onGoToReconcile: () => void;
@@ -43,6 +47,9 @@ export function CountedRowsList({
   pendingOpen,
   hasMultiGuide,
   guideHintForSku,
+  expiryBySku,
+  expiryCaptureEnabled,
+  onEditRowExpiry,
   onOpenSwipeSkuChange,
   onSelectActiveSku,
   onGoToReconcile,
@@ -140,6 +147,26 @@ export function CountedRowsList({
                           </p>
                         ) : null}
                       </button>
+                      {onEditRowExpiry && (expiryCaptureEnabled || expiryBySku?.[row.sku]) ? (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onEditRowExpiry(row);
+                          }}
+                          title="Editar vencimiento"
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold text-muted transition hover:bg-surface-2 hover:text-ink lg:h-9 lg:text-xs"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5 text-brand" />
+                          <span className="tabular">
+                            {expiryBySku?.[row.sku]?.skipped
+                              ? 'Omit.'
+                              : expiryBySku?.[row.sku]?.mm && expiryBySku?.[row.sku]?.yyyy
+                                ? `${expiryBySku[row.sku].mm}/${expiryBySku[row.sku].yyyy}`
+                                : 'Venc.'}
+                          </span>
+                        </button>
+                      ) : null}
                       <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
                         <button
                           type="button"

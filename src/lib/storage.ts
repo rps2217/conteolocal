@@ -13,6 +13,10 @@ export const DEFAULT_MANIFEST_SENDERS: string[] = [
   'bodegamaquilas@farmaciasknop.cl',
   'recetario1@farmaciasknop.cl',
 ];
+export const DEFAULT_EXPIRY_BRIDGE_URL =
+  'https://script.google.com/macros/s/AKfycbwg4ajjgx-fU2pjqY9HPqGMKI08LGtlZRabSfe0ONT1EX64yirG44FM4Oi6NTUTkeAD/exec';
+export const DEFAULT_EXPIRY_SPREADSHEET_ID =
+  '1a4jGo-7pduH4fue73F_67sQYJS0LJqI7hiXYpyWVA8o';
 
 export function parseManifestSenders(raw: string | string[] | undefined): string[] {
   const tokens = Array.isArray(raw) ? raw : String(raw ?? '').split(/[\s,;]+/);
@@ -128,6 +132,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   gmailManifestQuery: DEFAULT_GMAIL_MANIFEST_QUERY,
   manifestFilterRecipient: DEFAULT_MANIFEST_FILTER_RECIPIENT,
   manifestFilterCommune: DEFAULT_MANIFEST_FILTER_COMMUNE,
+  expiryBridgeEnabled: true,
+  expiryBridgeUrl: DEFAULT_EXPIRY_BRIDGE_URL,
+  expiryBridgeSpreadsheetId: DEFAULT_EXPIRY_SPREADSHEET_ID,
+  expiryBridgeToken: '',
 };
 
 export function loadConfig(): AppConfig {
@@ -177,6 +185,12 @@ export function loadConfig(): AppConfig {
         parsed.manifestFilterCommune !== undefined
           ? parsed.manifestFilterCommune
           : DEFAULT_MANIFEST_FILTER_COMMUNE,
+      expiryBridgeEnabled:
+        parsed.expiryBridgeEnabled !== undefined ? Boolean(parsed.expiryBridgeEnabled) : true,
+      expiryBridgeUrl: parsed.expiryBridgeUrl?.trim() || DEFAULT_EXPIRY_BRIDGE_URL,
+      expiryBridgeSpreadsheetId:
+        parsed.expiryBridgeSpreadsheetId?.trim() || DEFAULT_EXPIRY_SPREADSHEET_ID,
+      expiryBridgeToken: parsed.expiryBridgeToken?.trim() ?? '',
     };
   } catch {
     return { ...DEFAULT_CONFIG };

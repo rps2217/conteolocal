@@ -19,9 +19,16 @@ import { DailyPreferencesCards } from '../settings/DailyPreferencesCards';
 import { AccessAndDeviceSection } from '../settings/AccessAndDeviceSection';
 import { GoogleSheetsConnectionSection } from '../settings/GoogleSheetsConnectionSection';
 import { GmailBridgeSection } from '../settings/GmailBridgeSection';
+import { ExpiryBridgeSection } from '../settings/ExpiryBridgeSection';
 import { CatalogExcelSection } from '../settings/CatalogExcelSection';
 import { BackupMaintenanceSection } from '../settings/BackupMaintenanceSection';
 import type { SettingsDraft, ViewerModalState } from '../settings/SettingsTypes';
+import { countPendingExpiries } from '../../store/expirySlice';
+import {
+  fetchExpiryRemoteContext,
+  invalidateExpiryRemoteContextCache,
+  resolveExpiryBridgeSettings,
+} from '../../lib/expiryBridge';
 import { shallowEqual, store, useAppSelector } from '../../store/appStore';
 import {
   type CatalogMeta,
@@ -65,6 +72,7 @@ export function SettingsScreen() {
     online,
     lastSyncAt,
     syncError,
+    sessionExpiries,
   } = useAppSelector(
     (state) => ({
       config: state.config,
@@ -75,8 +83,13 @@ export function SettingsScreen() {
       online: state.online,
       lastSyncAt: state.lastSyncAt,
       syncError: state.syncError,
+      sessionExpiries: state.sessionExpiries,
     }),
     shallowEqual,
+  );
+  const pendingExpiriesCount = useMemo(
+    () => countPendingExpiries(sessionExpiries),
+    [sessionExpiries],
   );
   const confirm = useConfirm();
   const { adminPin: effectiveAdminPin, operatorPin: effectiveOperatorPin } = resolveAccessPins(config);
@@ -95,11 +108,16 @@ export function SettingsScreen() {
     manifestRequireWord: Boolean(config.manifestRequireWord),
     manifestFilterRecipient: config.manifestFilterRecipient ?? '',
     manifestFilterCommune: config.manifestFilterCommune ?? '',
+    expiryBridgeUrl: config.expiryBridgeUrl ?? '',
+    expiryBridgeSpreadsheetId: config.expiryBridgeSpreadsheetId ?? '',
+    expiryBridgeToken: config.expiryBridgeToken ?? '',
   });
   const [sheets, setSheets] = useState<Array<{ name: string; rows: number }>>([]);
   const [catalogHistory, setCatalogHistory] = useState<CatalogHistoryEntry[]>([]);
   const [testing, setTesting] = useState(false);
   const [testingBridge, setTestingBridge] = useState(false);
+  const [testingExpiryBridge, setTestingExpiryBridge] = useState(false);
+  const [syncingExpiries, setSyncingExpiries] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectionInfo, setConnectionInfo] = useState<{
     spreadsheet: string;
@@ -108,6 +126,10 @@ export function SettingsScreen() {
     catalog: CatalogMeta | null;
   } | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const [expiryBridgeStatus, setExpiryBridgeStatus] = useState<{
     tone: 'ok' | 'error';
     text: string;
   } | null>(null);
@@ -146,6 +168,9 @@ export function SettingsScreen() {
       manifestRequireWord: Boolean(config.manifestRequireWord),
       manifestFilterRecipient: config.manifestFilterRecipient ?? '',
       manifestFilterCommune: config.manifestFilterCommune ?? '',
+      expiryBridgeUrl: config.expiryBridgeUrl ?? '',
+      expiryBridgeSpreadsheetId: config.expiryBridgeSpreadsheetId ?? '',
+      expiryBridgeToken: config.expiryBridgeToken ?? '',
     }));
   }, [
     config.apiUrl,
@@ -157,6 +182,9 @@ export function SettingsScreen() {
     config.manifestRequireWord,
     config.manifestFilterRecipient,
     config.manifestFilterCommune,
+    config.expiryBridgeUrl,
+    config.expiryBridgeSpreadsheetId,
+    config.expiryBridgeToken,
   ]);
 
   useEffect(() => {
@@ -227,6 +255,10 @@ export function SettingsScreen() {
     draft.manifestRequireWord !== Boolean(config.manifestRequireWord) ||
     draft.manifestFilterRecipient.trim() !== (config.manifestFilterRecipient ?? '').trim() ||
     draft.manifestFilterCommune.trim() !== (config.manifestFilterCommune ?? '').trim();
+  const expiryBridgeDirty =
+    draft.expiryBridgeUrl.trim() !== (config.expiryBridgeUrl ?? '').trim() ||
+    draft.expiryBridgeSpreadsheetId.trim() !== (config.expiryBridgeSpreadsheetId ?? '').trim() ||
+    draft.expiryBridgeToken.trim() !== (config.expiryBridgeToken ?? '').trim();
 
   const persist = (patch: Partial<SettingsDraft> = {}) => {
     const next = { ...draft, ...patch };
@@ -252,7 +284,71 @@ export function SettingsScreen() {
       gmailManifestQuery: buildGmailManifestQuery(resolvedSenders, next.manifestRequireWord),
       manifestFilterRecipient: next.manifestFilterRecipient.trim(),
       manifestFilterCommune: next.manifestFilterCommune.trim(),
+      expiryBridgeUrl: next.expiryBridgeUrl.trim(),
+      expiryBridgeSpreadsheetId: next.expiryBridgeSpreadsheetId.trim(),
+      expiryBridgeToken: next.expiryBridgeToken.trim(),
     });
+  };
+
+  const saveExpiryBridgeSettings = () => {
+    persist();
+    invalidateExpiryRemoteContextCache();
+    toast.success('Puente de Vencimientos guardado');
+  };
+
+  const testExpiryBridgeConnection = async () => {
+    if (!canManageConnection(config.role)) {
+      toast.error('Permiso insuficiente', 'Solo un administrador o supervisor puede probar esta conexión.');
+      return;
+    }
+    setExpiryBridgeStatus(null);
+    setTestingExpiryBridge(true);
+    try {
+      persist();
+      const settings = resolveExpiryBridgeSettings({
+        expiryBridgeEnabled: true,
+        expiryBridgeUrl: draft.expiryBridgeUrl,
+        expiryBridgeSpreadsheetId: draft.expiryBridgeSpreadsheetId,
+        expiryBridgeToken: draft.expiryBridgeToken,
+      });
+      const ctx = await fetchExpiryRemoteContext(
+        {
+          url: settings.url,
+          spreadsheetId: settings.spreadsheetId,
+          token: settings.token,
+        },
+        { forceRefresh: true },
+      );
+      const msg = `Conectado · VENCIMIENTOS (${ctx.counts.vencimientos} filas), CATALOGO (${ctx.counts.catalogo}), POLITICAS (${ctx.counts.politicas}).`;
+      setExpiryBridgeStatus({ tone: 'ok', text: msg });
+      toast.success('Puente de Vencimientos OK', msg);
+    } catch (caught) {
+      const msg = caught instanceof Error ? caught.message : String(caught);
+      setExpiryBridgeStatus({ tone: 'error', text: msg });
+      toast.error('Error en Puente de Vencimientos', msg);
+    } finally {
+      setTestingExpiryBridge(false);
+    }
+  };
+
+  const syncPendingExpiriesNow = async () => {
+    setSyncingExpiries(true);
+    try {
+      persist();
+      const res = await store.syncPendingExpiries({ forceRefreshContext: true });
+      if (!res.ok) {
+        toast.warning('No se pudieron subir todos', res.message || `${res.errorCount} pendiente(s).`);
+        return;
+      }
+      toast.success(
+        'Vencimientos sincronizados',
+        res.uploadedCount > 0 || res.duplicateCount > 0
+          ? `${res.uploadedCount} subidos a VENCIMIENTOS${res.duplicateCount > 0 ? ` · ${res.duplicateCount} ya existían` : ''}.`
+          : 'No había registros pendientes.',
+      );
+    } finally {
+      setSyncingExpiries(false);
+    }
   };
 
   const saveManifestBridgeSettings = async () => {
@@ -879,6 +975,21 @@ export function SettingsScreen() {
                 onSaveManifestBridgeSettings={() => void saveManifestBridgeSettings()}
                 onPersist={() => persist()}
                 onOpenViewer={setViewerModal}
+              />
+
+              <ExpiryBridgeSection
+                config={config}
+                draft={draft}
+                setDraft={setDraft}
+                expiryBridgeDirty={expiryBridgeDirty}
+                testingExpiryBridge={testingExpiryBridge}
+                syncingExpiries={syncingExpiries}
+                pendingExpiriesCount={pendingExpiriesCount}
+                expiryBridgeStatus={expiryBridgeStatus}
+                onUpdateConfig={(patch) => store.updateConfig(patch)}
+                onTestExpiryBridge={() => void testExpiryBridgeConnection()}
+                onSyncPendingExpiries={() => void syncPendingExpiriesNow()}
+                onSaveExpiryBridge={saveExpiryBridgeSettings}
               />
 
               <CatalogExcelSection

@@ -10,6 +10,7 @@ import type {
   ManifestShipment,
   OutboxItem,
   PackageScan,
+  SessionSkuExpiry,
   StockMovement,
 } from '../types';
 import {
@@ -72,6 +73,13 @@ import {
   updateSessionDetails,
   updateSkuReviewState,
 } from './sessionsSlice';
+import {
+  recordSessionSkuExpiry,
+  setSessionExpiryCaptureEnabled,
+  skipSessionSkuExpiry,
+  syncPendingExpiriesQueue,
+  type ExpirySyncOutcome,
+} from './expirySlice';
 import { createSyncController } from './syncEngine';
 import {
   emptyState,
@@ -130,6 +138,9 @@ class AppStore {
         mergeTransferMetaEntries(this.host, updates),
       linkSessionToShipment: (sessionId, input) =>
         linkSessionToShipment(this.host, sessionId, input),
+      setSessionExpiryEnabled: (sessionId, enabled) =>
+        setSessionExpiryCaptureEnabled(this.host, sessionId, enabled),
+      syncPendingExpiries: (options) => syncPendingExpiriesQueue(this.host, options),
       addCount: (input) => this.addCount(input),
       associateBarcode: (sku, barcode) => this.associateBarcode(sku, barcode),
       syncCatalog: (sheetOverride) => this.syncCatalog(sheetOverride),
@@ -228,6 +239,8 @@ class AppStore {
         autoPipelineStatus: idleAutoPipelineStatus(),
         pendingTransferCode: null,
         sessionTransferMeta: sessionTransferMeta ?? {},
+        sessionExpiries: snapshot.sessionExpiries ?? {},
+        sessionExpiryEnabled: snapshot.sessionExpiryEnabled ?? {},
         online: navigator.onLine,
         phase: config.demo ? 'demo' : 'idle',
       };
@@ -270,6 +283,8 @@ class AppStore {
     this.set({ online: true, phase: this.state.config.demo ? 'demo' : 'idle' });
     if (this.state.config.autoSync && this.state.config.apiUrl && !this.state.config.demo) {
       void this.syncNow('online');
+    } else if (!this.state.config.demo) {
+      void this.syncPendingExpiries();
     }
   };
 
@@ -448,6 +463,37 @@ class AppStore {
     patch: { verified?: boolean; note?: string },
   ): Promise<void> {
     return updateSkuReviewState(this.host, sessionId, sku, patch);
+  }
+
+  setSessionExpiryEnabled(sessionId: string, enabled: boolean): Promise<void> {
+    return setSessionExpiryCaptureEnabled(this.host, sessionId, enabled);
+  }
+
+  recordSkuExpiry(input: {
+    sessionId: string;
+    sku: string;
+    barcode: string;
+    productName?: string;
+    mm: string | number;
+    yyyy: string | number;
+  }): Promise<SessionSkuExpiry> {
+    return recordSessionSkuExpiry(this.host, input);
+  }
+
+  skipSkuExpiry(input: {
+    sessionId: string;
+    sku: string;
+    barcode: string;
+    productName?: string;
+  }): Promise<SessionSkuExpiry> {
+    return skipSessionSkuExpiry(this.host, input);
+  }
+
+  syncPendingExpiries(options?: {
+    forceRefreshContext?: boolean;
+    sessionId?: string;
+  }): Promise<ExpirySyncOutcome> {
+    return syncPendingExpiriesQueue(this.host, options);
   }
 
   resolveHallazgoToSku(

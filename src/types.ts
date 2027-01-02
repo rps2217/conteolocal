@@ -118,6 +118,26 @@ export interface SkuReview {
   updatedAt: number;
 }
 
+export type ExpirySyncStatus = 'pending' | 'synced' | 'error' | 'skipped';
+
+export interface SessionSkuExpiry {
+  sku: string;
+  /** Código de barras impreso en caja (SKU_VC enviado a VENCIMIENTOS). */
+  barcode: string;
+  productName?: string;
+  /** Mes "01".."12" cuando fue capturado; undefined si el producto fue omitido por vencer lejos. */
+  mm?: string;
+  /** Año de 4 dígitos (ej. "2027"). */
+  yyyy?: string;
+  /** true cuando el usuario eligió omitir por vencimiento lejano; nunca se envía a VENCIMIENTOS. */
+  skipped?: boolean;
+  cuVc?: string;
+  syncStatus: ExpirySyncStatus;
+  capturedAt: number;
+  syncedAt?: number;
+  lastError?: string;
+}
+
 export interface AppConfig {
   apiUrl: string;
   token: string;
@@ -159,6 +179,14 @@ export interface AppConfig {
   manifestFilterRecipient?: string;
   /** Filtro opcional de Comuna al leer manifiestos (por defecto ANTOFAGASTA). */
   manifestFilterCommune?: string;
+  /** Habilita la captura y envío de vencimientos hacia Gestor de Vencimientos (Google Sheets). */
+  expiryBridgeEnabled?: boolean;
+  /** URL /exec del Apps Script del Gestor de Vencimientos. */
+  expiryBridgeUrl?: string;
+  /** Spreadsheet ID del libro donde vive la hoja VENCIMIENTOS. */
+  expiryBridgeSpreadsheetId?: string;
+  /** Token de seguridad opcional del Apps Script de Vencimientos. */
+  expiryBridgeToken?: string;
 }
 
 export interface CatalogSyncInfo {
@@ -231,6 +259,10 @@ export interface AppState {
   pendingTransferCode: string | null;
   /** Encabezados y líneas (L:, Lote:, Venc.) de guías asociadas a sesiones para ticket POS 80mm. */
   sessionTransferMeta: Record<string, SessionTransferSnapshot>;
+  /** Vencimientos reales capturados u omitidos por sesión y SKU. */
+  sessionExpiries: Record<string, Record<string, SessionSkuExpiry>>;
+  /** Anulación manual por sesión para activar o desactivar la toma de vencimientos en cualquier ámbito. */
+  sessionExpiryEnabled: Record<string, boolean>;
 }
 
 export type ReconStatus =
@@ -292,5 +324,7 @@ export interface BackupFile {
   manifests?: ManifestShipment[];
   skuReviews?: Record<string, Record<string, SkuReview>>;
   sessionTransferMeta?: Record<string, SessionTransferSnapshot>;
+  sessionExpiries?: Record<string, Record<string, SessionSkuExpiry>>;
+  sessionExpiryEnabled?: Record<string, boolean>;
   meta?: { remoteRev?: number; catalogAt?: number | null };
 }

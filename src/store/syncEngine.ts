@@ -517,6 +517,14 @@ export function createSyncController(host: StoreHost): SyncController {
       }
       return { ok: false, message };
     } finally {
+      if (
+        trigger === 'manual' ||
+        trigger === 'online' ||
+        trigger === 'init' ||
+        trigger === 'auto'
+      ) {
+        void host.syncPendingExpiries();
+      }
       host.setSyncing(false);
     }
   };
@@ -532,6 +540,7 @@ export function createSyncController(host: StoreHost): SyncController {
         ...config,
         token: '',
         gmailBridgeToken: '',
+        expiryBridgeToken: '',
         adminPin: '',
         operatorPin: '',
       },
@@ -543,6 +552,8 @@ export function createSyncController(host: StoreHost): SyncController {
       manifests: snapshot.manifests,
       skuReviews: snapshot.skuReviews,
       sessionTransferMeta: snapshot.sessionTransferMeta,
+      sessionExpiries: snapshot.sessionExpiries,
+      sessionExpiryEnabled: snapshot.sessionExpiryEnabled,
       meta: { remoteRev: snapshot.remoteRev, catalogAt: snapshot.catalogAt },
     };
   };
@@ -584,11 +595,22 @@ export function createSyncController(host: StoreHost): SyncController {
       }
     }
     await metaSet('sessionTransferMeta', nextTransferMeta);
+    const nextExpiries =
+      parsed.sessionExpiries && typeof parsed.sessionExpiries === 'object'
+        ? parsed.sessionExpiries
+        : {};
+    await metaSet('sessionExpiries', nextExpiries);
+    const nextExpiryEnabled =
+      parsed.sessionExpiryEnabled && typeof parsed.sessionExpiryEnabled === 'object'
+        ? parsed.sessionExpiryEnabled
+        : {};
+    await metaSet('sessionExpiryEnabled', nextExpiryEnabled);
     const currentConfig = host.getState().config;
     const mergedConfig: AppConfig = {
       ...currentConfig,
       ...(parsed.config ?? {}),
       token: currentConfig.token || parsed.config?.token || '',
+      expiryBridgeToken: currentConfig.expiryBridgeToken || parsed.config?.expiryBridgeToken || '',
       adminPin: currentConfig.adminPin || '',
       operatorPin: currentConfig.operatorPin || '',
       onboarded: parsed.config?.onboarded ?? true,
@@ -604,6 +626,8 @@ export function createSyncController(host: StoreHost): SyncController {
       manifests,
       skuReviews: reviews,
       sessionTransferMeta: nextTransferMeta,
+      sessionExpiries: nextExpiries,
+      sessionExpiryEnabled: nextExpiryEnabled,
       outboxCount: 0,
       remoteRev: 0,
       lastSyncAt: null,
@@ -640,6 +664,8 @@ export function createSyncController(host: StoreHost): SyncController {
       autoPipelineStatus: idleAutoPipelineStatus(),
       pendingTransferCode: null,
       sessionTransferMeta: {},
+      sessionExpiries: {},
+      sessionExpiryEnabled: {},
     });
   };
 

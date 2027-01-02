@@ -22,6 +22,7 @@ import {
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
+import { Toggle } from './ui/Toggle';
 import { InlineScanner } from './InlineScanner';
 import { searchGmailMessages, type GmailMessageItem } from '../lib/api';
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../lib/barcode';
@@ -100,6 +101,7 @@ export function TransferCountModal({
   const [pasteText, setPasteText] = useState('');
 
   const [mode, setMode] = useState<SessionMode>('guided');
+  const [trackExpiry, setTrackExpiry] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -133,9 +135,10 @@ export function TransferCountModal({
     setPasteOpen(false);
     setPasteText('');
     setMode('guided');
+    setTrackExpiry(config.expiryBridgeEnabled !== false);
     setCreating(false);
     setCreateError(null);
-  }, [open]);
+  }, [config.expiryBridgeEnabled, open]);
 
   const lookup = useMemo(
     () => resolveShipmentTransferLookup(activeQueryInput, manifests, packages, sessions),
@@ -417,6 +420,7 @@ export function TransferCountModal({
         shipment: effectiveShipment,
         reference: lookup.referenceRaw,
         manifestNumber: effectiveManifestNumber,
+        trackExpiry,
       });
       toast.success(
         usingCombined ? `Conteo multi-guía listo (${activeTransfers.length})` : 'Conteo de guía listo',
@@ -899,6 +903,18 @@ export function TransferCountModal({
                 );
               })}
             </div>
+
+            {/* Toma de vencimientos (activada por defecto en guías/facturas, desactivable aquí) */}
+            {config.expiryBridgeEnabled !== false ? (
+              <div className="rounded-xl border border-line bg-surface-2/60 px-3">
+                <Toggle
+                  checked={trackExpiry}
+                  onChange={setTrackExpiry}
+                  label="Registrar vencimientos (mes / año)"
+                  description="Pide mes y año en el primer escaneo de cada producto y los envía a VENCIMIENTOS."
+                />
+              </div>
+            ) : null}
 
             {/* Tabla previa */}
             <div className="thin-scrollbar max-h-56 overflow-y-auto rounded-xl border border-line">

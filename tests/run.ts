@@ -134,6 +134,25 @@ import {
 import { canCloseSession, canDeleteSession, canEditReconciliation, canEditSession } from '../src/lib/permissions';
 import { normalizeJoinCode, sessionCode } from '../src/lib/ids';
 import { parseCatalogRows } from '../src/lib/excelCatalog';
+import {
+  buildCuVc,
+  EXPIRY_QUICK_YEARS,
+  extractExistingCuVcSet,
+  extractGuideTheoreticalExpiries,
+  getEndOfMonthFormatted,
+  invalidateExpiryRemoteContextCache,
+  isSessionExpiryCaptureEnabled,
+  isValidExpiryMonth,
+  isValidExpiryYear,
+  padExpiryMonth,
+  parseCatalogSheetLookup,
+  parsePoliciesSheetLookup,
+  parseTheoreticalExpiry,
+  resolveExpiryProductBarcode,
+  resolvePolicyForCatalogItem,
+  syncPendingExpiriesBatch,
+  toVencimientosRow14,
+} from '../src/lib/expiryBridge';
 import type {
   CatalogProduct,
   CountEvent,
@@ -141,6 +160,7 @@ import type {
   ManifestShipment,
   PackageScan,
   ReconciliationRow,
+  SessionSkuExpiry,
   StockMovement,
 } from '../src/types';
 
@@ -2671,6 +2691,326 @@ async function runAsyncSuites(): Promise<void> {
     });
     assert.equal(ambiguous, null);
   });
+
+  section('Captura de vencimientos y puente a VENCIMIENTOS');
+
+  test('validación MM/YYYY, años rápidos 2027/2028, CU_VC, fin de mes y fila de 14 columnas', () => {
+    assert.deepEqual([...EXPIRY_QUICK_YEARS], ['2027', '2028']);
+    assert.equal(padExpiryMonth(3), '03');
+    assert.equal(padExpiryMonth('12'), '12');
+    assert.equal(padExpiryMonth('13'), '');
+    assert.equal(isValidExpiryMonth('01'), true);
+    assert.equal(isValidExpiryMonth('00'), false);
+    assert.equal(isValidExpiryYear('2027'), true);
+    assert.equal(isValidExpiryYear('27'), false);
+
+    assert.equal(buildCuVc('7803504404106', 2027, 3), '7803504404106202703');
+    assert.equal(getEndOfMonthFormatted(2028, 2), '29/02/2028');
+    assert.equal(getEndOfMonthFormatted(2027, 10), '31/10/2027');
+
+    assert.deepEqual(parseTheoreticalExpiry('31-10-2027'), { mm: '10', yyyy: '2027' });
+    assert.deepEqual(parseTheoreticalExpiry('2028-02-15'), { mm: '02', yyyy: '2028' });
+    assert.deepEqual(parseTheoreticalExpiry('05/27'), { mm: '05', yyyy: '2027' });
+    assert.deepEqual(parseTheoreticalExpiry('2027-08'), { mm: '08', yyyy: '2027' });
+    assert.equal(parseTheoreticalExpiry('sin fecha'), null);
+
+    const fixedDate = new Date(2027, 4, 15, 9, 30, 5);
+    const row = toVencimientosRow14({
+      sku: '7803504404106',
+      mm: '2',
+      yyyy: '2028',
+      producto: 'PALTOMIEL JARABE',
+      rutProveedor: '76123456-7',
+      politica: 'CANJE 90 DIAS',
+      diasRetiro: 90,
+      mundo: 'RESPIRATORIO',
+      pm: 'ANA',
+      now: fixedDate,
+    });
+    assert.equal(row.length, 14);
+    assert.ok(String(row[0]).startsWith('VC-'));
+    assert.equal(row[1], '7803504404106');
+    assert.equal(row[2], 'PALTOMIEL JARABE');
+    assert.equal(row[3], '02');
+    assert.equal(row[4], '2028');
+    assert.equal(row[5], '29/02/2028');
+    assert.equal(row[6], '76123456-7');
+    assert.equal(row[7], 'CANJE 90 DIAS');
+    assert.equal(row[8], 90);
+    assert.equal(row[9], 'RESPIRATORIO');
+    assert.equal(row[10], 'ANA');
+    assert.equal(row[11], '2027-05-15 09:30:05');
+    assert.equal(row[12], '7803504404106202802');
+    assert.equal(row[13], 'VENCIMIENTO');
+  });
+
+  test('resolveExpiryProductBarcode y extractGuideTheoreticalExpiries extraen código de caja y fechas de guía', () => {
+    const prod: CatalogProduct = {
+      sku: 'SKU-100',
+      name: 'Producto Caja',
+      barcodes: ['7801112223334', '7809998887776'],
+    };
+    assert.equal(resolveExpiryProductBarcode(prod, '7809998887776'), '7809998887776');
+    assert.equal(resolveExpiryProductBarcode(prod, ''), '7801112223334');
+    assert.equal(
+      resolveExpiryProductBarcode({ sku: 'NC-7804445556667', name: 'NC', barcodes: [] }, ''),
+      '7804445556667',
+    );
+
+    const options = extractGuideTheoreticalExpiries({
+      sku: '00100',
+      barcode: '7801112223334',
+      transferSnapshot: {
+        guideNumber: '607672',
+        baseDocument: '607626',
+        transferDate: '01-01-2027',
+        originWarehouse: 'CENTRAL',
+        destinationStore: '121',
+        operator: 'OP',
+        status: 'OK',
+        lines: [{ code: '100', description: 'Prod', quantity: 5, expiry: '31-10-2027' }],
+        guides: [
+          {
+            guideNumber: '607672',
+            baseDocument: '607626',
+            transferDate: '01-01-2027',
+            originWarehouse: 'CENTRAL',
+            destinationStore: '121',
+            operator: 'OP',
+            status: 'OK',
+            lines: [
+              { code: '100', description: 'Prod', quantity: 5, expiry: '31-10-2027' },
+              { code: '7801112223334', description: 'Prod', quantity: 2, expiry: '15/06/2028' },
+            ],
+            savedAt: 1000,
+          },
+        ],
+        savedAt: 1000,
+      },
+    });
+    assert.deepEqual(
+      options.map((o) => `${o.mm}/${o.yyyy}`),
+      ['10/2027', '06/2028'],
+    );
+  });
+
+  test('isSessionExpiryCaptureEnabled aplica alcance predeterminado y permite activar/desactivar en cualquier ámbito', () => {
+    const baseSession: CountSession = {
+      id: 'ses_scope',
+      code: 'ABC123',
+      name: 'Inventario General',
+      mode: 'blind',
+      status: 'open',
+      location: 'Local 121',
+      notes: '',
+      createdAt: 1000,
+      createdBy: 'Admin',
+      updatedAt: 1000,
+      expected: {},
+      expectedTotal: 0,
+      hasTheoretical: false,
+    };
+    const guideSession: CountSession = {
+      ...baseSession,
+      id: 'ses_guide',
+      name: 'Guía 607672 · Doc. Base 607626',
+      mode: 'guided',
+      hasTheoretical: true,
+    };
+    const invoiceSession: CountSession = {
+      ...baseSession,
+      id: 'ses_invoice',
+      name: 'Factura 45120',
+      mode: 'guided',
+      hasTheoretical: true,
+      scopeLabel: 'Factura proveedor',
+    };
+
+    assert.equal(isSessionExpiryCaptureEnabled({ session: baseSession }), false);
+    assert.equal(isSessionExpiryCaptureEnabled({ session: guideSession }), true);
+    assert.equal(isSessionExpiryCaptureEnabled({ session: invoiceSession }), true);
+
+    // Override explícito permite activar en ciego/general y desactivar en guías/facturas
+    assert.equal(
+      isSessionExpiryCaptureEnabled({
+        session: baseSession,
+        overrides: { ses_scope: true },
+      }),
+      true,
+    );
+    assert.equal(
+      isSessionExpiryCaptureEnabled({
+        session: guideSession,
+        overrides: { ses_guide: false },
+      }),
+      false,
+    );
+    assert.equal(
+      isSessionExpiryCaptureEnabled({
+        session: invoiceSession,
+        overrides: { ses_invoice: false },
+      }),
+      false,
+    );
+    assert.equal(
+      isSessionExpiryCaptureEnabled({
+        session: guideSession,
+        bridgeEnabled: false,
+      }),
+      false,
+    );
+  });
+
+  test('catálogo, políticas jerárquicas y extracción de CU_VC desde VENCIMIENTOS', () => {
+    const cuSet = extractExistingCuVcSet([
+      ['ID_VC', 'SKU_VC', 'PRODUCTO_VC', 'MM', 'YYYY', 'FECHA_VC', 'G', 'H', 'I', 'J', 'K', 'L', 'CU_VC'],
+      ['VC-1', '780001', 'A', '05', '2027', '31/05/2027', '', '', '', '', '', '', '780001202705'],
+      ['VC-2', '780002', 'B', '9', '2028', '30/09/2028', '', '', '', '', '', '', ''],
+    ]);
+    assert.equal(cuSet.has('780001202705'), true);
+    assert.equal(cuSet.has('780002202809'), true);
+
+    const catMap = parseCatalogSheetLookup([
+      ['COD_PRODUCTO', 'DESCRIPCION', 'RUT_PROVEEDOR', 'PROVEEDOR', 'FAMILIA', 'MUNDO', 'PM'],
+      ['7801234', 'REMEDIO A', '76111222-3', 'LAB KNOP', 'FITOTERAPIA', 'NATURAL', 'CARLA'],
+      ['7805678', 'REMEDIO B', '76111222-3', 'LAB KNOP', 'DERMO', 'PIEL', 'LUIS'],
+    ]);
+    const policies = parsePoliciesSheetLookup([
+      ['COD_PRODUCTO', 'RUT_PROVEEDOR', 'PROVEEDOR', 'FAMILIA', 'POLITICA', 'DIAS RETIRO_VC'],
+      ['', '76111222-3', '', 'FITOTERAPIA', 'CANJE 120', '120'],
+      ['7805678', '', '', '', 'SIN CANJE', '30'],
+    ]);
+
+    const fitItem = catMap.get('7801234');
+    assert.deepEqual(
+      resolvePolicyForCatalogItem({ skuCandidates: ['7801234'], catalogItem: fitItem, policies }),
+      { policy: 'CANJE 120', daysRetiro: 120 },
+    );
+
+    const overrideItem = catMap.get('7805678');
+    assert.deepEqual(
+      resolvePolicyForCatalogItem({
+        skuCandidates: ['7805678'],
+        catalogItem: overrideItem,
+        policies,
+      }),
+      { policy: 'SIN CANJE', daysRetiro: 30 },
+    );
+  });
+
+  await testAsync(
+    'syncPendingExpiriesBatch omite >2028, deduplica CU_VC y envía text/plain sin token por defecto',
+    async () => {
+      invalidateExpiryRemoteContextCache();
+      const requests: Array<{ url: string; contentType: string; body: Record<string, unknown> }> = [];
+
+      const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        requests.push({
+          url: String(input),
+          contentType: String((init?.headers as Record<string, string> | undefined)?.['Content-Type'] ?? ''),
+          body: parsed,
+        });
+
+        if (parsed.action === 'getAllSheetsData') {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                VENCIMIENTOS: [
+                  ['ID_VC', 'SKU_VC', 'PRODUCTO_VC', 'MM', 'YYYY', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'CU_VC', 'TIPO'],
+                  ['VC-9', '780999', 'EXISTENTE', '04', '2027', '30/04/2027', '', '', '', '', '', '', '780999202704', 'VENCIMIENTO'],
+                ],
+                CATALOGO: [
+                  ['COD_PRODUCTO', 'DESCRIPCION', 'RUT_PROVEEDOR', 'PROVEEDOR', 'FAMILIA', 'MUNDO', 'PM'],
+                  ['780111', 'JARABE TEST', '99888777-6', 'KNOP', 'JARABES', 'RESPIRATORIO', 'MARIA'],
+                ],
+                POLITICAS: [
+                  ['COD_PRODUCTO', 'RUT_PROVEEDOR', 'PROVEEDOR', 'FAMILIA', 'POLITICA', 'DIAS RETIRO_VC'],
+                  ['', '99888777-6', '', '', 'RETIRO 60', '60'],
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }) as typeof fetch;
+
+      const entries: Array<{ sessionId: string; entry: SessionSkuExpiry }> = [
+        {
+          sessionId: 'ses_1',
+          entry: {
+            sku: 'SKU-SKIP',
+            barcode: '780000',
+            productName: 'Omitido 2030',
+            skipped: true,
+            syncStatus: 'skipped',
+            updatedAt: 1000,
+          },
+        },
+        {
+          sessionId: 'ses_1',
+          entry: {
+            sku: 'SKU-DUP',
+            barcode: '780999',
+            productName: 'Duplicado',
+            mm: '04',
+            yyyy: '2027',
+            cuVc: '780999202704',
+            skipped: false,
+            syncStatus: 'pending',
+            updatedAt: 1001,
+          },
+        },
+        {
+          sessionId: 'ses_1',
+          entry: {
+            sku: 'SKU-NEW',
+            barcode: '780111',
+            productName: 'Jarabe',
+            mm: '11',
+            yyyy: '2028',
+            cuVc: '780111202811',
+            skipped: false,
+            syncStatus: 'pending',
+            updatedAt: 1002,
+          },
+        },
+      ];
+
+      const result = await syncPendingExpiriesBatch({
+        entries,
+        connection: {
+          url: 'https://script.google.com/macros/s/demo/exec',
+          spreadsheetId: 'sheet_123',
+        },
+        forceRefreshContext: true,
+        fetcher: mockFetch,
+      });
+
+      assert.equal(result.uploadedCount, 1);
+      assert.equal(result.duplicateCount, 1);
+      assert.equal(result.failedIds.length, 0);
+      assert.equal(result.syncedIds.length, 2);
+
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].contentType, 'text/plain;charset=utf-8');
+      assert.equal('securityToken' in requests[0].body, false);
+      assert.equal(requests[1].body.action, 'appendRows');
+      assert.equal(requests[1].body.sheetName, 'VENCIMIENTOS');
+      const sentRows = requests[1].body.rows as Array<Array<string | number>>;
+      assert.equal(sentRows.length, 1);
+      assert.equal(sentRows[0].length, 14);
+      assert.equal(sentRows[0][1], '780111');
+      assert.equal(sentRows[0][2], 'JARABE TEST');
+      assert.equal(sentRows[0][7], 'RETIRO 60');
+      assert.equal(sentRows[0][8], 60);
+      assert.equal(sentRows[0][12], '780111202811');
+      assert.equal(sentRows[0][13], 'VENCIMIENTO');
+    },
+  );
 
   console.log(`\n${passed} pruebas aprobadas, ${failed} fallidas.`);
   if (failed > 0) process.exit(1);

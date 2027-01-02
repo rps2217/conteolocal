@@ -31,6 +31,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Segmented } from '../ui/Segmented';
 import { StatCard } from '../ui/StatCard';
+import { Toggle } from '../ui/Toggle';
 import { useConfirm } from '../ui/Confirm';
 import { InlineScanner } from '../InlineScanner';
 import { shallowEqual, store, useAppSelector } from '../../store/appStore';
@@ -47,6 +48,7 @@ import {
   resolvePackageParts,
 } from '../../lib/packages';
 import { extractTransferHeaderFromSession } from '../../lib/thermalCountTicket';
+import { isSessionExpiryCaptureEnabled } from '../../lib/expiryBridge';
 import { toast } from '../../lib/toast';
 import { canCloseSession, canDeleteSession, canEditSession, canManageConnection } from '../../lib/permissions';
 
@@ -63,6 +65,9 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
     packages,
     manifests,
     transferMeta,
+    expiryBridgeEnabled,
+    sessionExpiryEnabled,
+    sessionExpiries,
   } = useAppSelector(
     (state) => ({
       role: state.config.role,
@@ -76,9 +81,13 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
       packages: state.packages,
       manifests: state.manifests,
       transferMeta: state.sessionTransferMeta[session.id],
+      expiryBridgeEnabled: state.config.expiryBridgeEnabled,
+      sessionExpiryEnabled: state.sessionExpiryEnabled,
+      sessionExpiries: state.sessionExpiries[session.id] ?? {},
     }),
     shallowEqual,
   );
+  const [syncingExpiries, setSyncingExpiries] = useState(false);
   const confirm = useConfirm();
   const canEdit = canEditSession(role);
   const [name, setName] = useState(session.name);
@@ -188,6 +197,56 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
   const linkedShipment = transferMeta?.shipment || linkedHeader.shipment;
   const linkedReference = transferMeta?.reference || linkedHeader.reference;
   const linkedManifestNumber = transferMeta?.manifestNumber || linkedHeader.manifestNumber;
+
+  const expiryEnabledForSession = isSessionExpiryCaptureEnabled({
+    session,
+    transferMeta,
+    overrides: sessionExpiryEnabled,
+    bridgeEnabled: expiryBridgeEnabled,
+  });
+
+  const expiryStats = useMemo(() => {
+    const items = Object.values(sessionExpiries);
+    let captured = 0;
+    let skipped = 0;
+    let synced = 0;
+    let pending = 0;
+    for (const item of items) {
+      if (item.skipped) {
+        skipped += 1;
+      } else if (item.mm && item.yyyy) {
+        captured += 1;
+        if (item.syncStatus === 'synced') synced += 1;
+        else pending += 1;
+      }
+    }
+    return { captured, skipped, synced, pending };
+  }, [sessionExpiries]);
+
+  const syncSessionExpiries = async () => {
+    setSyncingExpiries(true);
+    try {
+      const res = await store.syncPendingExpiries({
+        sessionId: session.id,
+        forceRefreshContext: true,
+      });
+      if (!res.ok) {
+        toast.warning(
+          'Sincronización incompleta',
+          res.message || `${res.errorCount} registro(s) con error.`,
+        );
+        return;
+      }
+      toast.success(
+        'Vencimientos al día',
+        res.uploadedCount > 0 || res.duplicateCount > 0
+          ? `${res.uploadedCount} subidos a VENCIMIENTOS${res.duplicateCount > 0 ? ` · ${res.duplicateCount} ya registrados` : ''}.`
+          : 'No había vencimientos pendientes en esta sesión.',
+      );
+    } finally {
+      setSyncingExpiries(false);
+    }
+  };
 
   const linkedShipmentPackages = useMemo(() => {
     if (!linkedShipment) return [];
@@ -485,6 +544,49 @@ export function SessionSettingsScreen({ session }: { session: CountSession }) {
                   ? 'El stock teórico se ocultará en la pantalla de conteo.'
                   : 'Los operarios verán el stock teórico y las diferencias en vivo.'}
               </p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface-2/60 px-3.5 py-0.5">
+              <Toggle
+                checked={expiryEnabledForSession}
+                disabled={expiryBridgeEnabled === false}
+                onChange={(next) => {
+                  void store.setSessionExpiryEnabled(session.id, next);
+                  toast.info(
+                    next ? 'Vencimientos activados' : 'Vencimientos desactivados',
+                    next
+                      ? 'Se pedirá mes y año una vez por SKU nuevo en esta sesión.'
+                      : 'Esta sesión no pedirá fechas de vencimiento al escanear.',
+                  );
+                }}
+                icon={<CalendarClock className="h-4 w-4 text-brand" />}
+                label="Captura de vencimientos (VENCIMIENTOS)"
+                description={
+                  expiryBridgeEnabled === false
+                    ? 'El puente de vencimientos está apagado globalmente en Ajustes.'
+                    : 'Activado por defecto en guías y facturas; puedes encenderlo o apagarlo aquí para cualquier conteo.'
+                }
+              />
+              {(expiryStats.captured > 0 || expiryStats.skipped > 0) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2.5 text-xs text-muted">
+                  <span>
+                    <strong className="text-ink">{formatNumber(expiryStats.captured)}</strong> con fecha
+                    {expiryStats.synced > 0 ? ` (${formatNumber(expiryStats.synced)} en nube)` : ''}
+                    {expiryStats.skipped > 0 ? ` · ${formatNumber(expiryStats.skipped)} omitidos (>2028)` : ''}
+                    {expiryStats.pending > 0 ? ` · ${formatNumber(expiryStats.pending)} pendientes` : ''}
+                  </span>
+                  {expiryStats.pending > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={syncingExpiries}
+                      onClick={() => void syncSessionExpiries()}
+                      icon={<RefreshCw className="h-3.5 w-3.5" />}
+                    >
+                      Subir ahora
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             <label className="block">
               <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-muted lg:text-xs">

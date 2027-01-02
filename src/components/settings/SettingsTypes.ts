@@ -13,6 +13,9 @@ export interface SettingsDraft {
   manifestRequireWord: boolean;
   manifestFilterRecipient: string;
   manifestFilterCommune: string;
+  expiryBridgeUrl: string;
+  expiryBridgeSpreadsheetId: string;
+  expiryBridgeToken: string;
 }
 
 export interface ViewerModalState {

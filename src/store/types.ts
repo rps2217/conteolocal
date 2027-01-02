@@ -23,6 +23,7 @@ export interface CreateSessionInput {
   mode: SessionMode;
   scope: string;
   notes: string;
+  trackExpiry?: boolean;
 }
 
 export interface CreateTransferSessionInput {
@@ -35,6 +36,7 @@ export interface CreateTransferSessionInput {
   manifestNumber?: string;
   location?: string;
   notes?: string;
+  trackExpiry?: boolean;
 }
 
 export interface CountInput {
@@ -160,6 +162,17 @@ export interface StoreHost {
     sessionId: string,
     input: { shipment: string; reference?: string; manifestNumber?: string },
   ) => Promise<CountSession | null>;
+  setSessionExpiryEnabled: (sessionId: string, enabled: boolean) => Promise<void>;
+  syncPendingExpiries: (options?: {
+    forceRefreshContext?: boolean;
+    sessionId?: string;
+  }) => Promise<{
+    ok: boolean;
+    uploadedCount: number;
+    duplicateCount: number;
+    errorCount: number;
+    message?: string;
+  }>;
   addCount: (input: CountInput) => Promise<CountEvent | null>;
   associateBarcode: (sku: string, barcode: string) => Promise<CatalogProduct | null>;
   syncCatalog: (sheetOverride?: string) => Promise<CatalogSyncInfo>;
@@ -244,5 +257,7 @@ export function emptyState(config: AppConfig = { ...DEFAULT_CONFIG }): AppState 
     autoPipelineStatus: idleAutoPipelineStatus(),
     pendingTransferCode: null,
     sessionTransferMeta: {},
+    sessionExpiries: {},
+    sessionExpiryEnabled: {},
   };
 }

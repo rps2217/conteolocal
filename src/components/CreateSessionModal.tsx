@@ -13,6 +13,7 @@ import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { Badge } from './ui/Badge';
+import { Toggle } from './ui/Toggle';
 import { cn } from '../lib/cn';
 import type { CatalogProduct, SessionMode } from '../types';
 import type { CreateSessionInput } from '../store/appStore';
@@ -42,6 +43,8 @@ export function CreateSessionModal({
   const [scope, setScope] = useState('');
   const [notes, setNotes] = useState('');
   const [mode, setMode] = useState<SessionMode>('guided');
+  const [trackExpiry, setTrackExpiry] = useState(false);
+  const [trackExpiryTouched, setTrackExpiryTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,8 +60,20 @@ export function CreateSessionModal({
     setScope('');
     setNotes('');
     setMode('guided');
+    setTrackExpiry(false);
+    setTrackExpiryTouched(false);
     setError(null);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || trackExpiryTouched) return;
+    const hay = `${name} ${scope}`.toLowerCase();
+    const isDoc =
+      hay.includes('factura') ||
+      hay.includes('fac-') ||
+      /\b(?:gu[ií]a|transferencia)\b/i.test(hay);
+    setTrackExpiry(isDoc);
+  }, [name, open, scope, trackExpiryTouched]);
 
   const locations = useMemo(
     () =>
@@ -100,7 +115,14 @@ export function CreateSessionModal({
     }
     setBusy(true);
     try {
-      await onCreate({ name: name.trim(), location: location.trim(), mode, scope: scope.trim(), notes: notes.trim() });
+      await onCreate({
+        name: name.trim(),
+        location: location.trim(),
+        mode,
+        scope: scope.trim(),
+        notes: notes.trim(),
+        trackExpiry,
+      });
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -280,6 +302,19 @@ export function CreateSessionModal({
               );
             })}
           </div>
+        </div>
+
+        <div className="rounded-2xl border border-line bg-surface-2/60 px-3.5 py-0.5">
+          <Toggle
+            checked={trackExpiry}
+            onChange={(next) => {
+              setTrackExpiryTouched(true);
+              setTrackExpiry(next);
+            }}
+            icon={<CalendarClock className="h-4 w-4 text-brand" />}
+            label="Registrar vencimientos (mes / año)"
+            description="Activado por defecto solo en guías o facturas. Enciéndelo si también deseas capturar vencimientos aquí."
+          />
         </div>
 
         <label className="block">

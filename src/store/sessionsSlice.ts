@@ -83,6 +83,9 @@ export async function createNewSession(
     scopeLabel: scope || 'Todo el catálogo',
   };
   await host.persistSession(session);
+  if (input.trackExpiry !== undefined) {
+    await host.setSessionExpiryEnabled(session.id, input.trackExpiry);
+  }
   return session;
 }
 
@@ -256,6 +259,9 @@ export async function createTransferCountSession(
 
   // Guardar sesión después del snapshot para que el primer push ya incluya transferMeta.
   await host.persistSession(session);
+  if (input.trackExpiry !== undefined) {
+    await host.setSessionExpiryEnabled(session.id, input.trackExpiry);
+  }
 
   return session;
 }

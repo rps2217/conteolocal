@@ -8,6 +8,7 @@ import { QuantityModal, type QuantityTarget } from '../QuantityModal';
 import { MovementModal, type MovementDraft } from '../MovementModal';
 import { UnknownBarcodeModal } from '../UnknownBarcodeModal';
 import { ProductPicker } from '../ProductPicker';
+import { ExpiryCaptureModal, type ExpiryCaptureTarget } from '../ExpiryCaptureModal';
 import type { ScannerFlashSignal } from '../InlineScanner';
 import { CountControlHeader, type CountInputSource } from '../count/CountControlHeader';
 import { ActiveProductCard, type ActiveCountRow } from '../count/ActiveProductCard';
@@ -23,8 +24,14 @@ import type {
 import { buildCatalogIndex, findProductByCode, normalizeCode } from '../../lib/barcode';
 import { aggregateEvents, buildReconciliation, formatDelta } from '../../lib/aggregation';
 import {
+  extractGuideTheoreticalExpiries,
+  isSessionExpiryCaptureEnabled,
+  resolveExpiryProductBarcode,
+} from '../../lib/expiryBridge';
+import {
   allocateCountAcrossGuides,
   formatGuideAllocationHint,
+  resolveSessionTransferSnapshot,
 } from '../../lib/thermalCountTicket';
 
 const ThermalCountTicketModal = lazy(() =>
@@ -44,6 +51,9 @@ export function CountScreen({ session }: { session: CountSession }) {
       events: s.events,
       movements: s.movements,
       sessionTransferMeta: s.sessionTransferMeta,
+      preloadedTransfers: s.preloadedTransfers,
+      sessionExpiries: s.sessionExpiries,
+      sessionExpiryEnabled: s.sessionExpiryEnabled,
     }),
     shallowEqual,
   );
@@ -67,6 +77,9 @@ export function CountScreen({ session }: { session: CountSession }) {
   const [quantityTarget, setQuantityTarget] = useState<QuantityTarget | null>(null);
   const [quantityMode, setQuantityMode] = useState<'set' | 'delta'>('set');
   const [movementOpen, setMovementOpen] = useState(false);
+  const [expiryTarget, setExpiryTarget] = useState<ExpiryCaptureTarget | null>(null);
+  const pendingExpiryAfterQtyRef = useRef<{ sku: string; name: string; barcode: string } | null>(null);
+  const justQueuedExpiryRef = useRef(false);
   const [activeSku, setActiveSku] = useState<string | null>(null);
   const [openSwipeSku, setOpenSwipeSku] = useState<string | null>(null);
   const [flash, setFlash] = useState<ScannerFlashSignal | null>(null);
@@ -107,6 +120,32 @@ export function CountScreen({ session }: { session: CountSession }) {
   }, [sessionMovements]);
 
   const lastEvent = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
+
+  const transferSnapshot = useMemo(
+    () =>
+      resolveSessionTransferSnapshot(
+        session,
+        state.sessionTransferMeta,
+        state.preloadedTransfers,
+      ),
+    [session, state.preloadedTransfers, state.sessionTransferMeta],
+  );
+
+  const expiryCaptureAvailable = config.expiryBridgeEnabled !== false;
+  const expiryEnabledForSession = useMemo(
+    () =>
+      isSessionExpiryCaptureEnabled({
+        session,
+        transferMeta: transferSnapshot,
+        overrides: state.sessionExpiryEnabled,
+        bridgeEnabled: config.expiryBridgeEnabled,
+      }),
+    [config.expiryBridgeEnabled, session, state.sessionExpiryEnabled, transferSnapshot],
+  );
+  const sessionExpiriesMap = useMemo(
+    () => state.sessionExpiries[session.id] ?? {},
+    [session.id, state.sessionExpiries],
+  );
 
   const multiGuideSnapshot = useMemo(() => {
     const snap = state.sessionTransferMeta[session.id];
@@ -270,23 +309,52 @@ export function CountScreen({ session }: { session: CountSession }) {
   );
 
   const anyModal =
-    scannerOpen || pickerOpen || Boolean(unknownCode) || quantityOpen || movementOpen;
+    scannerOpen ||
+    pickerOpen ||
+    Boolean(unknownCode) ||
+    quantityOpen ||
+    movementOpen ||
+    Boolean(expiryTarget);
+  const anyModalRef = useRef(anyModal);
+  anyModalRef.current = anyModal;
+
+  const openExpiryPromptForSku = useCallback(
+    (meta: { sku: string; name: string; barcode: string }) => {
+      const theoreticalOptions = extractGuideTheoreticalExpiries({
+        sku: meta.sku,
+        barcode: meta.barcode,
+        transferSnapshot,
+      });
+      setExpiryTarget({
+        sku: meta.sku,
+        name: meta.name,
+        barcode: meta.barcode,
+        theoreticalOptions,
+        existing: sessionExpiriesMap[meta.sku],
+      });
+    },
+    [sessionExpiriesMap, transferSnapshot],
+  );
 
   const focusInput = useCallback(
     (forceShow = false) => {
-      if (!sessionOpen || anyModal) return;
+      if (!sessionOpen) return;
       if (inputSource === 'camera' && !manualOpen && !forceShow) return;
       window.setTimeout(() => {
-        inputRef.current?.focus({ preventScroll: true });
+        if (!anyModalRef.current) {
+          inputRef.current?.focus({ preventScroll: true });
+        }
       }, 60);
     },
-    [sessionOpen, anyModal, inputSource, manualOpen],
+    [sessionOpen, inputSource, manualOpen],
   );
 
   useEffect(() => {
     if (!sessionOpen || inputSource === 'camera') return;
     const timer = window.setTimeout(() => {
-      inputRef.current?.focus({ preventScroll: true });
+      if (!anyModalRef.current) {
+        inputRef.current?.focus({ preventScroll: true });
+      }
     }, 220);
     return () => window.clearTimeout(timer);
   }, [session.id, sessionOpen, inputSource]);
@@ -445,12 +513,18 @@ export function CountScreen({ session }: { session: CountSession }) {
         : undefined;
       const current = totals.get(product.sku)?.qty ?? 0;
       const primaryBarcode = scannedBarcode || product.barcodes[0] || product.sku;
+      const boxBarcode = resolveExpiryProductBarcode(product, scannedBarcode);
+      const needsExpiryPrompt =
+        expiryEnabledForSession && !sessionExpiriesMap[product.sku];
 
       setActiveSku(product.sku);
 
       if (config.askQuantityOnScan) {
         notify('ok', `Leído: ${product.name}`);
         if (source === 'camera') setScannerOpen(false);
+        pendingExpiryAfterQtyRef.current = needsExpiryPrompt
+          ? { sku: product.sku, name: product.name, barcode: boxBarcode }
+          : null;
         openQuantity(
           {
             sku: product.sku,
@@ -476,16 +550,28 @@ export function CountScreen({ session }: { session: CountSession }) {
         source === 'picker' ? 'manual' : 'scan',
         scannedBarcode,
       );
-      if (source === 'camera' && !config.continuousScan) setScannerOpen(false);
+      if (needsExpiryPrompt) {
+        if (source === 'camera') setScannerOpen(false);
+        openExpiryPromptForSku({
+          sku: product.sku,
+          name: product.name,
+          barcode: boxBarcode,
+        });
+      } else if (source === 'camera' && !config.continuousScan) {
+        setScannerOpen(false);
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       config.askQuantityOnScan,
       config.continuousScan,
+      expiryEnabledForSession,
       movementsBySku,
       notify,
+      openExpiryPromptForSku,
       session.expected,
       session.hasTheoretical,
+      sessionExpiriesMap,
       totals,
     ],
   );
@@ -638,6 +724,8 @@ export function CountScreen({ session }: { session: CountSession }) {
         anyModal={anyModal}
         flash={flash}
         askQuantityOnScan={Boolean(config.askQuantityOnScan)}
+        expiryCaptureAvailable={expiryCaptureAvailable}
+        expiryCaptureEnabled={expiryEnabledForSession}
         isTouchDevice={isTouchDevice}
         skuCount={skuCount}
         units={units}
@@ -652,6 +740,16 @@ export function CountScreen({ session }: { session: CountSession }) {
         onToggleAskQuantity={() =>
           store.updateConfig({ askQuantityOnScan: !config.askQuantityOnScan })
         }
+        onToggleExpiryCapture={() => {
+          const next = !expiryEnabledForSession;
+          void store.setSessionExpiryEnabled(session.id, next);
+          toast.info(
+            next ? 'Vencimientos activados' : 'Vencimientos desactivados',
+            next
+              ? 'Se pedirá mes y año una vez por SKU nuevo en esta sesión.'
+              : 'No se pedirá fecha de vencimiento durante este conteo.',
+          );
+        }}
         onOpenMovement={() => setMovementOpen(true)}
         onOpenPicker={() => {
           setPendingLearnCode(null);
@@ -677,6 +775,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         guideHint={
           activeRow && multiGuideAlloc && !blind ? guideHintForSku(activeRow.sku) : null
         }
+        expiryEntry={activeRow ? sessionExpiriesMap[activeRow.sku] : undefined}
+        expiryCaptureEnabled={expiryEnabledForSession}
+        onEditExpiry={(row) =>
+          openExpiryPromptForSku({
+            sku: row.sku,
+            name: row.name,
+            barcode: row.barcode || row.sku,
+          })
+        }
         onOpenSwipeChange={(isOpen) =>
           setOpenSwipeSku(isOpen && activeRow ? activeRow.sku : null)
         }
@@ -698,6 +805,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         pendingOpen={pendingOpen}
         hasMultiGuide={Boolean(multiGuideAlloc)}
         guideHintForSku={guideHintForSku}
+        expiryBySku={sessionExpiriesMap}
+        expiryCaptureEnabled={expiryEnabledForSession}
+        onEditRowExpiry={(row) =>
+          openExpiryPromptForSku({
+            sku: row.sku,
+            name: row.name,
+            barcode: row.barcode || row.sku,
+          })
+        }
         onOpenSwipeSkuChange={setOpenSwipeSku}
         onSelectActiveSku={setActiveSku}
         onGoToReconcile={() =>
@@ -712,7 +828,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         }
         onEditRowQuantity={openEditQuantity}
         onTogglePendingOpen={() => setPendingOpen((open) => !open)}
-        onStartPendingRow={(row) =>
+        onStartPendingRow={(row) => {
+          pendingExpiryAfterQtyRef.current =
+            expiryEnabledForSession && !sessionExpiriesMap[row.sku]
+              ? {
+                  sku: row.sku,
+                  name: row.name,
+                  barcode: row.barcode || row.sku,
+                }
+              : null;
           openQuantity(
             {
               sku: row.sku,
@@ -723,14 +847,19 @@ export function CountScreen({ session }: { session: CountSession }) {
               expected: row.expected,
             },
             'set',
-          )
-        }
+          );
+        }}
       />
 
       <QuantityModal
         open={quantityOpen}
         onClose={() => {
           setQuantityOpen(false);
+          pendingExpiryAfterQtyRef.current = null;
+          if (justQueuedExpiryRef.current) {
+            justQueuedExpiryRef.current = false;
+            return;
+          }
           focusInput();
         }}
         product={quantityTarget}
@@ -738,6 +867,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         showExpected={!blind}
         onSet={(target) => {
           if (!quantityTarget) return;
+          const pendingExpiry =
+            target > 0 && pendingExpiryAfterQtyRef.current?.sku === quantityTarget.sku
+              ? pendingExpiryAfterQtyRef.current
+              : null;
+          pendingExpiryAfterQtyRef.current = null;
+          if (pendingExpiry) {
+            justQueuedExpiryRef.current = true;
+            openExpiryPromptForSku(pendingExpiry);
+          }
           void store
             .setCountedQuantity(
               session.id,
@@ -770,7 +908,7 @@ export function CountScreen({ session }: { session: CountSession }) {
                   notify('ok', `Fijado ${formatNumber(target)} · ${quantityTarget.name}`);
                 }
               }
-              focusInput();
+              if (!pendingExpiry) focusInput();
             })
             .catch((caught) =>
               notify('error', caught instanceof Error ? caught.message : String(caught)),
@@ -778,6 +916,15 @@ export function CountScreen({ session }: { session: CountSession }) {
         }}
         onDelta={(delta) => {
           if (!quantityTarget) return;
+          const pendingExpiry =
+            delta > 0 && pendingExpiryAfterQtyRef.current?.sku === quantityTarget.sku
+              ? pendingExpiryAfterQtyRef.current
+              : null;
+          pendingExpiryAfterQtyRef.current = null;
+          if (pendingExpiry) {
+            justQueuedExpiryRef.current = true;
+            openExpiryPromptForSku(pendingExpiry);
+          }
           void applyDelta(
             {
               sku: quantityTarget.sku,
@@ -852,6 +999,39 @@ export function CountScreen({ session }: { session: CountSession }) {
             code,
             'Código no catalogado',
           );
+        }}
+      />
+      <ExpiryCaptureModal
+        open={Boolean(expiryTarget)}
+        target={expiryTarget}
+        onClose={() => {
+          setExpiryTarget(null);
+          focusInput();
+        }}
+        onSave={async (mm, yyyy) => {
+          if (!expiryTarget) return;
+          await store.recordSkuExpiry({
+            sessionId: session.id,
+            sku: expiryTarget.sku,
+            barcode: expiryTarget.barcode,
+            productName: expiryTarget.name,
+            mm,
+            yyyy,
+          });
+          toast.success(
+            `Vencimiento ${mm}/${yyyy}`,
+            `${expiryTarget.name} · guardado para VENCIMIENTOS.`,
+          );
+        }}
+        onSkip={async () => {
+          if (!expiryTarget) return;
+          await store.skipSkuExpiry({
+            sessionId: session.id,
+            sku: expiryTarget.sku,
+            barcode: expiryTarget.barcode,
+            productName: expiryTarget.name,
+          });
+          toast.info('Omitido (>2028)', `${expiryTarget.name} no se subirá a VENCIMIENTOS.`);
         }}
       />
       {ticketOpen ? (

@@ -82,6 +82,8 @@ export async function loadDemoData(host: StoreHost, userName?: string): Promise<
     autoPipelineStatus: idleAutoPipelineStatus(),
     pendingTransferCode: null,
     sessionTransferMeta: {},
+    sessionExpiries: {},
+    sessionExpiryEnabled: {},
   });
 }
 
@@ -111,6 +113,8 @@ export async function leaveDemoMode(host: StoreHost): Promise<void> {
     autoPipelineStatus: idleAutoPipelineStatus(),
     pendingTransferCode: null,
     sessionTransferMeta: {},
+    sessionExpiries: {},
+    sessionExpiryEnabled: {},
   });
   host.scheduleAutoSync();
 }

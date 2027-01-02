@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   ArrowUp,
   Barcode,
+  CalendarClock,
   Camera,
   Hash,
   Keyboard,
@@ -33,6 +34,8 @@ interface CountControlHeaderProps {
   anyModal: boolean;
   flash: ScannerFlashSignal | null;
   askQuantityOnScan: boolean;
+  expiryCaptureAvailable?: boolean;
+  expiryCaptureEnabled?: boolean;
   isTouchDevice: boolean;
   skuCount: number;
   units: number;
@@ -48,6 +51,7 @@ interface CountControlHeaderProps {
   onSelectCamera: () => void;
   onSelectPda: () => void;
   onToggleAskQuantity: () => void;
+  onToggleExpiryCapture?: () => void;
   onOpenMovement: () => void;
   onOpenPicker: () => void;
   onToggleManualKeyboard: () => void;
@@ -71,6 +75,8 @@ export function CountControlHeader({
   anyModal,
   flash,
   askQuantityOnScan,
+  expiryCaptureAvailable,
+  expiryCaptureEnabled,
   isTouchDevice,
   skuCount,
   units,
@@ -83,6 +89,7 @@ export function CountControlHeader({
   onSelectCamera,
   onSelectPda,
   onToggleAskQuantity,
+  onToggleExpiryCapture,
   onOpenMovement,
   onOpenPicker,
   onToggleManualKeyboard,
@@ -174,6 +181,26 @@ export function CountControlHeader({
               </>
             )}
           </button>
+          {expiryCaptureAvailable && onToggleExpiryCapture ? (
+            <button
+              type="button"
+              onClick={onToggleExpiryCapture}
+              title={
+                expiryCaptureEnabled
+                  ? 'Captura de vencimientos activa para esta sesión'
+                  : 'Captura de vencimientos desactivada para esta sesión'
+              }
+              className={cn(
+                'inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition lg:gap-2 lg:px-4 lg:py-2 lg:text-sm',
+                expiryCaptureEnabled
+                  ? 'border-brand/40 bg-brand-soft text-brand-strong dark:border-brand/50 dark:text-brand'
+                  : 'border-line bg-surface text-muted hover:text-ink dark:border-[#50505d]',
+              )}
+            >
+              <CalendarClock className="h-3.5 w-3.5 lg:h-4.5 lg:w-4.5" />
+              <span>{expiryCaptureEnabled ? 'Venc. ON' : 'Venc. OFF'}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onOpenMovement}
@@ -325,6 +352,26 @@ export function CountControlHeader({
                     {askQuantityOnScan ? 'Cambiar a ráfaga +1' : 'Pedir cantidad al escanear'}
                   </span>
                 </button>
+                {expiryCaptureAvailable && onToggleExpiryCapture ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleExpiryCapture();
+                      setMoreOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CalendarClock
+                        className={cn(
+                          'h-4 w-4',
+                          expiryCaptureEnabled ? 'text-brand' : 'text-muted',
+                        )}
+                      />
+                      {expiryCaptureEnabled ? 'Vencimientos: Activado' : 'Vencimientos: Desactivado'}
+                    </span>
+                  </button>
+                ) : null}
                 <div className="my-1 border-t border-line" />
                 <button
                   type="button"

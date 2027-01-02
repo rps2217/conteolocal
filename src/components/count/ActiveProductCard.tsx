@@ -1,7 +1,8 @@
-import { Minus, Plus, ScanLine, Trash2 } from 'lucide-react';
+import { CalendarClock, Minus, Plus, ScanLine, Trash2 } from 'lucide-react';
 import { SwipeToDelete } from '../ui/SwipeToDelete';
 import { cn } from '../../lib/cn';
 import { formatNumber } from '../../lib/format';
+import type { SessionSkuExpiry } from '../../types';
 
 export interface ActiveCountRow {
   sku: string;
@@ -19,6 +20,9 @@ interface ActiveProductCardProps {
   blind: boolean;
   openSwipe: boolean;
   guideHint?: string | null;
+  expiryEntry?: SessionSkuExpiry;
+  expiryCaptureEnabled?: boolean;
+  onEditExpiry?: (row: ActiveCountRow) => void;
   onOpenSwipeChange: (open: boolean) => void;
   onRemove: (row: ActiveCountRow) => void;
   onDecrement: (row: ActiveCountRow) => void;
@@ -31,6 +35,9 @@ export function ActiveProductCard({
   blind,
   openSwipe,
   guideHint,
+  expiryEntry,
+  expiryCaptureEnabled,
+  onEditExpiry,
   onOpenSwipeChange,
   onRemove,
   onDecrement,
@@ -132,6 +139,42 @@ export function ActiveProductCard({
               <p className="mt-0.5 truncate text-[11px] font-semibold text-brand-strong dark:text-brand lg:text-xs">
                 {guideHint}
               </p>
+            ) : null}
+            {onEditExpiry && (expiryCaptureEnabled || expiryEntry) ? (
+              <button
+                type="button"
+                onClick={() => onEditExpiry(activeRow)}
+                className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink/80 transition hover:text-brand lg:text-xs"
+              >
+                <CalendarClock
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    expiryEntry?.skipped
+                      ? 'text-muted'
+                      : expiryEntry?.mm
+                        ? expiryEntry.syncStatus === 'error'
+                          ? 'text-danger'
+                          : 'text-brand'
+                        : 'text-muted',
+                  )}
+                />
+                {expiryEntry?.skipped ? (
+                  <span className="text-muted">Vence lejos · omitido (tocar para editar)</span>
+                ) : expiryEntry?.mm && expiryEntry?.yyyy ? (
+                  <span>
+                    Venc. {expiryEntry.mm}/{expiryEntry.yyyy}
+                    {expiryEntry.syncStatus === 'synced'
+                      ? ' · enviado'
+                      : expiryEntry.syncStatus === 'error'
+                        ? ' · reintentar'
+                        : ' · pendiente'}
+                  </span>
+                ) : (
+                  <span className="text-brand-strong dark:text-brand">
+                    Agregar fecha de vencimiento
+                  </span>
+                )}
+              </button>
             ) : null}
           </div>
 

@@ -6,6 +6,7 @@ import type {
   ManifestShipment,
   OutboxItem,
   PackageScan,
+  SessionSkuExpiry,
   SkuReview,
   StockMovement,
 } from '../types';
@@ -204,6 +205,8 @@ export interface LocalSnapshot {
   catalogInfo: CatalogSyncInfo | null;
   skuReviews: Record<string, Record<string, SkuReview>>;
   sessionTransferMeta: Record<string, SessionTransferSnapshot>;
+  sessionExpiries: Record<string, Record<string, SessionSkuExpiry>>;
+  sessionExpiryEnabled: Record<string, boolean>;
 }
 
 export async function readSnapshot(): Promise<LocalSnapshot> {
@@ -221,6 +224,8 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     catalogInfo,
     skuReviews,
     sessionTransferMeta,
+    sessionExpiries,
+    sessionExpiryEnabled,
   ] = await Promise.all([
     dbGetAll<CatalogProduct>('products'),
     dbGetAll<CountSession>('sessions'),
@@ -235,6 +240,8 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     metaGet<CatalogSyncInfo | null>('catalogInfo', null),
     metaGet<Record<string, Record<string, SkuReview>>>('skuReviews', {}),
     metaGet<Record<string, SessionTransferSnapshot>>('sessionTransferMeta', {}),
+    metaGet<Record<string, Record<string, SessionSkuExpiry>>>('sessionExpiries', {}),
+    metaGet<Record<string, boolean>>('sessionExpiryEnabled', {}),
   ]);
   return {
     products,
@@ -250,6 +257,8 @@ export async function readSnapshot(): Promise<LocalSnapshot> {
     catalogInfo,
     skuReviews,
     sessionTransferMeta: sessionTransferMeta ?? {},
+    sessionExpiries: sessionExpiries ?? {},
+    sessionExpiryEnabled: sessionExpiryEnabled ?? {},
   };
 }
 
